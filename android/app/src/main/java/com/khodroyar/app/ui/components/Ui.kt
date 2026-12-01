@@ -657,6 +657,10 @@ private fun KeyboardModeChip(letters: Boolean, onToggle: () -> Unit) {
         onClick = onToggle,
         modifier = Modifier.padding(end = 6.dp).heightIn(min = 40.dp).widthIn(min = 72.dp)
             .testTag("request-number-keyboard-toggle")
+            // Its own TalkBack button, not merged into the text field: semantics are collected
+            // from the inside out and clearAndSetSemantics resets the clickable's merge flag, so
+            // the boundary is declared again outside it.
+            .semantics(mergeDescendants = true) { }
             .clearAndSetSemantics {
                 contentDescription = description
                 role = Role.Button
