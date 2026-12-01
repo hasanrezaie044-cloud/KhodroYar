@@ -55,6 +55,18 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.outlined.Dialpad
+import androidx.compose.material.icons.outlined.Keyboard
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import com.khodroyar.app.core.analytics.Analytics
 import com.khodroyar.app.ui.theme.AppDimens
 import com.khodroyar.app.ui.theme.appAccents
@@ -94,6 +106,14 @@ fun String.asInt(): Int =
 
 /** Keeps only the digits, so a stored "1500000.0" edits cleanly as money. */
 fun String.digitsOnly(): String = toLatinDigits().substringBefore('.').filter { it.isDigit() }
+
+/**
+ * A service request number: usually digits, sometimes with letters. Keeps Latin digits
+ * (Persian/Arabic digits are normalised), letters of any script, '-' and '/'; drops spaces
+ * and everything else, capped at [maxLength].
+ */
+fun String.requestNumberChars(maxLength: Int = 12): String =
+    toLatinDigits().filter { it in '0'..'9' || it.isLetter() || it == '-' || it == '/' }.take(maxLength)
 
 /**
  * Groups a raw digit string in threes: "1000000" -> "1,000,000".
@@ -573,6 +593,89 @@ fun DigitsField(
         shape = FieldShape,
         // The "N digits entered" counter was a hint; [showCounter] is kept but unused.
     )
+}
+
+/**
+ * The service form's request-number field. It opens with the same numeric keyboard as
+ * [DigitsField]; the «حروف» chip switches to the letter keyboard when a number contains
+ * letters and «۱۲۳» switches back. Every new visit to the field starts numeric again.
+ * Compose restarts the IME itself when the keyboard type changes while focused.
+ */
+@Composable
+fun RequestNumberField(
+    label: String,
+    value: String,
+    onValue: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    maxLength: Int = 12,
+    imeAction: ImeAction = ImeAction.Done,
+) {
+    var letters by rememberSaveable { mutableStateOf(false) }
+    val focusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val text = value.requestNumberChars(maxLength)
+    OutlinedTextField(
+        colors = fieldColors(),
+        value = text,
+        onValueChange = { raw -> onValue(raw.requestNumberChars(maxLength)) },
+        modifier = modifier.fillMaxWidth().focusRequester(focusRequester)
+            .onFocusChanged { if (!it.isFocused) letters = false }
+            .testTag("request-number-field"),
+        label = { Text(label) },
+        keyboardOptions = KeyboardOptions(
+            keyboardType = if (letters) KeyboardType.Text else KeyboardType.Number,
+            imeAction = imeAction,
+            autoCorrectEnabled = false,
+        ),
+        singleLine = true,
+        shape = FieldShape,
+        trailingIcon = {
+            KeyboardModeChip(letters = letters, onToggle = {
+                letters = !letters
+                focusRequester.requestFocus()
+                keyboard?.show()
+            })
+        },
+        supportingText = {
+            Row(Modifier.fillMaxWidth()) {
+                Text(
+                    if (letters) "کیبورد حروف · برای برگشت «۱۲۳» را بزنید" else "کیبورد عددی · برای حروف، «حروف» را بزنید",
+                    Modifier.weight(1f),
+                )
+                Text("${text.length}/$maxLength")
+            }
+        },
+    )
+}
+
+/** «حروف» (switch to letters) or «۱۲۳» (back to digits); at least 48dp to touch. */
+@Composable
+private fun KeyboardModeChip(letters: Boolean, onToggle: () -> Unit) {
+    val description = if (letters) "تغییر کیبورد به عدد" else "تغییر کیبورد به حروف"
+    val primary = MaterialTheme.colorScheme.primary
+    Surface(
+        onClick = onToggle,
+        modifier = Modifier.padding(end = 6.dp).heightIn(min = 40.dp).widthIn(min = 72.dp)
+            .testTag("request-number-keyboard-toggle")
+            .clearAndSetSemantics {
+                contentDescription = description
+                role = Role.Button
+                onClick(label = description) { onToggle(); true }
+            },
+        shape = CircleShape,
+        color = if (letters) primary else primary.copy(alpha = 0.08f),
+        contentColor = if (letters) MaterialTheme.colorScheme.onPrimary else primary,
+        border = if (letters) null else BorderStroke(1.dp, primary.copy(alpha = 0.35f)),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        ) {
+            Icon(if (letters) Icons.Outlined.Dialpad else Icons.Outlined.Keyboard, null, Modifier.size(16.dp))
+            Text(if (letters) "۱۲۳" else "حروف", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+        }
+    }
 }
 
 /**

@@ -56,7 +56,8 @@ fun AuthGate(pinStore: PinStore, settingsStore: SettingsStore, content: @Composa
             onAccept = { settingsStore.update { it.copy(acceptedTermsVersion = TermsOfUse.VERSION) } },
             onDecline = { context.findActivity()?.finishAffinity() },
         )
-        !authenticated -> LoginScreen(pinStore) { authenticated = true }
+        // The profile's first name is passed in, but the lock screen shows it only after unlock.
+        !authenticated -> LoginScreen(pinStore, userName = settings.userFirstName) { authenticated = true }
         needsProfile -> ProfileSetupScreen(
             initialFirst = settings.userFirstName,
             initialLast = settings.userLastName,
@@ -126,9 +127,12 @@ private fun ProfileSetupScreen(
  * after the fifth. A PIN saved by an older version may be 4 digits long, so from the fourth
  * digit on each prefix is also tried silently (a wrong prefix costs nothing — there is no
  * attempt counter); only a wrong fifth digit shows the error.
+ *
+ * [userName] is the profile's first name. It is shown only after a successful unlock
+ * («خوش آمدید، حسن»), and the unlocked state then stays a little longer so it can be read.
  */
 @Composable
-private fun LoginScreen(pinStore: PinStore, onSuccess: () -> Unit) {
+private fun LoginScreen(pinStore: PinStore, userName: String = "", onSuccess: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val needsSetup = !pinStore.isPinSet
@@ -145,7 +149,7 @@ private fun LoginScreen(pinStore: PinStore, onSuccess: () -> Unit) {
         success = true
         locked = true
         scope.launch {
-            delay(320)
+            delay(loginSuccessHoldMs(userName))
             onSuccess()
         }
     }
@@ -203,7 +207,7 @@ private fun LoginScreen(pinStore: PinStore, onSuccess: () -> Unit) {
                         first == digits -> {
                             pinStore.setPin(digits)
                             success = true
-                            delay(320)
+                            delay(loginSuccessHoldMs(userName))
                             onSuccess()
                         }
                         else -> {
@@ -238,5 +242,6 @@ private fun LoginScreen(pinStore: PinStore, onSuccess: () -> Unit) {
         success = success,
         showFingerprint = canUseFingerprint,
         onFingerprint = promptBiometric,
+        userName = userName,
     )
 }

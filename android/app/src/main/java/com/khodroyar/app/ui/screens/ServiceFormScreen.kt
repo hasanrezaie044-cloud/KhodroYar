@@ -141,7 +141,7 @@ private fun ServiceFormBody(
     var origin by remember { mutableStateOf(editing?.origin ?: "") }
     var destination by remember { mutableStateOf(editing?.destination ?: "") }
     var passengers by remember { mutableStateOf(editing?.passengers ?: "") }
-    var requestNumber by remember { mutableStateOf(editing?.requestNumber?.digitsOnly()?.take(12) ?: "") }
+    var requestNumber by remember { mutableStateOf(editing?.requestNumber?.requestNumberChars(12) ?: "") }
     // A holiday date (Thursday, Friday, official or manual) makes it a holiday service.
     val isHolidayDate = remember(date, manualHolidayDates) {
         WorkCalendar.isNonWorkingDay(date, manualHolidayDates.orEmpty())
@@ -327,7 +327,8 @@ private fun ServiceFormBody(
             /* ------------------------------------------- 4. request number & car */
             FormSection("شماره درخواست و خودرو", Icons.Outlined.ConfirmationNumber, collapsible = false) {
                 if (manualType != ServiceType.FIXED) {
-                    DigitsField(
+                    // Same single field: numeric keyboard first, «حروف» switches to letters when needed.
+                    RequestNumberField(
                         label = "شماره درخواست",
                         value = requestNumber,
                         onValue = { requestNumber = it },

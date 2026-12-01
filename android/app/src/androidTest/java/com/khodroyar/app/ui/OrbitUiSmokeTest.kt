@@ -293,6 +293,58 @@ class OrbitUiSmokeTest {
         shot("16-login-native-password")
     }
 
+    @Test fun loginShowsProfileNameOnlyAfterUnlock() {
+        var success by mutableStateOf(false)
+        render {
+            AnimatedLoginScreen("", {}, "خوش آمدید", "لطفاً رمز عبور ۵ رقمی خود را وارد کنید", "", 0, success, true, {}, userName = "حسن")
+        }
+        compose.onNodeWithText("خوش آمدید").assertExists()
+        compose.onAllNodesWithText("حسن", substring = true).assertCountEquals(0)
+        compose.onNodeWithText("ورود با اثر انگشت").assertExists()
+        shot("16b-login-locked-without-name")
+        success = true
+        compose.onNodeWithText("خوش آمدید، حسن").assertExists()
+        compose.onNodeWithText("قفل باز شد · در حال ورود به برنامه").assertExists()
+        compose.onAllNodesWithText("ورود با اثر انگشت").assertCountEquals(0)
+        shot("16c-login-unlocked-personal-welcome")
+    }
+
+    @Test fun loginWithoutProfileNameFallsBackToUnlockedTitle() {
+        render { AnimatedLoginScreen("12345", {}, "خوش آمدید", "رمز عبور خود را وارد کنید", "", 0, true, false, {}) }
+        compose.onNodeWithText("قفل باز شد").assertExists()
+        compose.onAllNodesWithText("خوش آمدید", substring = true).assertCountEquals(0)
+    }
+
+    @Test fun requestNumberStartsNumericAndCanSwitchToLetters() {
+        var value by mutableStateOf("")
+        render {
+            val focus = androidx.compose.ui.platform.LocalFocusManager.current
+            Column {
+                RequestNumberField(label = "شماره درخواست", value = value, onValue = { value = it })
+                TextButton(onClick = { focus.clearFocus() }) { Text("خروج از فیلد") }
+            }
+        }
+        val field = compose.onNodeWithTag("request-number-field")
+        compose.onNodeWithContentDescription("تغییر کیبورد به حروف").assertExists()
+        field.performClick()
+        field.performTextInput("۱۴۰۵")
+        compose.runOnIdle { assertEquals("1405", value) }
+        compose.onNodeWithContentDescription("تغییر کیبورد به حروف").performClick()
+        compose.onNodeWithContentDescription("تغییر کیبورد به عدد").assertExists()
+        compose.onNodeWithText("کیبورد حروف · برای برگشت «۱۲۳» را بزنید").assertExists()
+        field.performTextInput("ب/A 7")
+        compose.runOnIdle { assertEquals("1405ب/A7", value) }
+        field.performTextInput("123456789")
+        compose.runOnIdle { assertEquals(12, value.length) }
+        shot("16d-request-number-letters-keyboard")
+        compose.onNodeWithContentDescription("تغییر کیبورد به عدد").performClick()
+        compose.onNodeWithContentDescription("تغییر کیبورد به حروف").assertExists()
+        compose.onNodeWithContentDescription("تغییر کیبورد به حروف").performClick()
+        compose.onNodeWithText("خروج از فیلد").performClick()
+        // Leaving the field resets it: the next visit opens the numeric keyboard again.
+        compose.onNodeWithContentDescription("تغییر کیبورد به حروف").assertExists()
+    }
+
     @Test fun agreementKeepsExplicitConsentAtEnlargedFont() {
         var accepted = false
         var declined = false
