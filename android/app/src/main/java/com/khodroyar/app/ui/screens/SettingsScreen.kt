@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -29,8 +30,9 @@ import com.khodroyar.app.core.holidays.IranHolidays
 import com.khodroyar.app.core.jalali.Jalali
 import com.khodroyar.app.data.backup.AutoBackup
 import com.khodroyar.app.data.backup.AssistantBackup
-import com.khodroyar.app.data.backup.BackupAttachmentCodec
 import com.khodroyar.app.data.backup.BackupFiles
+import com.khodroyar.app.data.backup.EncryptedBackups
+import com.khodroyar.app.security.BackupCrypto
 import com.khodroyar.app.data.legacy.LegacyBackup
 import com.khodroyar.app.data.prefs.AppSettings
 import com.khodroyar.app.data.repo.AppRepository
@@ -76,6 +78,16 @@ fun SettingsScreen(repository: AppRepository, settings: AppSettings, onToggleThe
     var pendingBackupOmittedCount by rememberSaveable { mutableStateOf(0) }
     var restoreJson by remember { mutableStateOf<String?>(null) }
     var restorePreview by remember { mutableStateOf<LegacyBackup.Preview?>(null) }
+    // 5.9.2 encrypted backups: "save" | "share" | "open"; the password itself never enters saved state.
+    var passwordPurpose by remember { mutableStateOf<String?>(null) }
+    var passwordError by remember { mutableStateOf<String?>(null) }
+    var pickedBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var busyText by remember { mutableStateOf<String?>(null) }
+    var restoreKind by remember { mutableStateOf<String?>(null) } // "encrypted" | "device" | "legacy"
+    var showAutoPicker by remember { mutableStateOf(false) }
+    var showLegacyMigration by remember { mutableStateOf(false) }
+    var legacyDownloads by remember { mutableStateOf(0) }
+    var confirmDeleteLegacy by remember { mutableStateOf(false) }
     var goalText by remember { mutableStateOf(settings.monthlyIncomeGoal.trimNumber().digitsOnly()) }
     var showPinDialog by remember { mutableStateOf(false) }
     var lockEnabled by remember { mutableStateOf(pinStore.lockEnabled) }
@@ -88,7 +100,7 @@ fun SettingsScreen(repository: AppRepository, settings: AppSettings, onToggleThe
 
     /* --- real device file storage: pick a folder/name, then actually write the file --- */
     val saveBackup = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument(BackupFiles.MIME_JSON)
+        ActivityResultContracts.CreateDocument(EncryptedBackups.MIME)
     ) { uri ->
         val source = pendingBackupPath?.let { File(it) }
         if (uri == null || source == null) {
@@ -105,8 +117,8 @@ fun SettingsScreen(repository: AppRepository, settings: AppSettings, onToggleThe
                     repository.markBackupDone()
                     val omitted = pendingBackupOmittedCount
                     toast.show(
-                        if (omitted == 0) "فایل پشتیبان با موفقیت ذخیره شد"
-                        else "فایل پشتیبان ذخیره شد؛ $omitted پیوست یا تصویر گفتگو که پیدا نشد یا از سقف حجم بیشتر بود در آن نیست. آن موارد را جداگانه نگه دارید."
+                        if (omitted == 0) "فایل پشتیبان رمزدار با موفقیت ذخیره شد"
+                        else "فایل پشتیبان رمزدار ذخیره شد؛ $omitted پیوست یا تصویر گفتگو که پیدا نشد یا از سقف حجم بیشتر بود در آن نیست. آن موارد را جداگانه نگه دارید."
                     )
                 } else {
                     toast.show("ذخیره در این مکان انجام نشد؛ فضای خالی یا دسترسی پوشه را بررسی و مکان دیگری انتخاب کنید")
@@ -121,12 +133,63 @@ fun SettingsScreen(repository: AppRepository, settings: AppSettings, onToggleThe
         }
     }
 
+    /** Validates the whole backup (attachments, assistant part) off the main thread, then asks. */
+    suspend fun showOpened(json: String, kind: String) {
+        val preview = withContext(Dispatchers.Default) { repository.previewBackup(json) }
+        restoreJson = json
+        restoreKind = kind
+        restorePreview = preview
+    }
+
+    fun createEncrypted(password: CharArray, share: Boolean) {
+        scope.launch {
+            busyText = "در حال ساخت و رمزنگاری پشتیبان…"
+            var file: File? = null
+            try {
+                val created = EncryptedBackups.createWithPassword(context, repository, password)
+                file = created.file
+                if (share) {
+                    withContext(Dispatchers.IO) { BackupFiles.shareBackupFile(context, created.file, "اشتراک فایل پشتیبان رمزدار") }
+                    created.file.delete()
+                    toast.show("فایل پشتیبان رمزدار آماده اشتراک شد؛ رمز را جداگانه و امن نگه دارید.")
+                } else {
+                    pendingBackupPath = created.file.absolutePath
+                    pendingBackupOmittedCount = created.omitted
+                    saveBackup.launch(created.file.name)
+                }
+            } catch (e: CancellationException) {
+                file?.delete(); pendingBackupPath = null; pendingBackupOmittedCount = 0
+                throw e
+            } catch (e: Exception) {
+                file?.delete(); pendingBackupPath = null; pendingBackupOmittedCount = 0
+                toast.show(e.message ?: "ساخت پشتیبان رمزدار انجام نشد؛ فضای خالی دستگاه را بررسی کنید")
+            } finally {
+                password.fill('\u0000')
+                busyText = null
+            }
+        }
+    }
+
     val pickBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        val content = BackupFiles.readFromUri(context, uri)
-        if (content == null) { toast.show("خواندن فایل انجام نشد"); return@rememberLauncherForActivityResult }
-        restoreJson = content
-        restorePreview = repository.previewBackup(content)
+        scope.launch {
+            busyText = "در حال خواندن و بررسی فایل…"
+            try {
+                val picked = EncryptedBackups.read(context, uri)
+                when (picked.kind) {
+                    BackupCrypto.Kind.ENCRYPTED_PASSWORD -> { pickedBytes = picked.bytes; passwordError = null; passwordPurpose = "open" }
+                    BackupCrypto.Kind.ENCRYPTED_DEVICE -> showOpened(EncryptedBackups.openWithDeviceKey(picked.bytes).json, "device")
+                    BackupCrypto.Kind.LEGACY_PLAINTEXT -> showOpened(EncryptedBackups.legacyText(picked.bytes), "legacy")
+                    BackupCrypto.Kind.UNKNOWN -> toast.show("قالب این فایل شناخته نشد؛ فایل پشتیبان خودرویار (.kyb یا .json قدیمی) را انتخاب کنید.")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                toast.show(e.message ?: "خواندن فایل انجام نشد")
+            } finally {
+                busyText = null
+            }
+        }
     }
 
     val requestNotifications = rememberLauncherForActivityResult(
@@ -435,7 +498,7 @@ fun SettingsScreen(repository: AppRepository, settings: AppSettings, onToggleThe
         item {
             SwitchRow(
                 "پشتیبان‌گیری خودکار روزانه",
-                "",
+                "رمزنگاری‌شده با کلید امن همین گوشی، در فضای خصوصی برنامه (۱۴ روز آخر). با حذف برنامه پاک می‌شود و به گوشی دیگر منتقل نمی‌شود؛ برای انتقال، پشتیبان رمزدار بسازید.",
                 settings.autoBackupEnabled,
             ) { v ->
                 repository.updateSettings { it.copy(autoBackupEnabled = v) }
@@ -465,64 +528,44 @@ fun SettingsScreen(repository: AppRepository, settings: AppSettings, onToggleThe
                     Icons.Outlined.Backup,
                 ) {
                     scope.launch {
-                        val ok = AutoBackup.run(context, force = true)
-                        toast.show(if (ok) "پشتیبان خودکار ساخته شد" else "ساخت پشتیبان انجام نشد")
+                        busyText = "در حال ساخت پشتیبان خودکار رمزنگاری‌شده…"
+                        val ok = try { AutoBackup.run(context, force = true) } finally { busyText = null }
+                        toast.show(if (ok) "پشتیبان خودکار رمزنگاری‌شده ساخته شد" else "ساخت پشتیبان انجام نشد")
                     }
                 }
+            }
+        }
+        item {
+            ActionRow("بازگردانی از پشتیبان خودکار", "نسخه‌های رمزنگاری‌شدهٔ روزانهٔ همین گوشی", Icons.Outlined.History) {
+                showAutoPicker = true
             }
         }
         item {
             ActionRow(
-                "ذخیره پشتیبان روی دستگاه",
-                "انتخاب مسیر و ساخت فایل JSON واقعی",
+                "ذخیرهٔ پشتیبان رمزدار روی دستگاه",
+                "AES-256-GCM با رمز شما؛ انتخاب مسیر و ساخت فایل .kyb",
                 Icons.Outlined.SaveAlt,
-            ) {
-                scope.launch {
-                    var exportFile: File? = null
-                    try {
-                        val json = repository.exportBackupJson()
-                        val fileName = BackupFiles.suggestedFileName()
-                        val (file, omittedCount) = withContext(Dispatchers.IO) {
-                            // Record attachments AND chat images that could not be included are both reported.
-                            val skipped = BackupAttachmentCodec.omittedAttachmentCount(json) + AssistantBackup.missingImageCount(json)
-                            BackupFiles.writeExportFile(context, json, fileName) to skipped
-                        }
-                        exportFile = file
-                        pendingBackupPath = file.absolutePath
-                        pendingBackupOmittedCount = omittedCount
-                        saveBackup.launch(fileName)
-                    } catch (e: CancellationException) {
-                        exportFile?.delete()
-                        pendingBackupPath = null
-                        pendingBackupOmittedCount = 0
-                        throw e
-                    } catch (e: Exception) {
-                        exportFile?.delete()
-                        pendingBackupPath = null
-                        pendingBackupOmittedCount = 0
-                        toast.show(e.message ?: "ساخت فایل پشتیبان انجام نشد؛ فضای خالی دستگاه را بررسی کنید")
-                    }
-                }
+            ) { passwordError = null; passwordPurpose = "save" }
+        }
+        item {
+            ActionRow("اشتراک‌گذاری پشتیبان رمزدار", "ارسال فایل رمزنگاری‌شده با پیام‌رسان یا ایمیل", Icons.Outlined.Share) {
+                passwordError = null; passwordPurpose = "share"
             }
         }
         item {
-            ActionRow("اشتراک‌گذاری فایل پشتیبان", "ارسال با پیام‌رسان یا ایمیل", Icons.Outlined.Share) {
-                scope.launch {
-                    try {
-                        val json = repository.exportBackupJson()
-                        val ok = BackupFiles.shareText(context, json, BackupFiles.suggestedFileName(), "اشتراک فایل پشتیبان")
-                        toast.show(if (ok) "فایل پشتیبان آماده اشتراک شد" else "ساخت فایل پشتیبان انجام نشد")
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        toast.show(e.message ?: "ساخت پشتیبان کامل انجام نشد")
-                    }
-                }
+            ActionRow("بازگردانی از فایل", "پشتیبان رمزدار یا فایل قدیمی؛ پیش‌نمایش و تأیید قبل از جایگزینی", Icons.Outlined.Restore) {
+                pickBackup.launch(arrayOf(EncryptedBackups.MIME, BackupFiles.MIME_JSON, "text/plain", "*/*"))
             }
         }
         item {
-            ActionRow("بازگردانی از فایل", "پیش‌نمایش و تأیید قبل از جایگزینی", Icons.Outlined.Restore) {
-                pickBackup.launch(arrayOf(BackupFiles.MIME_JSON, "text/plain", "*/*"))
+            LaunchedEffect(healthToken) { legacyDownloads = withContext(Dispatchers.IO) { AutoBackup.legacyDownloadCount(context) } }
+            if (legacyDownloads > 0) SurfaceCard(Modifier.testTag("legacy-plaintext-downloads")) {
+                Text("پشتیبان‌های قدیمی رمزنگاری‌نشده", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.error)
+                Text("$legacyDownloads فایل پشتیبان خودکار نسخه‌های قبلی به‌صورت رمزنگاری‌نشده در پوشهٔ Download/${AutoBackup.FOLDER} است و برنامه‌های دیگر با دسترسی فایل می‌توانند آن‌ها را بخوانند. اگر به آن‌ها نیاز ندارید حذفشان کنید (پشتیبان‌های جدید رمزنگاری‌شده‌اند).",
+                    style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = { confirmDeleteLegacy = true }, modifier = Modifier.testTag("legacy-plaintext-delete")) {
+                    Text("حذف فایل‌های رمزنگاری‌نشدهٔ قدیمی", color = MaterialTheme.colorScheme.error)
+                }
             }
         }
         item {
@@ -590,7 +633,7 @@ fun SettingsScreen(repository: AppRepository, settings: AppSettings, onToggleThe
     val preview = restorePreview
     if (preview != null) {
         AlertDialog(
-            onDismissRequest = { restorePreview = null; restoreJson = null },
+            onDismissRequest = { restorePreview = null; restoreJson = null; restoreKind = null },
             title = { Text(if (preview.valid) "تأیید بازگردانی" else "فایل نامعتبر") },
             shape = MaterialTheme.shapes.extraLarge,
             text = {
@@ -598,6 +641,17 @@ fun SettingsScreen(repository: AppRepository, settings: AppSettings, onToggleThe
                     Text(preview.error ?: "ساختار فایل پشتیبان قابل خواندن نیست.")
                 } else {
                     Column {
+                        when (restoreKind) {
+                            "encrypted" -> InfoRow("نوع فایل", "رمزدار · AES-256-GCM ✓", valueColor = MaterialTheme.colorScheme.primary)
+                            "device" -> InfoRow("نوع فایل", "پشتیبان خودکار رمزنگاری‌شده ✓", valueColor = MaterialTheme.colorScheme.primary)
+                            else -> {
+                                InfoRow("نوع فایل", "رمزنگاری‌نشده (قدیمی)", valueColor = MaterialTheme.colorScheme.error)
+                                Text("این فایل با نسخهٔ قدیمی و بدون رمزنگاری ساخته شده است. بازگردانی کامل انجام می‌شود؛ پس از آن ساخت پشتیبان رمزدار پیشنهاد می‌شود.",
+                                    color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.testTag("restore-legacy-warning"))
+                                Spacer(Modifier.height(6.dp))
+                            }
+                        }
                         InfoRow("نسخه فایل", preview.version ?: "نامشخص")
                         InfoRow("تاریخ پشتیبان", preview.exportDate ?: "نامشخص")
                         InfoRow("سرویس‌ها", preview.counts.services.toString())
@@ -634,10 +688,12 @@ fun SettingsScreen(repository: AppRepository, settings: AppSettings, onToggleThe
                     enabled = preview.valid,
                     onClick = {
                         val json = restoreJson
+                        val kind = restoreKind
                         restorePreview = null
                         if (json != null) {
                             scope.launch {
-                                val result = repository.restoreBackup(json)
+                                busyText = "در حال بازگردانی… برنامه را نبندید."
+                                val result = try { repository.restoreBackup(json) } finally { busyText = null }
                                 // Restored settings can change which reminders are on,
                                 // so the schedule is rebuilt rather than left stale.
                                 ReminderScheduler.reschedule(context)
@@ -655,16 +711,97 @@ fun SettingsScreen(repository: AppRepository, settings: AppSettings, onToggleThe
                                     }
                                 )
                                 restoreJson = null
+                                restoreKind = null
+                                if (restored != null && kind == "legacy") showLegacyMigration = true
                             }
                         }
                     },
                 ) { Text(tr("بازگردانی", "Restore")) }
             },
             dismissButton = {
-                TextButton(onClick = { restorePreview = null; restoreJson = null }) { Text(tr("انصراف", "Cancel")) }
+                TextButton(onClick = { restorePreview = null; restoreJson = null; restoreKind = null }) { Text(tr("انصراف", "Cancel")) }
             },
         )
     }
+
+    val purpose = passwordPurpose
+    if (purpose != null && busyText == null) {
+        BackupPasswordDialog(
+            creating = purpose != "open",
+            error = passwordError,
+            onDismiss = { passwordPurpose = null; passwordError = null; pickedBytes = null },
+            onConfirm = { chars ->
+                when (purpose) {
+                    "save", "share" -> { passwordPurpose = null; createEncrypted(chars, share = purpose == "share") }
+                    else -> {
+                        val bytes = pickedBytes
+                        if (bytes == null) { chars.fill('\u0000'); passwordPurpose = null } else scope.launch {
+                            busyText = "در حال بررسی رمز و رمزگشایی…"
+                            try {
+                                val opened = EncryptedBackups.openWithPassword(bytes, chars)
+                                passwordPurpose = null; pickedBytes = null; passwordError = null
+                                showOpened(opened.json, "encrypted")
+                            } catch (e: BackupCrypto.OpenError.WrongPassword) {
+                                passwordError = e.message
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                passwordPurpose = null; pickedBytes = null
+                                toast.show(e.message ?: "بازکردن پشتیبان انجام نشد؛ هیچ داده‌ای تغییر نکرد.")
+                            } finally {
+                                chars.fill('\u0000')
+                                busyText = null
+                            }
+                        }
+                    }
+                }
+            },
+        )
+    }
+    if (showAutoPicker) {
+        val entries = remember { AutoBackup.list(context) }
+        AutoBackupPickerDialog(entries, onDismiss = { showAutoPicker = false }, onPick = { entry ->
+            showAutoPicker = false
+            scope.launch {
+                busyText = "در حال رمزگشایی پشتیبان خودکار…"
+                try {
+                    val bytes = withContext(Dispatchers.IO) { entry.file.inputStream().use { BackupCrypto.readBounded(it) } }
+                    showOpened(EncryptedBackups.openWithDeviceKey(bytes).json, "device")
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    toast.show(e.message ?: "بازکردن پشتیبان خودکار انجام نشد")
+                } finally {
+                    busyText = null
+                }
+            }
+        })
+    }
+    if (showLegacyMigration) {
+        LegacyMigrationDialog(
+            onCreateEncrypted = { showLegacyMigration = false; passwordError = null; passwordPurpose = "save" },
+            onDismiss = { showLegacyMigration = false },
+        )
+    }
+    if (confirmDeleteLegacy) {
+        AlertDialog(
+            onDismissRequest = { confirmDeleteLegacy = false },
+            title = { Text("حذف پشتیبان‌های رمزنگاری‌نشده؟") },
+            text = { Text("فقط فایل‌های khodroyar-auto-*.json که خودِ برنامه در Download/${AutoBackup.FOLDER} ساخته بود حذف می‌شوند. اطلاعات برنامه و پشتیبان‌های رمزنگاری‌شده دست نمی‌خورند. این کار بازگشت‌پذیر نیست.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDeleteLegacy = false
+                    scope.launch {
+                        val removed = withContext(Dispatchers.IO) { AutoBackup.deleteLegacyDownloads(context) }
+                        healthToken++
+                        toast.show("$removed فایل رمزنگاری‌نشدهٔ قدیمی حذف شد")
+                    }
+                }, modifier = Modifier.testTag("legacy-plaintext-delete-confirm")) { Text("حذف", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDeleteLegacy = false }) { Text("انصراف") } },
+        )
+    }
+    busyText?.let { BackupBusyDialog(it) }
 
     if (showPinDialog) {
         PinDialog(

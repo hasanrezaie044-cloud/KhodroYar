@@ -38,6 +38,8 @@ class CarManagerApp : Application(), Configuration.Provider {
         // Source reports, drafts, credentials and service records are untouched.
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
             runCatching { java.io.File(noBackupFilesDir, "offline-ocr").deleteRecursively() }
+            // Stale share/export staging copies (backups, reports, camera) never linger in cache.
+            runCatching { com.khodroyar.app.data.backup.BackupFiles.cleanStaleExports(this@CarManagerApp) }
         }
         Notifications.ensureChannels(this)
         runCatching { ReminderScheduler.sync(this) }

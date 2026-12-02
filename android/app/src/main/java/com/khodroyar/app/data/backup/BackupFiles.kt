@@ -114,33 +114,44 @@ object BackupFiles {
         null
     }
 
-    /** Keeps an internal copy for automatic-backup fallback; this folder is removed on uninstall. */
-    fun writeInternalCopy(context: Context, content: String, fileName: String): File? = try {
-        val dir = File(context.filesDir, "VehicleManager").apply { mkdirs() }
-        val temporary = File(dir, ".$fileName.${UUID.randomUUID()}.tmp")
-        val target = File(dir, fileName)
-        FileOutputStream(temporary).use { stream ->
-            OutputStreamWriter(stream, Charsets.UTF_8).buffered().use { writer ->
-                writer.write(content)
-                writer.flush()
-                stream.fd.sync()
+    /** Atomic cache file for an encrypted backup before the user picks where it goes. */
+    fun writeExportFile(context: Context, content: ByteArray, fileName: String): File {
+        require(content.isNotEmpty()) { "پشتیبان خالی ساخته نشد." }
+        val directory = File(context.cacheDir, "backup-exports")
+        check(directory.isDirectory || directory.mkdirs()) { "فضای موقت برای ساخت پشتیبان در دسترس نیست." }
+        val target = File(directory, fileName)
+        check(!target.exists()) { "نام فایل موقت پشتیبان تکراری است." }
+        val temporary = File(directory, ".$fileName.${UUID.randomUUID()}.tmp")
+        try {
+            FileOutputStream(temporary).use { stream -> stream.write(content); stream.flush(); stream.fd.sync() }
+            check(temporary.length() == content.size.toLong() && temporary.renameTo(target)) {
+                "ذخیرهٔ موقت پشتیبان کامل نشد. فضای خالی دستگاه را بررسی کنید."
             }
-        }
-        if (!temporary.renameTo(target)) {
+            return target
+        } catch (e: Exception) {
             temporary.delete()
-            null
-        } else target
-    } catch (e: Exception) {
-        null
+            throw e
+        }
     }
 
-    fun shareText(context: Context, content: String, fileName: String, chooserTitle: String): Boolean = try {
+    /** Copies an encrypted backup into the FileProvider share folder (cache/exports only). */
+    fun shareBackupFile(context: Context, source: File, chooserTitle: String) {
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
-        val file = File(dir, fileName).apply { writeText(content) }
-        shareFile(context, file, MIME_JSON, chooserTitle)
-        true
-    } catch (e: Exception) {
-        false
+        val shared = File(dir, source.name)
+        source.copyTo(shared, overwrite = true)
+        shareFile(context, shared, EncryptedBackups.MIME, chooserTitle)
+    }
+
+    /**
+     * Temp-file hygiene: share/export staging files (backups, reports, camera captures)
+     * older than [maxAgeMs] are removed at app start. Nothing outside the two cache
+     * staging folders is touched.
+     */
+    fun cleanStaleExports(context: Context, maxAgeMs: Long = 24 * 60 * 60 * 1000L) {
+        val now = System.currentTimeMillis()
+        listOf(File(context.cacheDir, "exports"), File(context.cacheDir, "backup-exports")).forEach { dir ->
+            dir.listFiles()?.filter { it.isFile && now - it.lastModified() > maxAgeMs }?.forEach { it.delete() }
+        }
     }
 
     fun shareFile(context: Context, file: File, mime: String, chooserTitle: String) {

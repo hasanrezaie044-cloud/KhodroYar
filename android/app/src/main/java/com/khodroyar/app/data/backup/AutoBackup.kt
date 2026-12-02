@@ -1,145 +1,125 @@
 package com.khodroyar.app.data.backup
 
 import android.content.ContentUris
-import android.content.ContentValues
-import android.content.ContentResolver
 import android.content.Context
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.annotation.RequiresApi
+import com.khodroyar.app.BuildConfig
 import com.khodroyar.app.core.jalali.Jalali
 import com.khodroyar.app.data.prefs.SettingsStore
 import com.khodroyar.app.data.repo.AppRepository
+import com.khodroyar.app.security.BackupCrypto
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 
 /**
  * Automatic daily backup — the work behind [com.khodroyar.app.notifications.AutoBackupWorker].
  *
- * Where it writes, in order:
- *  1. **Download/KhodroYar** through MediaStore (Android 10+). No permission and no
- *     picker, and — unlike the app's private folder — these files stay on the phone
- *     if the app is uninstalled, which is exactly when a backup is needed. Restore
- *     with Settings → "بازگردانی از فایل".
- *  2. The app's own folder (`VehicleManager`) when MediaStore is unavailable (Android 9
- *     and older, or the insert failed). That copy is removed with the app.
+ * 5.9.2: written ONLY to the app's private `no_backup/auto-backups` folder and encrypted
+ * (AES-256-GCM, per-backup data key wrapped by the non-exportable [DeviceBackupKey]).
+ * Up to 5.9.1 this was plaintext JSON in public Download/KhodroYar, readable by other apps.
+ * Those older files are never touched silently; Settings shows them as “unencrypted” and
+ * offers an explicit delete.
  *
- * One file per day, `khodroyar-auto-<jalali date>.json`; the newest [KEEP] are kept.
- * [AppSettings.autoBackupLastDate] is the dedup guard so a retry or a catch-up run can
- * never produce a second backup for the same day (unless [run] is forced).
+ * Scope (shown in the UI): these copies are for going back to an earlier day on THIS
+ * install. They are removed on uninstall and cannot be opened on another phone; moving
+ * phones uses the password-protected manual backup.
+ *
+ * One file per day, `khodroyar-auto-<jalali date>.kyb`; the newest [KEEP] are kept.
+ * [AppSettings.autoBackupLastDate] is the dedup guard (unless [run] is forced).
  */
 object AutoBackup {
 
     const val FOLDER = "KhodroYar"
+    const val PLACE = "فضای خصوصی و رمزنگاری‌شدهٔ برنامه"
     private const val PREFIX = "khodroyar-auto-"
     private const val KEEP = 14
+
+    fun directory(context: Context) = File(context.noBackupFilesDir, "auto-backups")
+
+    data class Entry(val date: String, val file: File, val sizeBytes: Long)
 
     /** @return true when a backup exists for today (written now or earlier today). */
     suspend fun run(context: Context, force: Boolean = false): Boolean = withContext(Dispatchers.IO) {
         val store = SettingsStore.get(context)
         val today = Jalali.todayString()
-        if (!force && store.current.autoBackupLastDate == today) return@withContext true
+        if (!force && store.current.autoBackupLastDate == today && list(context).any { it.date == today }) return@withContext true
 
-        val json = try {
-            AppRepository(context.applicationContext).exportBackupJson()
+        // No key → no backup. There is deliberately no plaintext fallback.
+        val key = DeviceBackupKey.getOrCreate() ?: return@withContext false
+        val sealed = try {
+            val json = AppRepository(context.applicationContext).exportBackupJson()
+            BackupCrypto.encryptWithKey(json, key, BuildConfig.VERSION_NAME)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             return@withContext false
         }
-        val name = PREFIX + today.replace("/", "-") + ".json"
-        val place = saveToDownloads(context, json, name) ?: saveInternal(context, json, name)
-            ?: return@withContext false
+        val name = PREFIX + today.replace("/", "-") + "." + EncryptedBackups.EXTENSION
+        writePrivateAtomically(directory(context), name, sealed) ?: return@withContext false
+        prune(context)
+        removeLegacyInternalCopies(context)
 
-        store.update { it.copy(autoBackupLastDate = today, autoBackupLastPlace = place) }
+        store.update { it.copy(autoBackupLastDate = today, autoBackupLastPlace = PLACE) }
         // A real backup now exists, so the "you haven't backed up lately" reminder is moot.
         store.markBackupDone()
         true
     }
 
-    private fun saveToDownloads(context: Context, content: String, name: String): String? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
-        return try {
-            saveToDownloadsQ(context, content, name)
-        } catch (e: Exception) {
-            null
-        }
+    fun list(context: Context): List<Entry> =
+        directory(context).listFiles { f -> f.isFile && f.name.startsWith(PREFIX) && f.name.endsWith("." + EncryptedBackups.EXTENSION) }
+            .orEmpty()
+            .map { Entry(it.name.removePrefix(PREFIX).substringBeforeLast('.').replace("-", "/"), it, it.length()) }
+            .sortedByDescending { it.file.name }
+
+    private fun prune(context: Context) {
+        runCatching { list(context).drop(KEEP).forEach { it.file.delete() } }
+        // Interrupted atomic writes.
+        runCatching { directory(context).listFiles { f -> f.name.endsWith(".tmp") }?.forEach { it.delete() } }
     }
 
-    @RequiresApi(Build.VERSION_CODES.Q)
-    private fun saveToDownloadsQ(context: Context, content: String, name: String): String? {
-        val resolver = context.contentResolver
-        val relative = "${Environment.DIRECTORY_DOWNLOADS}/$FOLDER"
-        // Keep any existing good copy until the replacement has been fully written and
-        // published. If creation or writing fails, the previous day's file remains usable.
-        val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-            put(MediaStore.MediaColumns.MIME_TYPE, BackupFiles.MIME_JSON)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, relative)
-            put(MediaStore.MediaColumns.IS_PENDING, 1)
-        }
-        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
-        if (!BackupFiles.writeToUri(context, uri, content)) {
-            resolver.delete(uri, null, null)
-            return null
-        }
-        val published = runCatching {
-            resolver.update(
-                uri,
-                ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) },
-                null, null,
-            ) > 0
-        }.getOrDefault(false)
-        if (!published) {
-            resolver.delete(uri, null, null)
-            return null
-        }
-        // Remove previous same-day copies only after the replacement is visible.
-        val newId = ContentUris.parseId(uri)
+    /**
+     * ≤ 5.9.1 wrote plaintext auto-backup copies into private `files/VehicleManager` on old
+     * Android versions. Once an encrypted replacement exists they are deleted; nothing else
+     * in that folder is touched.
+     */
+    private fun removeLegacyInternalCopies(context: Context) {
         runCatching {
-            resolver.delete(
-                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-                "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? AND ${MediaStore.MediaColumns._ID} != ?",
-                arrayOf(name, "$relative%", newId.toString()),
-            )
-        }
-        pruneDownloads(resolver, relative)
-        return relative
-    }
-
-    /** Keeps the newest [KEEP] backups this app created; anything else is never touched. */
-    @RequiresApi(Build.VERSION_CODES.Q)
-    private fun pruneDownloads(resolver: ContentResolver, relative: String) {
-        try {
-            val ids = mutableListOf<Long>()
-            resolver.query(
-                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-                arrayOf(MediaStore.MediaColumns._ID),
-                "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?",
-                arrayOf("$PREFIX%", "$relative%"),
-                "${MediaStore.MediaColumns.DISPLAY_NAME} DESC",
-            )?.use { c ->
-                while (c.moveToNext()) ids.add(c.getLong(0))
-            }
-            // File names embed the Jalali date, so name order is date order.
-            ids.drop(KEEP).forEach { id ->
-                resolver.delete(ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, id), null, null)
-            }
-        } catch (_: Exception) {
-            // Pruning is housekeeping; a failure must not fail the backup itself.
-        }
-    }
-
-    private fun saveInternal(context: Context, content: String, name: String): String? {
-        val file = BackupFiles.writeInternalCopy(context, content, name) ?: return null
-        try {
-            file.parentFile?.listFiles { f -> f.name.startsWith(PREFIX) }
-                ?.sortedByDescending { it.name }
-                ?.drop(KEEP)
+            File(context.filesDir, "VehicleManager").listFiles { f -> f.name.startsWith(PREFIX) && f.name.endsWith(".json") }
                 ?.forEach { it.delete() }
-        } catch (_: Exception) { }
-        return "حافظهٔ داخلی برنامه"
+        }
+    }
+
+    // ------------------------------------------- legacy plaintext files in Downloads
+
+    /** How many ≤ 5.9.1 plaintext auto-backups this install can still see in Download/KhodroYar. */
+    fun legacyDownloadCount(context: Context): Int =
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) 0 else runCatching { legacyDownloadIds(context).size }.getOrDefault(0)
+
+    /** Explicit user action only. Deletes just this app's own `khodroyar-auto-*.json` files. */
+    fun deleteLegacyDownloads(context: Context): Int {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return 0
+        return runCatching {
+            legacyDownloadIds(context).sumOf { id ->
+                context.contentResolver.delete(ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, id), null, null)
+            }
+        }.getOrDefault(0)
+    }
+
+    @RequiresApi(29)
+    private fun legacyDownloadIds(context: Context): List<Long> {
+        val ids = mutableListOf<Long>()
+        context.contentResolver.query(
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+            arrayOf(MediaStore.MediaColumns._ID),
+            "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?",
+            arrayOf("$PREFIX%.json", "${Environment.DIRECTORY_DOWNLOADS}/$FOLDER%"),
+            null,
+        )?.use { c -> while (c.moveToNext()) ids.add(c.getLong(0)) }
+        return ids
     }
 }
