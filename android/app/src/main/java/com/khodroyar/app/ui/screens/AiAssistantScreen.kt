@@ -42,6 +42,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.khodroyar.app.core.net.NetService
+import com.khodroyar.app.core.net.NetworkPolicy
 import com.khodroyar.app.ai.*
 import com.khodroyar.app.ui.components.ConfirmDialog
 import com.khodroyar.app.ui.components.LocalToast
@@ -56,6 +58,7 @@ fun AiAssistantScreen(vm: AiAssistantViewModel = viewModel(), onNavigate: (Agent
     val keyboard = LocalSoftwareKeyboardController.current
     val settings = vm.settings
     var showSettings by remember { mutableStateOf(false) }
+    var confirmImageSend by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
     var showModels by remember { mutableStateOf(false) }
     var showAttachments by remember { mutableStateOf(false) }
@@ -134,12 +137,17 @@ fun AiAssistantScreen(vm: AiAssistantViewModel = viewModel(), onNavigate: (Agent
         }
         if (settings.mode == AiMode.LOCAL) AgentSuggestions(vm.localContext.suggestions,
             enabled = settings.enabled && !vm.busy && !vm.savingSettings, onPick = vm::send)
+        if (settings.enabled && settings.mode != AiMode.LOCAL) OutboundIndicator(settings.mode)
         ChatComposer(value = vm.draftText, onChange = vm::editDraft,
             image = vm.draftImage?.let(vm.imageStore::file), imageLoading = vm.imageLoading,
             enabled = settings.enabled && !vm.networkBusy && (vm.pending == null || settings.mode == AiMode.LOCAL), busy = vm.busy,
             placeholder = if (vm.pending != null && settings.mode != AiMode.LOCAL) "ابتدا تأیید یا لغو کنید" else "پیام شما…",
             onAdd = { showAttachments = true }, onRemoveImage = vm::removeDraftImage,
-            onSend = { focusManager.clearFocus(); keyboard?.hide(); vm.sendDraft() },
+            onSend = {
+                focusManager.clearFocus(); keyboard?.hide()
+                // A photo/document leaves the phone only after its own confirmation.
+                if (settings.mode != AiMode.LOCAL && vm.draftImage != null) confirmImageSend = true else vm.sendDraft()
+            },
             onVoice = {
                 try { voice.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                     .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fa-IR").putExtra(RecognizerIntent.EXTRA_PROMPT, "پیام شما")) }
@@ -179,6 +187,14 @@ fun AiAssistantScreen(vm: AiAssistantViewModel = viewModel(), onNavigate: (Agent
         onRemove = { showTasks = false; vm.removeAutomation(it.id) },
         onCreate = { showTasks = false; if (settings.mode != AiMode.LOCAL) vm.useLocalMode(); vm.send("روزای کاری هزینه قهوه‌مو ثبت کن") }, onDismiss = { showTasks = false })
     if (vm.needsConsent) ConsentDialog(settings, vm::acceptConsent, vm::declineConsent)
+    if (confirmImageSend) {
+        val provider = AIProviderRegistry.get(settings.mode)
+        AlertDialog(onDismissRequest = { confirmImageSend = false }, modifier = Modifier.testTag("ai-image-send-confirm"),
+            title = { Text("ارسال تصویر به ${provider.title}؟") },
+            text = { Text("تصویر پیوست‌شده (بدون اطلاعات مکان و EXIF) همراه پیام به ${provider.title} (${outboundDomain(settings.mode)}) ارسال می‌شود. تصویر ممکن است نام، مبلغ یا اطلاعات شخصی داشته باشد؛ فقط در صورت اطمینان ادامه دهید.") },
+            confirmButton = { Button(onClick = { confirmImageSend = false; vm.sendDraft() }, modifier = Modifier.testTag("ai-image-send-ok")) { Text("ارسال") } },
+            dismissButton = { TextButton(onClick = { confirmImageSend = false }) { Text("انصراف") } })
+    }
     if (showSettings && !vm.needsConsent) AIProviderSettingsDialog(current = settings, message = vm.testMessage,
         hasKey = vm.hasOpenRouterKey, models = vm.modelState, onRefresh = { vm.refreshModels() }, saving = vm.networkBusy,
         error = vm.settingsError, diagnostics = vm.diagnostics, ledger = vm.usageLedger,
@@ -280,6 +296,26 @@ private fun TypingBubble(canStop: Boolean, onStop: () -> Unit) {
         Text(if (canStop) "در حال پاسخ…" else "در حال انجام عملیات…", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (canStop) TextButton(onStop) { Text("توقف") }
     }
+}
+
+private fun outboundDomain(mode: AiMode): String = when (mode) {
+    AiMode.GROQ -> NetService.GROQ.domain
+    else -> NetService.OPENROUTER.domain
+}
+
+/** Always-visible statement of who receives the next message, or why nothing can be sent. */
+@Composable
+private fun OutboundIndicator(mode: AiMode) {
+    val policy by NetworkPolicy.state.collectAsState()
+    val service = if (mode == AiMode.GROQ) NetService.GROQ else NetService.OPENROUTER
+    val block = policy.blockReason(service)
+    Text(
+        block?.let { it.messageFa + " (تنظیمات › اتصالات اینترنت و حریم خصوصی)" }
+            ?: "پیام بعدی به ${AIProviderRegistry.get(mode).title} · ${service.domain} ارسال می‌شود؛ شماره تلفن، ایمیل و شمارهٔ کارت در نتایج ابزارها پنهان می‌شود.",
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 2.dp).testTag("ai-outbound-indicator"),
+        style = MaterialTheme.typography.labelSmall,
+        color = if (block != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 @Composable

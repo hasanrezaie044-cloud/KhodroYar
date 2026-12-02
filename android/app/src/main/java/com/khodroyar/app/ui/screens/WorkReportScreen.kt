@@ -438,6 +438,8 @@ private fun appServiceText(service: AppWorkService): String =
 @Composable
 private fun FastOcrAssistDialog(vm: WorkReportViewModel, close: () -> Unit) {
     var keyDraft by remember { mutableStateOf("") }
+    val policy by com.khodroyar.app.core.net.NetworkPolicy.state.collectAsState()
+    val ocrBlock = policy.blockReason(com.khodroyar.app.core.net.NetService.FASTOCR)
     FullReportDialog(close, "خواندن آنلاین صفحه‌ها با FastOCR") {
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp).testTag("report-online-consent-list"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("خواندن تصویر فقط آنلاین است؛ بدون تأیید صریح این پنجره هیچ سندی ارسال نمی‌شود.", style = MaterialTheme.typography.bodySmall)
@@ -455,6 +457,18 @@ private fun FastOcrAssistDialog(vm: WorkReportViewModel, close: () -> Unit) {
                 Text("کلید فقط روی همین گوشی و رمزنگاری‌شده نگه داشته می‌شود و در هیچ گزارش/صادراتی درج نمی‌شود.", style = MaterialTheme.typography.labelSmall)
             }
             Text("گیرندهٔ تصاویر: api.fastocr.org", modifier = Modifier.testTag("report-fastocr-host"), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+            // Name exactly what will leave the phone: the user's own files, page by page.
+            Text("فایل‌هایی که ارسال می‌شوند:", style = MaterialTheme.typography.labelLarge)
+            Column(Modifier.testTag("report-fastocr-files")) {
+                vm.pages.groupBy { it.name }.forEach { (name, pages) ->
+                    Text("• $name" + if (pages.size > 1) " (${pages.size} صفحه)" else "", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            Text("روی سرویس فقط با نام خنثی page-N.pdf ثبت می‌شوند؛ هیچ کپی اضافه‌ای روی گوشی ساخته یا متن استخراج‌شده ثبت (log) نمی‌شود.", style = MaterialTheme.typography.labelSmall)
+            ocrBlock?.let {
+                Text(it.messageFa + " (تنظیمات › اتصالات اینترنت و حریم خصوصی)", modifier = Modifier.testTag("report-fastocr-blocked"),
+                    color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
             Text("نتیجه فقط پیش‌نویس گزارش را جایگزین می‌کند؛ اصلاح‌های قبلی آن بازنشانی می‌شوند و سوابق برنامه تغییر نمی‌کنند. مقدار خالی صفر نمی‌شود.", style = MaterialTheme.typography.bodySmall)
             Text("سند ممکن است نام و مبالغ محرمانه داشته باشد؛ مدت نگهداری و حذف نزد سرویس تابع سیاست FastOCR است؛ فقط در صورت موافقت با آن ارسال کنید.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
@@ -464,7 +478,7 @@ private fun FastOcrAssistDialog(vm: WorkReportViewModel, close: () -> Unit) {
                 Button(onClick = {
                     val ok = if (vm.fastOcrKeySaved) true else vm.saveFastOcrKey(keyDraft)
                     if (ok) { vm.recognizeFastOcr(); close() }
-                }, enabled = keyReady && vm.pages.isNotEmpty() && !vm.busy,
+                }, enabled = keyReady && vm.pages.isNotEmpty() && !vm.busy && ocrBlock == null,
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("report-online-send")) { Text("ارسال به api.fastocr.org و پیش‌پر کردن") }
                 OutlinedButton(onClick = close, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("report-online-cancel")) { Text("انصراف؛ هیچ چیز ارسال نشود") }
             }

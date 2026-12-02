@@ -107,7 +107,7 @@ class PersianToolAgent(
     }
     private fun resultMessage(t: Turn, call: FunctionCall, result: ToolOutcome) {
         t.messages += FunctionMessage("tool", JSONObject().put("ok", result.ok).apply { result.operationId?.let { put("operation_id", it) } }
-            .put("result", AiTextSafety.redact(result.text).take(PersianAgentLimits.TOOL_RESULT_CHARS))
+            .put("result", AiTextSafety.redactPersonal(AiTextSafety.redact(result.text)).take(PersianAgentLimits.TOOL_RESULT_CHARS))
             .put("truncated", result.text.length > PersianAgentLimits.TOOL_RESULT_CHARS).toString(), toolCallId = call.id)
     }
     private suspend fun advance(t: Turn, onText: (String) -> Unit, onResult: suspend (String, ToolOutcome) -> Unit): AgentStep {
