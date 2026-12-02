@@ -186,6 +186,18 @@ object Notifications {
         target == maintenanceTarget(it)
     }
 
+    private val KNOWN_TARGETS = setOf(TARGET_MAINTENANCE, TARGET_FINANCE, TARGET_INSURANCE, TARGET_SETTINGS, TARGET_CALENDAR,
+        TARGET_HOME, TARGET_AGENT, TARGET_TRAFFIC, TARGET_SERVICES, TARGET_BACKUP)
+
+    /**
+     * MainActivity is exported (launcher), so any app can send it an intent. Only the
+     * app's own fixed navigation targets are accepted; anything else is ignored.
+     */
+    fun validTarget(raw: String?): String? {
+        val target = raw?.takeIf { it.length <= 64 } ?: return null
+        return target.takeIf { it in KNOWN_TARGETS || maintenanceTypeFromTarget(it) != null }
+    }
+
     private const val GROUP_KEY = "khodroyar.notifications"
     private const val BRAND_COLOR = 0xFF5B4BDB.toInt()
 

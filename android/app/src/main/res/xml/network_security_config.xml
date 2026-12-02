@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  5.9.2: HTTPS only, system trust store only. No cleartext, no user-installed CAs,
+  no debug overrides, no pinning exceptions. Every outbound request is additionally
+  gated by NetworkPolicy (Privacy Mode, per-service switches, host allow-list).
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

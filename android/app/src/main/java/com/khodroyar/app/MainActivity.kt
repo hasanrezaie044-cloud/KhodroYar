@@ -30,7 +30,7 @@ class MainActivity : FragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        intent.getStringExtra(Notifications.EXTRA_TARGET)?.let { launchTarget = it }
+        Notifications.validTarget(runCatching { intent.getStringExtra(Notifications.EXTRA_TARGET) }.getOrNull())?.let { launchTarget = it }
     }
 
     @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
@@ -51,7 +51,7 @@ class MainActivity : FragmentActivity() {
 
         // Cold start from a notification tap (not a rotation, which re-delivers the intent).
         if (savedInstanceState == null) {
-            intent?.getStringExtra(Notifications.EXTRA_TARGET)?.let { launchTarget = it }
+            Notifications.validTarget(runCatching { intent?.getStringExtra(Notifications.EXTRA_TARGET) }.getOrNull())?.let { launchTarget = it }
         }
 
         setContent {

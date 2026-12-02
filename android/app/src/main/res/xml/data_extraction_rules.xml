@@ -1,5 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  allowBackup="false": no cloud backup. Device-to-device transfer may still copy app data on
+  Android 12+, so every credential / Keystore-bound file is excluded explicitly: encrypted
+  preferences cannot be decrypted on another phone (Keystore keys never move) and must not
+  travel. Auto-backups live in no_backup/ and never transfer.
+-->
 <data-extraction-rules>
-    <cloud-backup><exclude domain="root" /><exclude domain="database" /><exclude domain="sharedpref" /></cloud-backup>
-    <device-transfer><exclude domain="sharedpref" path="khodroyar_provider_credentials.xml" /><exclude domain="sharedpref" path="khodroyar_ai_usage.xml" /><exclude domain="sharedpref" path="khodroyar_ai_models.xml" /><exclude domain="sharedpref" path="khodroyar_openrouter_credentials.xml" /><exclude domain="root" /><exclude domain="sharedpref" path="khodroyar_gapgpt_credentials.xml" /><exclude domain="sharedpref" path="khodroyar_agent_automations.xml" /></device-transfer>
+    <cloud-backup>
+        <exclude domain="root" />
+        <exclude domain="file" />
+        <exclude domain="database" />
+        <exclude domain="sharedpref" />
+        <exclude domain="external" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="root" />
+        <exclude domain="sharedpref" path="khodroyar_provider_credentials.xml" />
+        <exclude domain="sharedpref" path="khodroyar_openrouter_credentials.xml" />
+        <exclude domain="sharedpref" path="khodroyar_fastocr_credentials.xml" />
+        <exclude domain="sharedpref" path="khodroyar_neshan_credentials.xml" />
+        <exclude domain="sharedpref" path="khodroyar_gapgpt_credentials.xml" />
+        <exclude domain="sharedpref" path="car_secure_prefs.xml" />
+        <exclude domain="sharedpref" path="khodroyar_ai_usage.xml" />
+        <exclude domain="sharedpref" path="khodroyar_ai_models.xml" />
+        <exclude domain="sharedpref" path="khodroyar_agent_automations.xml" />
+    </device-transfer>
 </data-extraction-rules>
