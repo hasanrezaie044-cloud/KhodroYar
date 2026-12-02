@@ -335,7 +335,8 @@ class OrbitUiSmokeTest {
         field.performTextInput("ب/A 7")
         compose.runOnIdle { assertEquals("1405ب/A7", value) }
         field.performTextInput("123456789")
-        compose.runOnIdle { assertEquals(12, value.length) }
+        // 6.0.0: no 12-character cap any more; the whole request number is kept.
+        compose.runOnIdle { assertEquals("1405ب/A7123456789", value); assertEquals(17, value.length) }
         shot("16d-request-number-letters-keyboard")
         compose.onNodeWithContentDescription("تغییر کیبورد به عدد").performClick()
         compose.onNodeWithContentDescription("تغییر کیبورد به حروف").assertExists()
