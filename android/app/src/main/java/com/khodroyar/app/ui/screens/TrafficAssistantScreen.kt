@@ -28,6 +28,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.khodroyar.app.core.net.NetService
+import com.khodroyar.app.core.net.NetworkBlockedException
+import com.khodroyar.app.core.net.NetworkPolicy
+import com.khodroyar.app.data.prefs.SettingsStore
+import com.khodroyar.app.security.NeshanApiKey
 import com.khodroyar.app.traffic.TrafficRepository
 import com.khodroyar.app.traffic.TrafficLevel
 import com.khodroyar.app.traffic.RouteStatus
@@ -48,7 +53,10 @@ fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository
     val scope = rememberCoroutineScope()
     val settings by repository.settings.collectAsState(initial = repository.settingsNow)
 
-    var apiKeyDraft by remember(settings.neshanApiKey) { mutableStateOf(settings.neshanApiKey) }
+    // The saved key is never shown again or pre-filled; it stays Keystore-encrypted.
+    var apiKeyDraft by remember { mutableStateOf("") }
+    val policy by NetworkPolicy.state.collectAsState()
+    val neshanBlock = policy.blockReason(NetService.NESHAN)
     var showKey by remember { mutableStateOf(false) }
     var keySavedMsg by remember { mutableStateOf<String?>(null) }
 
@@ -64,6 +72,10 @@ fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository
             error = "ابتدا کلید API نشان را وارد و ذخیره کنید"
             return
         }
+        if (neshanBlock != null) {
+            error = neshanBlock.messageFa
+            return
+        }
         scope.launch {
             loading = true
             error = null
@@ -72,6 +84,8 @@ fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository
                 lastUpdated = java.text.SimpleDateFormat("HH:mm", java.util.Locale("fa")).format(java.util.Date())
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
+            } catch (e: NetworkBlockedException) {
+                error = e.reason.messageFa
             } catch (_: Exception) {
                 error = "دریافت وضعیت معتبر مسیر انجام نشد؛ اینترنت و کلید نشان را بررسی کنید."
             } finally {
@@ -80,10 +94,10 @@ fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository
         }
     }
 
-    LaunchedEffect(settings.neshanApiKey) {
-        if (settings.neshanApiKey.isNotBlank()) refresh()
-    }
-    LaunchedEffect(autoRefresh, settings.neshanApiKey) {
+    // 5.9.2: no request when the screen opens; only the refresh button or the user's own
+    // auto-refresh switch reaches api.neshan.org.
+    LaunchedEffect(autoRefresh, settings.neshanApiKey, neshanBlock) {
+        if (neshanBlock != null) autoRefresh = false
         while (autoRefresh && settings.neshanApiKey.isNotBlank()) {
             delay(TimeUnit.MINUTES.toMillis(15))
             if (autoRefresh) refresh()
@@ -96,10 +110,19 @@ fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository
     ) {
         Text("اصفهان و مسیرهای مبارکه", style = MaterialTheme.typography.titleMedium)
         Text("وضعیت، برآورد زمان مسیر در جهت مشخص‌شده است؛ نه ترافیک تک‌تک نقاط.", style = MaterialTheme.typography.bodySmall)
+        Text("فقط با دکمهٔ «بروزرسانی» (یا تازه‌سازی خودکاری که خودتان روشن کنید) مختصات ثابت ابتدا و انتهای مسیرها به api.neshan.org فرستاده می‌شود؛ موقعیت و GPS شما هرگز خوانده یا ارسال نمی‌شود.",
+            modifier = Modifier.testTag("traffic-privacy-note"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        neshanBlock?.let {
+            Text(it.messageFa + " برای استفاده، آن را از «تنظیمات › اتصالات اینترنت و حریم خصوصی» روشن کنید.",
+                modifier = Modifier.testTag("traffic-network-blocked"), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
         Collapsible(title = "اتصال به نشان", summary = if (settings.neshanApiKey.isBlank()) "کلید تنظیم نشده" else "کلید ذخیره شده",
             initiallyExpanded = settings.neshanApiKey.isBlank()) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("کلید API نشان", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                if (settings.neshanApiKey.isNotBlank()) Text(
+                    "کلید از قبل با Android Keystore رمزنگاری و ذخیره شده است و دوباره نمایش داده نمی‌شود. برای تعویض، کلید جدید را وارد کنید.",
+                    modifier = Modifier.testTag("traffic-key-saved"), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
                 OutlinedTextField(
                     value = apiKeyDraft,
                     onValueChange = { apiKeyDraft = it; keySavedMsg = null },
@@ -118,15 +141,26 @@ fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(onClick = {
-                        val trimmed = apiKeyDraft.trim()
-                        repository.updateSettings { it.copy(neshanApiKey = trimmed) }
+                        val store = SettingsStore.get(context)
+                        keySavedMsg = when {
+                            NeshanApiKey.normalize(apiKeyDraft) == null -> "کلید معتبر نیست (بدون فاصله، حداقل ۸ نویسه)."
+                            store.saveNeshanKey(apiKeyDraft) -> "کلید رمزنگاری و ذخیره شد"
+                            else -> "ذخیرهٔ امن کلید ممکن نشد؛ کلید ذخیره نشد."
+                        }
+                        apiKeyDraft = ""
                         TrafficCheckScheduler.sync(context)
-                        keySavedMsg = if (trimmed.isEmpty()) "کلید پاک شد" else "کلید ذخیره شد"
-                    }) { Text("ذخیره کلید") }
-                    OutlinedButton(onClick = {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://platform.neshan.org/")))
-                    }) { Text("دریافت کلید") }
+                    }, enabled = apiKeyDraft.isNotBlank(), modifier = Modifier.testTag("traffic-key-save")) { Text("ذخیره کلید") }
+                    if (settings.neshanApiKey.isNotBlank()) OutlinedButton(onClick = {
+                        val store = SettingsStore.get(context)
+                        keySavedMsg = if (store.clearNeshanKey()) "کلید حذف شد" else "حذف کلید انجام نشد"
+                        statuses = emptyMap(); autoRefresh = false
+                        if (settings.trafficNotifyEnabled) repository.updateSettings { it.copy(trafficNotifyEnabled = false) }
+                        TrafficCheckScheduler.sync(context)
+                    }, modifier = Modifier.testTag("traffic-key-clear")) { Text("حذف کلید") }
                 }
+                TextButton(onClick = {
+                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://platform.neshan.org/"))) }
+                }) { Text("دریافت کلید از platform.neshan.org") }
                 keySavedMsg?.let {
                     Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
                 }
@@ -157,7 +191,7 @@ fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Button(
                 onClick = { refresh() },
-                enabled = !loading && settings.neshanApiKey.isNotBlank(),
+                enabled = !loading && settings.neshanApiKey.isNotBlank() && neshanBlock == null,
                 modifier = Modifier.weight(1f).testTag("traffic-refresh"),
             ) {
                 if (loading) {
@@ -171,8 +205,8 @@ fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository
             }
             FilterChip(
                 selected = autoRefresh,
-                onClick = { autoRefresh = !autoRefresh },
-                enabled = settings.neshanApiKey.isNotBlank(),
+                onClick = { autoRefresh = !autoRefresh; if (autoRefresh) refresh() },
+                enabled = settings.neshanApiKey.isNotBlank() && neshanBlock == null,
                 label = { Text("خودکار ۱۵ دقیقه") },
             )
         }

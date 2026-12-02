@@ -2,6 +2,9 @@ package com.khodroyar.app.data.prefs
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.khodroyar.app.security.CredentialMigration
+import com.khodroyar.app.security.KeystoreSecretSlot
+import com.khodroyar.app.security.NeshanApiKey
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -158,6 +161,9 @@ class SettingsStore private constructor(context: Context) {
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences("car_manager_settings", Context.MODE_PRIVATE)
 
+    /** 5.9.2: the Neshan key lives only in Keystore-encrypted storage, never in these plaintext prefs. */
+    private val neshanSecret = KeystoreSecretSlot(context, NeshanApiKey.FILE)
+
     private val _state = MutableStateFlow(read())
     val state: StateFlow<AppSettings> = _state.asStateFlow()
 
@@ -218,7 +224,9 @@ class SettingsStore private constructor(context: Context) {
         autoBackupEnabled = prefs.getBoolean(K_AUTO_BACKUP, true),
         autoBackupLastDate = prefs.getString(K_AUTO_BACKUP_DATE, "") ?: "",
         autoBackupLastPlace = prefs.getString(K_AUTO_BACKUP_PLACE, "") ?: "",
-        neshanApiKey = prefs.getString(K_NESHAN_API_KEY, "") ?: "",
+        neshanApiKey = CredentialMigration.migrate(prefs.getString(K_NESHAN_API_KEY, null), neshanSecret) {
+            prefs.edit().remove(K_NESHAN_API_KEY).commit()
+        },
         trafficNotifyEnabled = prefs.getBoolean(K_TRAFFIC_NOTIFY, false),
         trafficLastLevels = prefs.getString(K_TRAFFIC_LAST, "") ?: "",
     )
@@ -276,11 +284,36 @@ class SettingsStore private constructor(context: Context) {
             .putBoolean(K_AUTO_BACKUP, s.autoBackupEnabled)
             .putString(K_AUTO_BACKUP_DATE, s.autoBackupLastDate)
             .putString(K_AUTO_BACKUP_PLACE, s.autoBackupLastPlace)
-            .putString(K_NESHAN_API_KEY, s.neshanApiKey)
             .putBoolean(K_TRAFFIC_NOTIFY, s.trafficNotifyEnabled)
             .putString(K_TRAFFIC_LAST, s.trafficLastLevels)
             .apply()
-        _state.value = s
+        val next = if (s.neshanApiKey != _state.value.neshanApiKey && !persistNeshanKey(s.neshanApiKey))
+            s.copy(neshanApiKey = _state.value.neshanApiKey) else s
+        _state.value = next
+    }
+
+    /** Encrypted write or secure removal; a failed Keystore write never falls back to plaintext. */
+    private fun persistNeshanKey(value: String): Boolean {
+        val ok = if (value.isBlank()) neshanSecret.remove() else neshanSecret.put(value.trim())
+        // Any leftover legacy plaintext copy is removed once the encrypted state is authoritative.
+        if (ok && prefs.contains(K_NESHAN_API_KEY)) prefs.edit().remove(K_NESHAN_API_KEY).commit()
+        return ok
+    }
+
+    /** For the Traffic screen: normalises, stores encrypted, and reports whether it was really saved. */
+    @Synchronized
+    fun saveNeshanKey(raw: String): Boolean {
+        val normalized = NeshanApiKey.normalize(raw) ?: return false
+        if (!persistNeshanKey(normalized)) return false
+        _state.value = _state.value.copy(neshanApiKey = normalized)
+        return true
+    }
+
+    @Synchronized
+    fun clearNeshanKey(): Boolean {
+        if (!persistNeshanKey("")) return false
+        _state.value = _state.value.copy(neshanApiKey = "")
+        return true
     }
 
     @Synchronized

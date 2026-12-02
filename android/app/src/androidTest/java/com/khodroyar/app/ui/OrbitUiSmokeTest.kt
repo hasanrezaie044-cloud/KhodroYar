@@ -534,6 +534,15 @@ class OrbitUiSmokeTest {
         })
         repository.updateSettings { it.copy(neshanApiKey = "synthetic-neshan-compatibility-key", trafficNotifyEnabled = false) }
         render { TrafficAssistantScreen(repository, traffic) }
+        // 5.9.2: opening the screen sends nothing; only the user's refresh reaches Neshan.
+        compose.onNodeWithTag("traffic-privacy-note").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("traffic-key-saved").assertExists()
+        compose.waitForIdle()
+        Thread.sleep(2_000) // Real time for any (wrong) IO-dispatched request to arrive.
+        compose.waitForIdle()
+        assertEquals(0, requests.size)
+        compose.onNodeWithTag("traffic-last-updated").assertDoesNotExist()
+        compose.onNodeWithTag("traffic-refresh").performScrollTo().performClick()
         compose.waitUntil(30_000) { compose.onAllNodesWithTag("traffic-last-updated").fetchSemanticsNodes().size == 1 }
         assertEquals(6, requests.size)
         assertEquals(TrafficRepository.CORRIDORS.map { TrafficRepository.directionUrl(it) }.toSet(), requests.map { it.url }.toSet())
@@ -553,7 +562,7 @@ class OrbitUiSmokeTest {
         compose.onNodeWithTag("traffic-error").assertDoesNotExist()
         val evidence = JSONObject().put("environment", "Synthetic Neshan transport; NOT live Neshan")
             .put("passed", true).put("routes", org.json.JSONArray(TrafficRepository.CORRIDORS.map { it.id }))
-            .put("requests", requests.size).put("automatic_and_manual", true).put("legacy_query_only", true)
+            .put("requests", requests.size).put("requests_on_open", 0).put("manual_only", true).put("legacy_query_only", true)
             .put("reply_has_polyline", false).put("all_six_statuses_displayed", true)
         publishSyntheticEvidence(context, "KhodroYar-UI-Smoke", "traffic-legacy.json", "application/json", evidence.toString().toByteArray())
     }
