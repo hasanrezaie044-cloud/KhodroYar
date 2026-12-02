@@ -70,20 +70,37 @@ private fun paperLightScheme(p: AppPalette) = lightColorScheme(
     error = Color(0xFFB3261E), onError = Color.White, errorContainer = Color(0xFFFFE9E7), onErrorContainer = Color(0xFF7F1F1A),
     inverseSurface = Color(0xFF23264A), inverseOnSurface = Color(0xFFF2F2FB), inversePrimary = p.dark,
 )
-private fun paperDarkScheme(p: AppPalette) = darkColorScheme(
-    primary = p.dark, onPrimary = p.deep, primaryContainer = Color(0xFF2E3180), onPrimaryContainer = Color(0xFFE1E1FF),
-    secondary = p.accentDark, onSecondary = Color(0xFF00382F),
-    secondaryContainer = Color(0xFF0B4F48), onSecondaryContainer = Color(0xFFB4F0E6),
-    tertiary = p.tertiaryDark, onTertiary = Color(0xFF3F2B0E), tertiaryContainer = Color(0xFF49391F), onTertiaryContainer = p.tertiaryDark,
-    background = Color(0xFF0F1022), onBackground = Color(0xFFE5E5F4),
-    surface = Color(0xFF16182D), onSurface = Color(0xFFE5E5F4),
-    surfaceVariant = Color(0xFF2A2C46), onSurfaceVariant = Color(0xFFB2B4CE),
-    surfaceContainerLowest = Color(0xFF121327), surfaceContainerLow = Color(0xFF1A1C33),
-    surfaceContainer = Color(0xFF20223B), surfaceContainerHigh = Color(0xFF282A45), surfaceContainerHighest = Color(0xFF32344F),
-    outline = Color(0xFF8A8CA8), outlineVariant = Color(0xFF33354F), surfaceTint = p.dark,
-    error = Color(0xFFFFB4AB), onError = Color(0xFF5C1A15), errorContainer = Color(0xFF5A2722), onErrorContainer = Color(0xFFFFDAD5),
-    inverseSurface = Color(0xFFE5E5F4), inverseOnSurface = Color(0xFF1A1C33), inversePrimary = p.light,
+/**
+ * 6.0.0 dark mode = approved direction A "Petrol Night" (شب نفتی): petrol-teal actions, indigo as the second role,
+ * tonal surfaces that get lighter with depth. Light mode stays direction B "Indigo Paper".
+ */
+private fun paperDarkScheme(@Suppress("UNUSED_PARAMETER") p: AppPalette) = darkColorScheme(
+    primary = PetrolNight.primary, onPrimary = Color(0xFF00302A),
+    primaryContainer = Color(0xFF13423C), onPrimaryContainer = Color(0xFFA9F2E6),
+    secondary = Color(0xFFAEB4FF), onSecondary = Color(0xFF1C2166),
+    secondaryContainer = Color(0xFF2A2F63), onSecondaryContainer = Color(0xFFD9DCFF),
+    tertiary = Color(0xFFF2C47F), onTertiary = Color(0xFF3F2B0E),
+    tertiaryContainer = Color(0xFF3D311F), onTertiaryContainer = Color(0xFFFFE1B5),
+    background = PetrolNight.background, onBackground = Color(0xFFE5EEEE),
+    surface = Color(0xFF111C1F), onSurface = Color(0xFFE5EEEE),
+    surfaceVariant = Color(0xFF22353A), onSurfaceVariant = Color(0xFF94A8AB),
+    surfaceContainerLowest = Color(0xFF132023), surfaceContainerLow = Color(0xFF162427),
+    surfaceContainer = Color(0xFF1A2A2E), surfaceContainerHigh = Color(0xFF203135), surfaceContainerHighest = Color(0xFF22353A),
+    outline = Color(0xFF6F878B), outlineVariant = Color(0xFF2C3F43), surfaceTint = PetrolNight.primary,
+    error = Color(0xFFFF9F97), onError = Color(0xFF5C1A15), errorContainer = Color(0xFF47272A), onErrorContainer = Color(0xFFFFD9D5),
+    inverseSurface = Color(0xFFE5EEEE), inverseOnSurface = Color(0xFF132023), inversePrimary = Color(0xFF006B60),
 )
+
+/** Petrol Night (direction A) tokens shared by the dark scheme, its accents and its hero surface. */
+internal object PetrolNight {
+    val primary = Color(0xFF5ED3C3)
+    val background = Color(0xFF0B1416)
+    val hero = Color(0xFF0F3A36)
+    val heroAccent = Color(0xFF7FE6D6)
+    val positive = Color(0xFF7EDCAB)
+    val warning = Color(0xFFF2C47F)
+    val negative = Color(0xFFFF9F97)
+}
 
 private fun lightSchemeFor(p: AppPalette) = if (p.paper) paperLightScheme(p) else lightColorScheme(
     primary = p.light, onPrimary = Color.White,
@@ -160,12 +177,12 @@ private fun accents(p: AppPalette, dark: Boolean) = if (p.paper) paperAccents(p,
 )
 // Every chart series keeps >= 3:1 against its background; the dark set is a separate, desaturated pass.
 private fun paperAccents(p: AppPalette, dark: Boolean) = AppAccents(
-    chart = if (dark) listOf(p.dark, p.accentDark, Color(0xFFF2C082), Color(0xFFDBB9ED), Color(0xFFF4ADA8), Color(0xFFA1CFA8))
+    chart = if (dark) listOf(PetrolNight.primary, Color(0xFFAEB4FF), PetrolNight.warning, Color(0xFFDBB9ED), PetrolNight.negative, PetrolNight.positive)
         else listOf(p.light, p.accentLight, Color(0xFFA96C23), Color(0xFF9365A3), Color(0xFFB35759), Color(0xFF62805A)),
-    positive = if (dark) Color(0xFF86DABD) else Color(0xFF14765B), negative = if (dark) Color(0xFFFFB4AB) else Color(0xFFB3261E),
-    headerGradient = listOf(p.deep, p.deep),
-    heroGradient = if (dark) listOf(Color(0xFF1E2152), Color(0xFF262A66), Color(0xFF1B1E4A))
-        else listOf(p.deep, Color(0xFF262A6E), p.deep),
+    positive = if (dark) PetrolNight.positive else Color(0xFF17795A), negative = if (dark) PetrolNight.negative else Color(0xFFB3261E),
+    headerGradient = if (dark) listOf(PetrolNight.hero, PetrolNight.hero) else listOf(p.deep, p.deep),
+    // Both directions use a flat hero (no gradient): ink-indigo in light, deep petrol in dark.
+    heroGradient = if (dark) listOf(PetrolNight.hero, PetrolNight.hero) else listOf(p.deep, p.deep),
 )
 val LocalAppAccents = staticCompositionLocalOf { accents(AppPalette.DEFAULT, false) }
 val LocalAppPalette = staticCompositionLocalOf { AppPalette.DEFAULT }

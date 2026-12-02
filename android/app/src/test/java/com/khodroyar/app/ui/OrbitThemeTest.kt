@@ -31,6 +31,17 @@ class OrbitThemeTest {
         assertEquals(Color(0xFF086D61), orbitColorScheme(AppPalette.ORBIT, false).primary)
         assertEquals(Color(0xFFF4F6F7), orbitColorScheme(AppPalette.ORBIT, false).background)
     }
+    @Test fun defaultDarkModeIsPetrolNight() {
+        // Approved 6.0.0 mix: light = Indigo Paper (B), dark = Petrol Night (A).
+        val dark = orbitColorScheme(AppPalette.INDIGO_PAPER, true)
+        assertEquals(Color(0xFF5ED3C3), dark.primary)
+        assertEquals(Color(0xFFAEB4FF), dark.secondary)
+        assertEquals(Color(0xFF0B1416), dark.background)
+        assertEquals(Color(0xFFE5EEEE), dark.onSurface)
+        assertTrue(contrast(dark.outline, dark.background) >= 3.0)
+        // Legacy palettes keep their 5.9.2 dark scheme.
+        assertEquals(Color(0xFF71DFCC), orbitColorScheme(AppPalette.ORBIT, true).primary)
+    }
     @Test fun bodyTextAndPrimaryControlsHaveReadableContrastInEveryTheme() {
         AppPalette.all.forEach { palette -> listOf(false, true).forEach { dark ->
             val s = orbitColorScheme(palette, dark)

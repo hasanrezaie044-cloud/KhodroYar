@@ -190,10 +190,12 @@ class OrbitUiSmokeTest {
         compose.onNodeWithTag("report-list").performScrollToNode(hasText("ترکیب مالی بازه"))
         compose.onNodeWithText("ترکیب مالی بازه").assertIsDisplayed()
         shot("06-report-donut")
-        compose.onNodeWithTag("nav-SETTINGS").performClick()
+        // 6.0.0: settings opens from the top bar; tools have their own tab (the drawer is gone).
+        compose.onNodeWithTag("toolbar-settings").performClick()
         compose.onNodeWithText("ظاهر برنامه").assertIsDisplayed()
+        compose.onNodeWithTag("nav-TOOLS").assertIsSelected()
         shot("07-settings")
-        compose.onNodeWithContentDescription("ابزارها").performClick()
+        compose.onNodeWithTag("nav-TOOLS").performClick()
         compose.onNodeWithText("ابزارهای شما").assertIsDisplayed()
         shot("08-toolkit")
         compose.onNodeWithText("مالی، وام و اقساط").performClick()
@@ -331,7 +333,9 @@ class OrbitUiSmokeTest {
         compose.runOnIdle { assertEquals("1405", value) }
         compose.onNodeWithContentDescription("تغییر کیبورد به حروف").performClick()
         compose.onNodeWithContentDescription("تغییر کیبورد به عدد").assertExists()
-        compose.onNodeWithText("کیبورد حروف · برای برگشت «۱۲۳» را بزنید").assertExists()
+        // 6.0.0: the helper lines under the field were removed at the user's request.
+        compose.onAllNodesWithText("کیبورد حروف", substring = true).assertCountEquals(0)
+        compose.onAllNodesWithText("کیبورد عددی", substring = true).assertCountEquals(0)
         field.performTextInput("ب/A 7")
         compose.runOnIdle { assertEquals("1405ب/A7", value) }
         field.performTextInput("123456789")
@@ -394,7 +398,7 @@ class OrbitUiSmokeTest {
         }
         compose.waitUntil(15_000) { compose.onAllNodesWithText("2,750,000").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("compact-app").assertWidthIsEqualTo(320.dp)
-        listOf("HOME", "SERVICES", "CALENDAR", "REPORTS", "SETTINGS").forEach {
+        listOf("HOME", "CALENDAR", "SERVICES", "REPORTS", "TOOLS").forEach {
             compose.onNodeWithTag("nav-$it").assertIsDisplayed().assertHasClickAction()
         }
         shot("19-home-dark-320-large-text")
@@ -507,14 +511,13 @@ class OrbitUiSmokeTest {
         compose.onNodeWithTag("report-import").assertIsDisplayed()
         compose.onNodeWithTag("nav-REPORTS").assertIsSelected()
         shot("35-integrated-work-report-entry")
-        compose.onNodeWithContentDescription("ابزارها").performClick()
-        compose.onNode(hasText("مقایسهٔ کارکرد شرکت") and hasAnyAncestor(hasTestTag("tools-drawer"))).assertDoesNotExist()
-        compose.onNodeWithContentDescription("بستن پنل").performClick()
         compose.onNodeWithContentDescription("بازگشت").performClick()
         compose.onNodeWithTag("report-list").assertIsDisplayed()
         compose.onNodeWithTag("nav-REPORTS").assertIsSelected()
-        compose.onNodeWithContentDescription("ابزارها").performClick()
-        compose.onNode(hasText("دستیار ترافیک") and hasAnyAncestor(hasTestTag("tools-drawer"))).performScrollTo().performClick()
+        // The company report is a child of Reports, never a tool.
+        compose.onNodeWithTag("nav-TOOLS").performClick()
+        compose.onNode(hasText("مقایسهٔ کارکرد شرکت") and hasAnyAncestor(hasTestTag("tools-hub"))).assertDoesNotExist()
+        compose.onNode(hasText("دستیار ترافیک") and hasAnyAncestor(hasTestTag("tools-hub"))).performScrollTo().performClick()
         for (id in listOf("keshvari", "meysami", "habibollahi")) {
             compose.onNodeWithTag("traffic-route-$id").performScrollTo().assertIsDisplayed()
         }

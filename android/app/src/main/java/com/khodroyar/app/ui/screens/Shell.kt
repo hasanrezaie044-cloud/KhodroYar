@@ -26,7 +26,8 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.DirectionsCar
-import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.NotificationsNone
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.*
@@ -50,6 +51,7 @@ import com.khodroyar.app.data.prefs.AppSettings
 import com.khodroyar.app.data.repo.AppRepository
 import com.khodroyar.app.data.repo.EntryReceipt
 import com.khodroyar.app.data.repo.QuickKind
+import com.khodroyar.app.data.repo.attentionFeed
 import com.khodroyar.app.ai.AgentSection
 import com.khodroyar.app.automation.AutomationStore
 import com.khodroyar.app.notifications.AgentAutomationScheduler
@@ -97,6 +99,8 @@ fun CarManagerRoot(
     // Calendar quick links (fuel / repairs / expense for a given day): the tool opens
     // straight on its entry form with that date, and returns to the calendar afterwards.
     var quick by remember { mutableStateOf<QuickEntry?>(null) }
+    // 6.0.0: the History tab has two views; the calendar view is what the old Calendar tab showed.
+    var historyCalendar by remember { mutableStateOf(false) }
     LaunchedEffect(tool) { if (tool == null) quick = null }
     // Tapping a notification lands on the part of the app it is about.
     LaunchedEffect(launchTarget) {
@@ -117,13 +121,24 @@ fun CarManagerRoot(
             Notifications.TARGET_TRAFFIC -> tool = ToolDestination.TRAFFIC
             Notifications.TARGET_SERVICES -> { tool = null; destination = AppDestination.SERVICES }
             Notifications.TARGET_BACKUP -> { tool = null; destination = AppDestination.SETTINGS }
-            Notifications.TARGET_CALENDAR -> { tool = null; destination = AppDestination.CALENDAR }
+            Notifications.TARGET_CALENDAR -> { tool = null; historyCalendar = true; destination = AppDestination.CALENDAR }
             else -> { tool = null; destination = AppDestination.HOME }
         }
         onLaunchHandled()
     }
     var showExitDialog by remember { mutableStateOf(false) }
-    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val attention by remember(repository) { repository.attentionFeed() }
+        .collectAsState(initial = emptyList<com.khodroyar.app.core.analytics.AttentionItem>())
+    val openTarget: (String) -> Unit = { target ->
+        overlay = null; quick = null; companyReportOpen = false; agentReturn = false
+        when (target) {
+            Notifications.TARGET_MAINTENANCE -> tool = ToolDestination.MAINTENANCE
+            Notifications.TARGET_FINANCE -> tool = ToolDestination.FINANCE
+            Notifications.TARGET_INSURANCE -> tool = ToolDestination.INSURANCE
+            Notifications.TARGET_BACKUP, Notifications.TARGET_SETTINGS -> { tool = null; destination = AppDestination.SETTINGS }
+            else -> { tool = null; destination = AppDestination.HOME }
+        }
+    }
     val snackbarHost = remember { SnackbarHostState() }
     val toast = rememberToastController(snackbarHost)
 
@@ -182,24 +197,6 @@ fun CarManagerRoot(
         LocalToast provides toast,
         LocalPrivacyMode provides settings.privacyMode,
     ) {
-        ModalNavigationDrawer(
-            drawerState = drawerState,
-            // Swipe from the leading edge — which is the RIGHT edge under RTL.
-            gesturesEnabled = overlay == null,
-            drawerContent = {
-                ToolsDrawer(
-                    active = tool,
-                    onPick = { picked ->
-                        agentReturn = false
-                        quick = null
-                        tool = picked
-                        overlay = null
-                        scope.launch { drawerState.close() }
-                    },
-                    onClose = { scope.launch { drawerState.close() } },
-                )
-            },
-        ) {
             Scaffold(
                 containerColor = MaterialTheme.colorScheme.background,
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -221,10 +218,11 @@ fun CarManagerRoot(
                 },
                 bottomBar = {
                     if (!keyboardVisible && overlay == null && !assistantOpen) AppBottomBar(
-                        selected = destination,
-                        toolActive = tool != null,
+                        // Tools and Settings live under the tools hub, so the hub tab stays lit while they are open.
+                        selected = if (tool != null || destination == AppDestination.SETTINGS) AppDestination.TOOLS else destination,
                         onSelect = { picked ->
                             agentReturn = false
+                            if (picked == AppDestination.CALENDAR && destination != AppDestination.CALENDAR) historyCalendar = false
                             destination = picked
                             companyReportOpen = false
                             tool = null
@@ -258,9 +256,11 @@ fun CarManagerRoot(
                                 else -> companyReportOpen = false
                             }
                         },
-                        onOpenTools = { scope.launch { drawerState.open() } },
                         onSearch = { overlay = Overlay.Search },
-                        onQuick = { overlay = Overlay.FastEntry() },
+                        attentionCount = attention.size,
+                        urgent = attention.any { it.level == com.khodroyar.app.core.analytics.AttentionLevel.URGENT },
+                        onNotifications = { overlay = Overlay.NotificationCenter },
+                        onSettings = { agentReturn = false; overlay = null; tool = null; companyReportOpen = false; destination = AppDestination.SETTINGS },
                     )
                     AnimatedContent(
                         targetState = (overlay ?: tool ?: if (companyReportOpen && destination == AppDestination.REPORTS) CompanyReportRoute else destination) as Any,
@@ -292,6 +292,10 @@ fun CarManagerRoot(
                                 repository = repository,
                                 personnelId = target.person.id,
                                 startEditing = target.edit,
+                            )
+                            is Overlay.NotificationCenter -> NotificationCenterScreen(
+                                items = attention,
+                                onOpen = { item -> openTarget(item.target) },
                             )
                             is Overlay.Search -> SearchScreen(
                                 repository = repository,
@@ -327,7 +331,7 @@ fun CarManagerRoot(
                                 when (section) {
                                     AgentSection.HOME -> { tool = null; destination = AppDestination.HOME }
                                     AgentSection.SERVICES -> { tool = null; destination = AppDestination.SERVICES }
-                                    AgentSection.CALENDAR -> { tool = null; destination = AppDestination.CALENDAR }
+                                    AgentSection.CALENDAR -> { tool = null; historyCalendar = true; destination = AppDestination.CALENDAR }
                                     AgentSection.REPORTS -> { tool = null; destination = AppDestination.REPORTS }
                                     AgentSection.SETTINGS -> { tool = null; destination = AppDestination.SETTINGS }
                                     AgentSection.FINANCE -> tool = ToolDestination.FINANCE
@@ -346,7 +350,7 @@ fun CarManagerRoot(
                                 repository = repository,
                                 settings = settings,
                                 onOpenReports = { destination = AppDestination.REPORTS; tool = null },
-                                onOpenCalendar = { destination = AppDestination.CALENDAR; tool = null },
+                                onOpenCalendar = { historyCalendar = true; destination = AppDestination.CALENDAR; tool = null },
                                 onOpenPersonnel = { person -> overlay = Overlay.PersonnelDetail(person) },
                                 onEditPersonnel = { person -> overlay = Overlay.PersonnelDetail(person, edit = true) },
                                 onTogglePrivacy = {
@@ -360,15 +364,32 @@ fun CarManagerRoot(
                                 onRecordMaintenance = { type -> overlay = Overlay.FastEntry(QuickKind.MAINTENANCE, type.wire) },
                                 onOpenMaintenance = { tool = ToolDestination.MAINTENANCE },
                                 onOpenAssistant = { agentReturn = false; tool = ToolDestination.AI_ASSISTANT },
+                                onOpenFuel = { tool = ToolDestination.FUEL },
+                                attention = attention,
+                                onOpenAttention = { item -> openTarget(item.target) },
+                                onOpenNotifications = { overlay = Overlay.NotificationCenter },
                             )
                             AppDestination.SERVICES -> ServicesScreen(repository)
-                            AppDestination.CALENDAR -> CalendarScreen(
+                            AppDestination.TOOLS -> ToolsHubScreen(
+                                activeTool = tool,
+                                attentionCount = attention.size,
+                                onPick = { picked -> agentReturn = false; quick = null; overlay = null; tool = picked },
+                                onQuickAdd = { overlay = Overlay.FastEntry() },
+                                onCalendar = { historyCalendar = true; destination = AppDestination.CALENDAR },
+                                onNotifications = { overlay = Overlay.NotificationCenter },
+                                onSearch = { overlay = Overlay.Search },
+                                onSettings = { destination = AppDestination.SETTINGS },
+                            )
+                            AppDestination.CALENDAR -> HistoryScreen(
                                 repository = repository,
+                                calendarView = historyCalendar,
+                                onCalendarView = { historyCalendar = it },
+                                onEditService = { overlay = Overlay.EditService(it) },
+                                onOpenTool = { picked -> tool = picked },
                                 onQuickService = { date -> overlay = Overlay.NewServiceOn(date) },
                                 onQuickFuel = { date -> quick = QuickEntry(ToolDestination.FUEL, date); tool = ToolDestination.FUEL },
                                 onQuickMaintenance = { date -> quick = QuickEntry(ToolDestination.MAINTENANCE, date); tool = ToolDestination.MAINTENANCE },
                                 onQuickExpense = { date -> quick = QuickEntry(ToolDestination.FINANCE, date); tool = ToolDestination.FINANCE },
-                                onEditService = { overlay = Overlay.EditService(it) },
                             )
                             AppDestination.REPORTS -> ReportsScreen(repository, onOpenService = { overlay = Overlay.EditService(it) }, onWorkReport = { companyReportOpen = true })
                             AppDestination.SETTINGS -> SettingsScreen(repository, settings, onToggleTheme)
@@ -376,7 +397,7 @@ fun CarManagerRoot(
                                 repository = repository,
                                 settings = settings,
                                 onOpenReports = { destination = AppDestination.REPORTS },
-                                onOpenCalendar = { destination = AppDestination.CALENDAR },
+                                onOpenCalendar = { historyCalendar = true; destination = AppDestination.CALENDAR },
                                 onOpenPersonnel = { person -> overlay = Overlay.PersonnelDetail(person) },
                                 onEditPersonnel = { person -> overlay = Overlay.PersonnelDetail(person, edit = true) },
                                 onTogglePrivacy = {
@@ -390,26 +411,29 @@ fun CarManagerRoot(
                                 onRecordMaintenance = { type -> overlay = Overlay.FastEntry(QuickKind.MAINTENANCE, type.wire) },
                                 onOpenMaintenance = { tool = ToolDestination.MAINTENANCE },
                                 onOpenAssistant = { agentReturn = false; tool = ToolDestination.AI_ASSISTANT },
+                                onOpenFuel = { tool = ToolDestination.FUEL },
+                                attention = attention,
+                                onOpenAttention = { item -> openTarget(item.target) },
+                                onOpenNotifications = { overlay = Overlay.NotificationCenter },
                             )
                         }
                     }
                 }
             }
-        }
 
         /*
          * ONE back handler for the whole app, so the exit confirmation can never fire
          * while the user is merely navigating: it is the last branch, reached only when
          * nothing is open and we are already on the home tab.
          */
-        BackHandler(enabled = overlay !is Overlay.FastEntry || drawerState.isOpen) {
+        BackHandler(enabled = overlay !is Overlay.FastEntry) {
             when {
                 keyboardVisible -> { focus.clearFocus(force = true); keyboard?.hide() }
-                drawerState.isOpen -> scope.launch { drawerState.close() }
                 agentReturn -> { overlay = null; tool = ToolDestination.AI_ASSISTANT; agentReturn = false }
                 overlay != null -> overlay = null
                 tool != null -> tool = null
                 companyReportOpen -> companyReportOpen = false
+                destination == AppDestination.SETTINGS -> destination = AppDestination.TOOLS
                 destination != AppDestination.HOME -> destination = AppDestination.HOME
                 else -> showExitDialog = true
             }
@@ -475,6 +499,10 @@ sealed interface Overlay {
     data object Search : Overlay {
         override val title: String get() = "جستجو"
     }
+
+    data object NotificationCenter : Overlay {
+        override val title: String get() = "مرکز اعلان‌ها"
+    }
 }
 
 @Composable
@@ -488,90 +516,85 @@ private fun todayLabel(): String {
 
 /* ------------------------------------------------------------------- top bar */
 
-/** A quiet, theme-aware toolbar. Insets and icon contrast follow the actual surface. */
+/**
+ * 6.0.0 top bar: title, then search, the notification centre (with a count) and settings.
+ * The side drawer is gone — tools have their own tab — so there is no menu button any more.
+ */
 @Composable
 private fun AppTopBar(
     title: String, subtitle: String, privacyMode: Boolean, showBack: Boolean,
-    onBack: () -> Unit, onOpenTools: () -> Unit, onSearch: (() -> Unit)? = null, onQuick: (() -> Unit)? = null,
+    onBack: () -> Unit, onSearch: (() -> Unit)? = null,
+    attentionCount: Int = 0, urgent: Boolean = false,
+    onNotifications: () -> Unit = {}, onSettings: () -> Unit = {},
 ) {
     Surface(color = MaterialTheme.colorScheme.background) {
-        Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
-                IconButton(onClick = if (showBack) onBack else onOpenTools) {
-                    Icon(if (showBack) Icons.AutoMirrored.Outlined.ArrowBack else Icons.Outlined.Menu,
-                        if (showBack) tr("بازگشت", "Back") else tr("ابزارها", "Tools"), modifier = Modifier.size(22.dp))
-                }
-            }
-            Column(Modifier.weight(1f)) {
+        Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (showBack) IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Outlined.ArrowBack, tr("بازگشت", "Back"), modifier = Modifier.size(22.dp))
+            } else Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
                 Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (privacyMode) Icon(Icons.Outlined.VisibilityOff, tr("حالت حریم خصوصی", "Privacy mode"),
-                tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-            if (onQuick != null && !showBack) FilledTonalIconButton(onClick = onQuick, modifier = Modifier.testTag("toolbar-quick-add")) {
-                Icon(Icons.Outlined.Add, tr("ثبت سریع", "Quick add"))
-            }
+                tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 4.dp).size(18.dp))
             if (onSearch != null && !showBack) IconButton(onClick = onSearch) {
                 Icon(Icons.Outlined.Search, tr("جستجو", "Search"), modifier = Modifier.size(23.dp))
             }
-            if (showBack) IconButton(onClick = onOpenTools) { Icon(Icons.Outlined.Menu, tr("ابزارها", "Tools")) }
-        }
-    }
-}
-
-/** Material's native navigation handles touch targets, selection, and gesture/three-button insets. */
-@Composable
-private fun AppBottomBar(selected: AppDestination, toolActive: Boolean, onSelect: (AppDestination) -> Unit) {
-    Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).navigationBarsPadding().padding(horizontal = 10.dp, vertical = 6.dp)) {
-        Surface(color = MaterialTheme.colorScheme.surfaceContainerLowest, shape = RoundedCornerShape(28.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)), shadowElevation = 2.dp) {
-            NavigationBar(containerColor = Color.Transparent, tonalElevation = 0.dp, windowInsets = WindowInsets(0, 0, 0, 0)) {
-                AppDestination.entries.forEach { item ->
-                    val active = !toolActive && selected == item
-                    val label = when {
-                        item == AppDestination.SERVICES -> tr("ثبت", "Add")
-                        LocalLanguage.current == "en" -> item.englishTitle
-                        else -> item.title
-                    }
-                    NavigationBarItem(selected = active, onClick = { onSelect(item) },
-                        modifier = Modifier.testTag("nav-${item.name}"),
-                        icon = { Icon(if (item == AppDestination.SERVICES) Icons.Outlined.Add else if (active) item.selectedIcon else item.icon, null) },
-                        label = { Text(label, style = MaterialTheme.typography.labelSmall,
-                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium, maxLines = 2,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center, overflow = TextOverflow.Ellipsis) },
-                        colors = NavigationBarItemDefaults.colors(
-                            indicatorColor = MaterialTheme.colorScheme.primary,
-                            selectedIconColor = MaterialTheme.colorScheme.onPrimary, selectedTextColor = MaterialTheme.colorScheme.primary,
-                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant, unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant))
+            if (!showBack) {
+                val label = if (attentionCount > 0) tr("اعلان‌ها، $attentionCount مورد", "Notifications, $attentionCount items") else tr("اعلان‌ها", "Notifications")
+                IconButton(onClick = onNotifications, modifier = Modifier.testTag("toolbar-notifications")) {
+                    BadgedBox(badge = {
+                        if (attentionCount > 0) Badge(containerColor = if (urgent) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary,
+                            contentColor = if (urgent) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onTertiary) {
+                            Text(if (attentionCount > 9) "9+" else attentionCount.toString())
+                        }
+                    }) { Icon(Icons.Outlined.NotificationsNone, label, modifier = Modifier.size(23.dp)) }
+                }
+                IconButton(onClick = onSettings, modifier = Modifier.testTag("toolbar-settings")) {
+                    Icon(Icons.Outlined.Settings, tr("تنظیمات", "Settings"), modifier = Modifier.size(23.dp))
                 }
             }
         }
     }
 }
 
-/** Full-height toolkit; large row targets and no text clipped by fixed drawer-item heights. */
+/**
+ * Material navigation bar with the approved 6.0.0 order. «ثبت» is the centre action: a filled
+ * pill instead of an indicator, so it reads as "add", while still being a normal, labelled tab.
+ */
 @Composable
-private fun ToolsDrawer(active: ToolDestination?, onPick: (ToolDestination) -> Unit, onClose: () -> Unit) {
-    ModalDrawerSheet(drawerContainerColor = MaterialTheme.colorScheme.background,
-        drawerShape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp), modifier = Modifier.widthIn(max = 350.dp).testTag("tools-drawer")) {
-        Column(Modifier.fillMaxHeight().verticalScroll(rememberScrollState()).navigationBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconBadge(Icons.Outlined.DirectionsCar, size = 44.dp)
-                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                    Text(tr("خودرویار", "KhodroYar"), style = MaterialTheme.typography.titleLarge)
+private fun AppBottomBar(selected: AppDestination, onSelect: (AppDestination) -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerLowest, tonalElevation = 0.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))) {
+        NavigationBar(containerColor = Color.Transparent, tonalElevation = 0.dp,
+            windowInsets = WindowInsets.navigationBars, modifier = Modifier.fillMaxWidth()) {
+            AppDestination.bottomBar.forEach { item ->
+                val active = selected == item
+                val centre = item == AppDestination.SERVICES
+                val label = when {
+                    centre -> tr("ثبت", "Add")
+                    LocalLanguage.current == "en" -> item.englishTitle
+                    else -> item.title
                 }
-                IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, tr("بستن پنل", "Close tools")) }
-            }
-            Spacer(Modifier.height(8.dp))
-            Text(tr("ابزارهای شما", "Your toolkit"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            ToolDestination.entries.forEach { item ->
-                ActionRow(title = if (LocalLanguage.current == "en") item.englishTitle else item.title,
-                    subtitle = "",
-                    icon = item.icon, trailing = if (item == active) tr("فعال", "Active") else "", onClick = { onPick(item) })
+                NavigationBarItem(selected = active, onClick = { onSelect(item) },
+                    modifier = Modifier.testTag("nav-${item.name}"),
+                    icon = {
+                        if (centre) Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary) {
+                            Icon(Icons.Outlined.Add, null, Modifier.padding(horizontal = 14.dp, vertical = 4.dp).size(24.dp))
+                        } else Icon(if (active) item.selectedIcon else item.icon, null)
+                    },
+                    label = { Text(label, style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium, maxLines = 1,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center, overflow = TextOverflow.Ellipsis) },
+                    colors = NavigationBarItemDefaults.colors(
+                        indicatorColor = if (centre) Color.Transparent else MaterialTheme.colorScheme.primaryContainer,
+                        selectedIconColor = if (centre) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimaryContainer,
+                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant, unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant))
             }
         }
     }
@@ -588,5 +611,5 @@ fun themeLabel(settings: AppSettings): String = when (settings.themeMode) {
 /** A calendar quick link in flight: which tool to open, and the day it was tapped on. */
 private data class QuickEntry(val tool: ToolDestination, val date: String)
 
-/** A child of Reports, deliberately absent from the tools drawer. */
+/** A child of Reports, deliberately absent from the tools hub. */
 private data object CompanyReportRoute

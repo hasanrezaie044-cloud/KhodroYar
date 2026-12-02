@@ -637,15 +637,8 @@ fun RequestNumberField(
                 keyboard?.show()
             })
         },
-        supportingText = {
-            Row(Modifier.fillMaxWidth()) {
-                Text(
-                    if (letters) "کیبورد حروف · برای برگشت «۱۲۳» را بزنید" else "کیبورد عددی · برای حروف، «حروف» را بزنید",
-                    Modifier.weight(1f),
-                )
-                Text("${text.length}/$maxLength")
-            }
-        },
+        // 6.0.0 (user request): no helper text under the field — the «حروف»/«۱۲۳» chip says it all,
+        // and there is no length counter because request numbers have no length limit.
     )
 }
 
