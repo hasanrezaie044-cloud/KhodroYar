@@ -45,11 +45,13 @@ fun HistoryScreen(
     onQuickMaintenance: (String) -> Unit,
     onQuickExpense: (String) -> Unit,
 ) {
+    val calendarLabel = tr("تقویم", "Calendar")
+    val listLabel = tr("فهرست", "List")
     Column(Modifier.fillMaxSize()) {
         SegmentedSelector(
             options = listOf(false, true),
             selected = calendarView,
-            label = { if (it) tr("تقویم", "Calendar") else tr("فهرست", "List") },
+            label = { if (it) calendarLabel else listLabel },
             onSelect = onCalendarView,
             modifier = Modifier.padding(horizontal = AppDimens.screenPadding).padding(top = 8.dp).testTag("history-view"),
         )
