@@ -490,6 +490,13 @@ fun SettingsScreen(repository: AppRepository, settings: AppSettings, onToggleThe
             }
         }
 
+        /* ------------------------------------------- internet connections & privacy */
+                }
+
+        item { CollapsibleSectionTitle("اتصالات اینترنت و حریم خصوصی", icon = Icons.Outlined.PrivacyTip, expanded = "network" in sectionOpen.value, onToggle = { toggleSection("network") }, englishTitle = "Internet & Privacy", modifier = Modifier.testTag("settings-network-privacy")) }
+        if ("network" in sectionOpen.value) {
+        networkPrivacyItems(settings)
+
         /* ------------------------------------------------------------- backup */
                 }
 
