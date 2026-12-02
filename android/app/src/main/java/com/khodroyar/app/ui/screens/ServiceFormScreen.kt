@@ -26,6 +26,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import com.khodroyar.app.core.analytics.Analytics
 import com.khodroyar.app.core.jalali.Jalali
 import com.khodroyar.app.core.holidays.WorkCalendar
@@ -34,6 +37,7 @@ import com.khodroyar.app.core.rates.IncomeCalculator
 import com.khodroyar.app.core.rates.RatesByYear
 import com.khodroyar.app.core.rates.ServiceType
 import com.khodroyar.app.core.rates.ServiceTypeDetector
+import com.khodroyar.app.core.rates.TimeRates
 import com.khodroyar.app.data.attachments.Attachments
 import com.khodroyar.app.data.db.ServiceEntity
 import com.khodroyar.app.data.prefs.ServicePreset
@@ -358,15 +362,18 @@ private fun ServiceFormBody(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             /* ------------------------------------------------------------ header */
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (onClose != null) IconButton(onClick = onClose, modifier = Modifier.testTag("service-close")) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (onClose != null) FilledTonalIconButton(onClick = onClose, modifier = Modifier.testTag("service-close"),
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurface)) {
                     Icon(Icons.Outlined.Close, tr("بستن فرم", "Close form"))
                 }
                 Column(Modifier.weight(1f)) {
                     Text(if (editing != null) tr("ویرایش سرویس", "Edit service") else tr("سرویس جدید", "New service"),
-                        style = MaterialTheme.typography.titleLarge)
-                    Text("$date | ${type.label} | ${carType.label}", style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 21.sp, lineHeight = 30.sp))
+                    Text(if (editing != null) savedLabel(editing.timestamp) ?: "$date  |  ${type.label}" else tr("روی هر کادر بزنید؛ «بعدی» شما را جلو می‌برد", "Tap any tile; «Next» moves you along"),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Box {
                     IconButton(onClick = { menuOpen = true }, modifier = Modifier.testTag("service-menu")) {
@@ -375,7 +382,7 @@ private fun ServiceFormBody(
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                         DropdownMenuItem(text = { Text("ابزارهای ثبت") }, leadingIcon = { Icon(Icons.Outlined.Bolt, null) },
                             onClick = { menuOpen = false; toolsOpen = true })
-                        if (editing == null) DropdownMenuItem(text = { Text("پاک کردن فرم") }, leadingIcon = { Icon(Icons.Outlined.ClearAll, null) },
+                        DropdownMenuItem(text = { Text("پاک کردن فرم") }, leadingIcon = { Icon(Icons.Outlined.ClearAll, null) },
                             onClick = { menuOpen = false; clearForm() })
                         if (editing != null) DropdownMenuItem(
                             text = { Text(tr("حذف این سرویس", "Delete this service"), color = MaterialTheme.colorScheme.error) },
@@ -390,75 +397,113 @@ private fun ServiceFormBody(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 lastService?.let { last ->
                     AssistChip(onClick = { applyLast(last) }, modifier = Modifier.testTag("fill-last"),
-                        label = { Text(if (last.date == yesterday) "مثل دیروز" else "مثل آخرین سرویس") },
-                        leadingIcon = { Icon(Icons.Outlined.History, null, Modifier.size(18.dp)) })
+                        label = { Text(if (last.date == yesterday) "مثل دیروز" else "مثل آخرین سرویس", fontWeight = FontWeight.SemiBold) },
+                        leadingIcon = { Icon(Icons.Outlined.History, null, Modifier.size(18.dp)) },
+                        shape = RoundedCornerShape(12.dp), border = null,
+                        colors = AssistChipDefaults.assistChipColors(containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            labelColor = MaterialTheme.colorScheme.onPrimaryContainer, leadingIconContentColor = MaterialTheme.colorScheme.onPrimaryContainer))
                 }
                 if (settings.autoServicePresetSaved) AssistChip(onClick = { applyAutoPreset() }, modifier = Modifier.testTag("fill-auto"),
-                    label = { Text("ثابت روزانه") }, leadingIcon = { Icon(Icons.Outlined.Bolt, null, Modifier.size(18.dp)) })
+                    label = { Text("ثابت روزانه") }, leadingIcon = { Icon(Icons.Outlined.BookmarkBorder, null, Modifier.size(18.dp)) },
+                    shape = RoundedCornerShape(12.dp))
                 presets.forEach { preset ->
                     AssistChip(onClick = { applyPreset(preset) }, label = { Text(preset.name, maxLines = 1) },
-                        leadingIcon = { Icon(Icons.Outlined.BookmarkBorder, null, Modifier.size(18.dp)) })
+                        leadingIcon = { Icon(Icons.Outlined.BookmarkBorder, null, Modifier.size(18.dp)) }, shape = RoundedCornerShape(12.dp))
                 }
                 AssistChip(onClick = { toolsOpen = true }, modifier = Modifier.testTag("service-tools-open"),
                     label = { Text(if (presets.isEmpty()) "ساخت پریست" else "همهٔ پریست‌ها") },
-                    leadingIcon = { Icon(Icons.Outlined.Tune, null, Modifier.size(18.dp)) })
+                    leadingIcon = { Icon(Icons.Outlined.CollectionsBookmark, null, Modifier.size(18.dp)) }, shape = RoundedCornerShape(12.dp))
             }
 
             /* ------------------------------------------------------- service type */
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("نوع سرویس", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f))
-                    StatusPill(if (manualType == null) "خودکار: ${type.label}" else "دستی: ${type.label}")
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("نوع سرویس", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    Surface(onClick = { manualType = null }, enabled = manualType != null, shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.secondaryContainer, contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.testTag("service-type-auto")) {
+                        Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(14.dp))
+                            Text(if (manualType == null) "تشخیص خودکار: ${type.label}" else "دستی: ${type.label}  |  بازگشت به خودکار",
+                                style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                        }
+                    }
                 }
                 HorizontalChipSelector(
-                    options = listOf<ServiceType?>(null) + availableServiceTypes,
-                    selected = manualType,
-                    label = { it?.label ?: "تشخیص خودکار" },
-                    onSelect = { manualType = it },
+                    options = availableServiceTypes,
+                    selected = type,
+                    label = { it.label },
+                    // Tapping the type auto-detection already picked keeps it automatic.
+                    onSelect = { picked -> manualType = if (manualType == null && picked == type) null else picked },
                     modifier = Modifier.testTag("service-type-chips"),
                 )
             }
 
-            /* ------------------------------------------- two-column core fields */
-            SurfaceCard(contentPadding = 12.dp) {
-                FieldPair(
-                    { JalaliDateField("تاریخ سرویس", date, { date = it }, Modifier.testTag("service-date")) },
-                    {
-                        Column {
-                            Text("خودرو", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Spacer(Modifier.height(4.dp))
-                            SegmentedSelector(options = CarType.entries.toList(), selected = carType, label = { it.label }, onSelect = { carType = it })
-                        }
-                    },
-                )
-                Spacer(Modifier.height(10.dp))
-                FieldPair(
-                    { TimeField("شروع", startTime, { startTime = it }) },
-                    { TimeField("پایان", endTime, { endTime = it }) },
-                )
-                Spacer(Modifier.height(10.dp))
-                FieldPair(
-                    { SuggestField("ساعت کارکرد", hours, { hours = it }, suggestHours, numeric = true, onDeleteSuggestion = { item -> scope.launch { repository.deleteSuggestion("hours", item) } }) },
-                    { SuggestField("کیلومتر", km, { km = it }, suggestKm, numeric = true, onDeleteSuggestion = { item -> scope.launch { repository.deleteSuggestion("km", item) } }) },
-                )
-                Spacer(Modifier.height(10.dp))
-                FieldPair(
-                    { SuggestField("عوارضی", tollCount, { tollCount = it }, suggestToll, numeric = true, onDeleteSuggestion = { item -> scope.launch { repository.deleteSuggestion("tollCount", item) } }) },
-                    { SuggestField("سرنشین", passengers, { passengers = it }, suggestPassengers, onDeleteSuggestion = { item -> scope.launch { repository.deleteSuggestion("passengers", item) } }) },
-                )
+            /* ------------------------------------------- two-column tiles (board 03) */
+            val today = remember { Jalali.todayString() }
+            val dateYmd = Jalali.parse(date)
+            val dateDisplay = dateYmd?.let {
+                val dm = "${it.day} ${Jalali.monthName(it.month)}"
+                when (date) { today -> "امروز، $dm"; yesterday -> "دیروز، $dm"; else -> "$dm ${it.year}" }
+            } ?: date
+            FieldPair(
+                { JalaliDateField("تاریخ سرویس", date, { date = it }, Modifier.testTag("service-date"), look = FieldLook.TILE,
+                    icon = Icons.Outlined.CalendarMonth, tileLabel = "تاریخ", display = dateDisplay,
+                    supporting = dateYmd?.let { Jalali.weekdayName(it.year, it.month, it.day) }) },
+                { CarTypeTile(carType) { carType = it } },
+            )
+            FieldPair(
+                { TimeField("ساعت شروع", startTime, { startTime = it }, look = FieldLook.TILE, icon = Icons.Outlined.Schedule) },
+                { TimeField("ساعت پایان", endTime, { endTime = it }, look = FieldLook.TILE, icon = Icons.Outlined.Schedule) },
+            )
+            val kmAverage = remember(allServices) {
+                allServices.take(30).map { it.km }.filter { it > 0 }.takeIf { it.isNotEmpty() }?.average()
             }
+            // Board 03: hours offered from the start/end times. Only a suggestion chip — never written
+            // silently, so a saved service's hours (and income) stay exactly what the driver entered.
+            val spanHours = remember(startTime, endTime) {
+                val a = TimeRates.timeToMinutes(startTime); val b = TimeRates.timeToMinutes(endTime)
+                if (a == null || b == null || a == b) null else (((b - a) + 1440) % 1440) / 60.0
+            }
+            val hoursFromSpan = spanHours != null && hours.asDouble() == spanHours
+            val hoursSuggestions = remember(suggestHours, spanHours) {
+                val span = spanHours?.trimNumber()
+                if (span == null) suggestHours else listOf(span) + suggestHours.filter { it != span }
+            }
+            FieldPair(
+                { SuggestField("ساعت کارکرد", hours, { hours = it }, hoursSuggestions, numeric = true, look = FieldLook.TILE, icon = Icons.Outlined.Timer,
+                    badge = if (hoursFromSpan) "خودکار" else null,
+                    supporting = if (hoursFromSpan) "از روی شروع و پایان" else null,
+                    onDeleteSuggestion = { item -> scope.launch { repository.deleteSuggestion("hours", item) } }) },
+                { SuggestField("کیلومتر", km, { km = it }, suggestKm, numeric = true, look = FieldLook.TILE, icon = Icons.Outlined.Speed,
+                    supporting = kmAverage?.let { "میانگین شما: ${money(it)}" },
+                    onDeleteSuggestion = { item -> scope.launch { repository.deleteSuggestion("km", item) } }) },
+            )
+            FieldPair(
+                { SuggestField("تعداد عوارضی", tollCount, { tollCount = it }, suggestToll, numeric = true, look = FieldLook.TILE, icon = Icons.Outlined.Toll,
+                    onDeleteSuggestion = { item -> scope.launch { repository.deleteSuggestion("tollCount", item) } }) },
+                { SuggestField("سرنشین", passengers, { passengers = it }, suggestPassengers, look = FieldLook.TILE, icon = Icons.Outlined.PersonOutline,
+                    onDeleteSuggestion = { item -> scope.launch { repository.deleteSuggestion("passengers", item) } }) },
+            )
 
             /* ------------------------------------------------- route with swap */
-            SurfaceCard(contentPadding = 12.dp) {
-                SuggestField("مبدأ", origin, { origin = it }, suggestOrigin, onDeleteSuggestion = { item -> scope.launch { repository.deleteSuggestion("origin", item) } })
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            FormTile(contentPadding = PaddingValues(0.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        SuggestField("مبدأ", origin, { origin = it }, suggestOrigin, look = FieldLook.BARE, icon = Icons.Outlined.TripOrigin,
+                            onDeleteSuggestion = { item -> scope.launch { repository.deleteSuggestion("origin", item) } })
+                        HorizontalDivider(Modifier.padding(start = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                        SuggestField("مقصد", destination, { destination = it }, suggestDestination, look = FieldLook.BARE, icon = Icons.Outlined.Place,
+                            onDeleteSuggestion = { item -> scope.launch { repository.deleteSuggestion("destination", item) } })
+                    }
                     FilledTonalIconButton(onClick = { val o = origin; origin = destination; destination = o },
-                        modifier = Modifier.testTag("route-swap")) {
+                        modifier = Modifier.padding(end = 10.dp).testTag("route-swap"),
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurface)) {
                         Icon(Icons.Outlined.SwapVert, tr("جابه‌جایی مبدأ و مقصد", "Swap origin and destination"))
                     }
                 }
-                SuggestField("مقصد", destination, { destination = it }, suggestDestination, onDeleteSuggestion = { item -> scope.launch { repository.deleteSuggestion("destination", item) } })
             }
 
             /* ------------------------------- request number: unlimited, no helper text */
@@ -468,6 +513,8 @@ private fun ServiceFormBody(
                     value = requestNumber,
                     onValue = { requestNumber = it },
                     imeAction = ImeAction.Done,
+                    look = FieldLook.TILE,
+                    icon = Icons.Outlined.ConfirmationNumber,
                 )
             }
 
@@ -482,94 +529,92 @@ private fun ServiceFormBody(
                 }
             }
 
-            /* ------------------------------------------------ photo attachment */
-            SurfaceCard(contentPadding = 12.dp) {
-                if (attachmentPath.isNotBlank()) {
+            /* ------------------------------------- photo attachment + recording tools */
+            val toolsTile: @Composable () -> Unit = {
+                FormTile(onClick = { toolsOpen = true }, modifier = Modifier.testTag("service-tools-row")) {
+                    TileLabel("ابزارهای ثبت", Icons.Outlined.Bolt)
+                    Text("پریست و خودکار", style = TileValueStyle, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+                    Text("ثبت خودکار روزانه: " + if (settings.autoServiceEnabled) "روشن" else "خاموش",
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                }
+            }
+            if (attachmentPath.isNotBlank()) {
+                FormTile {
+                    TileLabel("پیوست عکس", Icons.Outlined.PhotoCamera)
+                    Spacer(Modifier.height(8.dp))
                     AttachmentPreviewOpenable(attachmentPath, onOpenFailed = { toast.show("نمایش عکس ممکن نشد") })
                     Spacer(Modifier.height(AppDimens.gap))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = { pickImage.launch("image/*") },
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                            shape = FieldShape,
-                        ) { Text("تعویض عکس", maxLines = 2) }
-                        OutlinedButton(
-                            onClick = { attachmentPath = "" },
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                            shape = FieldShape,
-                        ) { Text("حذف پیوست", color = MaterialTheme.colorScheme.error, maxLines = 2) }
+                        OutlinedButton(onClick = { pickImage.launch("image/*") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                            shape = FieldShape) { Text("تعویض عکس", maxLines = 2) }
+                        OutlinedButton(onClick = { attachmentPath = "" }, modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                            shape = FieldShape) { Text("حذف پیوست", color = MaterialTheme.colorScheme.error, maxLines = 2) }
                     }
-                } else {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconBadge(Icons.Outlined.AttachFile, size = 36.dp, tint = MaterialTheme.colorScheme.secondary)
-                        Text("پیوست عکس (اختیاری)", style = MaterialTheme.typography.titleSmall,
-                            modifier = Modifier.weight(1f).padding(horizontal = 10.dp))
-                        TextButton(onClick = { pickImage.launch("image/*") }, modifier = Modifier.heightIn(min = 48.dp)) {
-                            Icon(Icons.Outlined.AddPhotoAlternate, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("انتخاب از گالری", maxLines = 1)
+                }
+                toolsTile()
+            } else {
+                FieldPair(
+                    {
+                        FormTile(onClick = { pickImage.launch("image/*") }, modifier = Modifier.testTag("service-attach")) {
+                            TileLabel("پیوست عکس", Icons.Outlined.PhotoCamera)
+                            Text("افزودن رسید", style = TileValueStyle, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
+                            Text("انتخاب از گالری", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                         }
-                    }
-                }
-            }
-
-            /* ------------------------------------------------- recording tools */
-            Surface(onClick = { toolsOpen = true }, shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
-                modifier = Modifier.fillMaxWidth().testTag("service-tools-row")) {
-                Row(Modifier.heightIn(min = 64.dp).padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconBadge(Icons.Outlined.Bolt, size = 36.dp)
-                    Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                        Text("ابزارهای ثبت", style = MaterialTheme.typography.titleSmall)
-                        Text("پریست‌های نام‌دار و ثبت خودکار روزانه", style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
-                    }
-                    if (settings.autoServiceEnabled) StatusPill("خودکار فعال", color = MaterialTheme.colorScheme.secondary)
-                }
+                    },
+                    { toolsTile() },
+                )
             }
         }
 
-        /* Sticky live estimate: price, formula (tap = full breakdown), Save AND Cancel stay above IME/navigation. */
+        /* Sticky live estimate (board 03): amount, formula (tap = full breakdown), clear/cancel and the big Save pill. */
         Surface(color = MaterialTheme.colorScheme.surfaceContainerLowest, shadowElevation = 8.dp) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = AppDimens.screenPadding, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = AppDimens.screenPadding, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 AnimatedVisibility(visible = breakdownOpen) {
                     Column(Modifier.fillMaxWidth().heightIn(max = 240.dp).verticalScroll(rememberScrollState()).testTag("service-breakdown")) {
                         LiveBreakdown(breakdown)
                     }
                 }
-                val hourlyTotal = breakdown.hourly.normalAmount + breakdown.hourly.nightAmount + breakdown.hourly.saharAmount
+                val kmValue = km.asDouble()
+                val hoursValue = hours.asDouble()
+                val tolls = tollCount.asInt()
                 val formula = listOfNotNull(
-                    "کیلومتر ${amount(breakdown.kmAmount)}",
-                    "ساعت ${amount(hourlyTotal)}".takeIf { hourlyTotal != 0.0 },
-                    "عوارضی و اقلام ${amount(breakdown.extrasAmount)}".takeIf { breakdown.extrasAmount != 0.0 },
-                ).joinToString(" + ")
-                Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                        .clickable(onClickLabel = if (breakdownOpen) "بستن جزئیات محاسبه" else "نمایش جزئیات محاسبه") { breakdownOpen = !breakdownOpen }
-                        .padding(vertical = 2.dp).testTag("service-estimate"),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("برآورد درآمد", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(formula, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    "${money(kmValue)} کم × ${amount(breakdown.kmRate)}".takeIf { kmValue > 0 },
+                    "${money(hoursValue)} ساعت".takeIf { hoursValue > 0 },
+                    "${money(tolls)} عوارض".takeIf { tolls > 0 },
+                    "اقلام مأموریت".takeIf { type == ServiceType.MISSION && breakdown.extrasAmount != 0.0 },
+                ).joinToString(" + ").ifBlank { "کیلومتر و ساعت را وارد کنید" }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(
+                        Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                            .clickable(onClickLabel = if (breakdownOpen) "بستن جزئیات محاسبه" else "نمایش جزئیات محاسبه") { breakdownOpen = !breakdownOpen }
+                            .padding(vertical = 2.dp).testTag("service-estimate"),
+                    ) {
+                        Text("برآورد درآمد این سرویس", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1)
+                        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(amount(breakdown.finalAmount), style = MaterialTheme.typography.headlineSmall.copy(fontSize = 22.sp, lineHeight = 30.sp),
+                                fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                            Text("تومان", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(bottom = 4.dp))
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(formula, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                            Icon(if (breakdownOpen) Icons.Outlined.ExpandMore else Icons.Outlined.ChevronLeft, null,
+                                Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                        }
                     }
-                    Text("${amount(breakdown.finalAmount)} تومان", style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(start = 8.dp))
-                    Icon(if (breakdownOpen) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess, null,
-                        Modifier.padding(start = 4.dp).size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { focus.clearFocus(force = true); keyboard?.hide(); onFinished() }, enabled = !saving,
-                        modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("service-cancel"), shape = FieldShape) {
-                        Text(if (standalone) "پاک کردن فرم" else "انصراف")
+                    val cancelLabel = if (standalone) "پاک کردن فرم" else "انصراف"
+                    OutlinedIconButton(onClick = { focus.clearFocus(force = true); keyboard?.hide(); onFinished() }, enabled = !saving,
+                        modifier = Modifier.size(52.dp).testTag("service-cancel"),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                        Icon(if (standalone) Icons.Outlined.ClearAll else Icons.Outlined.Close, cancelLabel)
                     }
-                    Button(onClick = { save() }, enabled = !saving,
-                        modifier = Modifier.weight(1.3f).heightIn(min = 52.dp).testTag("service-save"), shape = FieldShape) {
-                        Icon(Icons.Outlined.Check, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
-                        Text(if (editing != null) "ذخیره تغییرات" else "ذخیره سرویس", maxLines = 2)
+                    Button(onClick = { save() }, enabled = !saving, shape = RoundedCornerShape(50),
+                        contentPadding = PaddingValues(horizontal = 24.dp),
+                        modifier = Modifier.heightIn(min = 56.dp).testTag("service-save")) {
+                        Icon(Icons.Outlined.Check, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp))
+                        Text(if (editing != null) "ذخیره تغییرات" else "ذخیره", style = MaterialTheme.typography.titleMedium, maxLines = 1)
                     }
                 }
             }
@@ -864,3 +909,33 @@ private fun FieldPair(start: @Composable () -> Unit, end: @Composable () -> Unit
         Box(Modifier.weight(1f)) { end() }
     }
 }
+
+
+/** Board 03 «خودرو» tile: the vehicle in big type, the alternatives underneath; tap to pick. */
+@Composable
+private fun CarTypeTile(selected: CarType, onSelect: (CarType) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        FormTile(onClick = { open = true }, modifier = Modifier.testTag("service-car-type")
+            .semantics(mergeDescendants = true) { contentDescription = "خودرو: ${selected.label}" }) {
+            TileLabel("خودرو", Icons.Outlined.DirectionsCar)
+            Text(selected.label, style = TileValueStyle, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
+            Text(CarType.entries.joinToString(" / ") { it.label }, style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            CarType.entries.forEach { car ->
+                DropdownMenuItem(text = { Text(car.label) }, onClick = { onSelect(car); open = false },
+                    trailingIcon = if (car == selected) { { Icon(Icons.Outlined.Check, null, Modifier.size(18.dp)) } } else null)
+            }
+        }
+    }
+}
+
+
+/** «ثبت‌شده: ۱۱ آذر، ۱۷:۰۵» from the stored UTC instant, in the phone's time zone. */
+private fun savedLabel(timestamp: String): String? = runCatching {
+    val local = java.time.Instant.parse(timestamp).atZone(java.time.ZoneId.systemDefault())
+    val j = Jalali.fromGregorian(local.year, local.monthValue, local.dayOfMonth)
+    "ثبت‌شده: ${j.day} ${Jalali.monthName(j.month)}، %02d:%02d".format(java.util.Locale.US, local.hour, local.minute)
+}.getOrNull()

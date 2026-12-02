@@ -261,12 +261,16 @@ fun KpiTile(
 fun PaperCard(
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(14.dp),
+    onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val dark = LocalDarkTheme.current
-    Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(if (dark) 26.dp else 20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = if (dark) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+    val shape = RoundedCornerShape(if (dark) 26.dp else 20.dp)
+    val color = MaterialTheme.colorScheme.surfaceContainerLowest
+    val border = if (dark) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    if (onClick != null) Surface(onClick = onClick, modifier = modifier.fillMaxWidth(), shape = shape, color = color, border = border) {
+        Column(Modifier.padding(contentPadding), content = content)
+    } else Surface(modifier.fillMaxWidth(), shape = shape, color = color, border = border) {
         Column(Modifier.padding(contentPadding), content = content)
     }
 }

@@ -197,7 +197,9 @@ class OrbitUiSmokeTest {
         compose.onNodeWithTag("nav-TOOLS").assertIsSelected()
         shot("07-settings")
         compose.onNodeWithTag("nav-TOOLS").performClick()
-        compose.onNodeWithText("ابزارهای شما").assertIsDisplayed()
+        // Board 12: the tab header carries the title and «همهٔ بخش‌های خودرویار، با خلاصهٔ زنده».
+        compose.onNodeWithText("همهٔ بخش‌های خودرویار، با خلاصهٔ زنده").assertIsDisplayed()
+        compose.onNodeWithTag("tools-hub").assertIsDisplayed()
         shot("08-toolkit")
         compose.onNodeWithText("مالی، وام و اقساط").performClick()
         compose.onNodeWithText("تراز این ماه").assertIsDisplayed()
@@ -916,7 +918,10 @@ class OrbitUiSmokeTest {
         assertEquals(3,runBlocking { repository.insights.recentServices().first().size })
         val renderStarted = android.os.SystemClock.elapsedRealtime()
         render { CarManagerRoot(repository) }
-        compose.waitUntil(30_000) { compose.onAllNodesWithText("33,000").fetchSemanticsNodes().isNotEmpty() }
+        // Board 01 shows this month's service income (33 synthetic services a day × 1,000 here).
+        val monthPrefix = today.substring(0, 7)
+        val expectedMonth = money(runBlocking { repository.serviceTotals(monthPrefix).first().totalIncome })
+        compose.waitUntil(30_000) { compose.onAllNodesWithText(expectedMonth).fetchSemanticsNodes().isNotEmpty() }
         val renderMs = android.os.SystemClock.elapsedRealtime()-renderStarted
         shot("33-home-12000-records")
         writeTextArtifact("performance-12000.json", """{"environment":"API36 x86_64 debug emulator; not a phone benchmark","records":12000,"aggregateQueryMs":$queryMs,"homeFirstDataMs":$renderMs,"mileageRows":${daily.size}}""")

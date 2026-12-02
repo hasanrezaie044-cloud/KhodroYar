@@ -55,6 +55,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.outlined.Dialpad
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -148,6 +149,58 @@ fun fieldColors() = OutlinedTextFieldDefaults.colors(
     unfocusedBorderColor = Color.Transparent,
     focusedLabelColor = MaterialTheme.colorScheme.primary,
     unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+)
+
+/* ------------------------------------------------------- round-4 form tiles */
+
+/** How a form field is drawn: the classic outlined field, a framed board-03 tile, or bare (inside another card). */
+enum class FieldLook { OUTLINED, TILE, BARE }
+
+/** Board 03 tile frame: white card with a hairline, 16dp corners. */
+@Composable
+fun FormTile(
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val shape = RoundedCornerShape(16.dp)
+    val border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    val color = MaterialTheme.colorScheme.surfaceContainerLowest
+    val body: @Composable () -> Unit = { Column(Modifier.padding(contentPadding), content = content) }
+    if (onClick != null) Surface(onClick = onClick, modifier = modifier.fillMaxWidth(), shape = shape, color = color, border = border, content = body)
+    else Surface(modifier.fillMaxWidth(), shape = shape, color = color, border = border, content = body)
+}
+
+/** Tile caption: small primary icon + muted label, optional badge at the far end. */
+@Composable
+fun TileLabel(label: String, icon: ImageVector?, modifier: Modifier = Modifier, badge: String? = null) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        if (icon != null) Icon(icon, null, Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary)
+        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (badge != null) {
+            Spacer(Modifier.weight(1f))
+            Surface(shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer) {
+                Text(badge, Modifier.padding(horizontal = 6.dp, vertical = 1.dp), style = MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
+}
+
+/** The tile's big value line. */
+val TileValueStyle: androidx.compose.ui.text.TextStyle
+    @Composable get() = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold)
+
+/** Transparent filled-field colours so a native text field sits inside a tile or card. */
+@Composable
+fun tileFieldColors() = TextFieldDefaults.colors(
+    focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
+    disabledContainerColor = Color.Transparent, errorContainerColor = Color.Transparent,
+    focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+    disabledIndicatorColor = Color.Transparent,
+    focusedLabelColor = MaterialTheme.colorScheme.primary, unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
 )
 
 /* -------------------------------------------------------------- privacy mode */
@@ -610,36 +663,57 @@ fun RequestNumberField(
     modifier: Modifier = Modifier,
     maxLength: Int = Int.MAX_VALUE,
     imeAction: ImeAction = ImeAction.Done,
+    look: FieldLook = FieldLook.OUTLINED,
+    icon: ImageVector? = null,
 ) {
     var letters by rememberSaveable { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val text = value.requestNumberChars(maxLength)
-    OutlinedTextField(
+    val fieldModifier = Modifier.fillMaxWidth().focusRequester(focusRequester)
+        .onFocusChanged { if (!it.isFocused) letters = false }
+        .testTag("request-number-field")
+    val options = KeyboardOptions(
+        keyboardType = if (letters) KeyboardType.Text else KeyboardType.Number,
+        imeAction = imeAction,
+        autoCorrectEnabled = false,
+    )
+    val chip: @Composable () -> Unit = {
+        KeyboardModeChip(letters = letters, onToggle = {
+            letters = !letters
+            focusRequester.requestFocus()
+            keyboard?.show()
+        })
+    }
+    // 6.0.0 (user request): no helper text under the field — the «حروف»/«۱۲۳» chip says it all,
+    // and there is no length counter because request numbers have no length limit.
+    if (look == FieldLook.OUTLINED) OutlinedTextField(
         colors = fieldColors(),
         value = text,
         onValueChange = { raw -> onValue(raw.requestNumberChars(maxLength)) },
-        modifier = modifier.fillMaxWidth().focusRequester(focusRequester)
-            .onFocusChanged { if (!it.isFocused) letters = false }
-            .testTag("request-number-field"),
+        modifier = modifier.then(fieldModifier),
         label = { Text(label) },
-        keyboardOptions = KeyboardOptions(
-            keyboardType = if (letters) KeyboardType.Text else KeyboardType.Number,
-            imeAction = imeAction,
-            autoCorrectEnabled = false,
-        ),
+        keyboardOptions = options,
         singleLine = true,
         shape = FieldShape,
-        trailingIcon = {
-            KeyboardModeChip(letters = letters, onToggle = {
-                letters = !letters
-                focusRequester.requestFocus()
-                keyboard?.show()
-            })
-        },
-        // 6.0.0 (user request): no helper text under the field — the «حروف»/«۱۲۳» chip says it all,
-        // and there is no length counter because request numbers have no length limit.
-    )
+        trailingIcon = chip,
+    ) else {
+        val field: @Composable () -> Unit = {
+            TextField(
+                colors = tileFieldColors(),
+                value = text,
+                onValueChange = { raw -> onValue(raw.requestNumberChars(maxLength)) },
+                modifier = fieldModifier,
+                label = { TileLabel(label, icon) },
+                // Request numbers read left-to-right (board 03), like the digits and Latin letters they hold.
+                textStyle = TileValueStyle.copy(textDirection = androidx.compose.ui.text.style.TextDirection.Ltr),
+                keyboardOptions = options,
+                singleLine = true,
+                trailingIcon = chip,
+            )
+        }
+        if (look == FieldLook.TILE) FormTile(modifier, contentPadding = PaddingValues(0.dp)) { field() } else Box(modifier) { field() }
+    }
 }
 
 /** «حروف» (switch to letters) or «۱۲۳» (back to digits); at least 48dp to touch. */
@@ -694,38 +768,63 @@ fun SuggestField(
     numeric: Boolean = false,
     imeAction: ImeAction = ImeAction.Next,
     onDeleteSuggestion: ((String) -> Unit)? = null,
+    look: FieldLook = FieldLook.OUTLINED,
+    icon: ImageVector? = null,
+    supporting: String? = null,
+    badge: String? = null,
 ) {
     val matches = remember(value, suggestions) {
         suggestions.filter { it.isNotBlank() && (value.isBlank() || it.contains(value, true)) && it != value }.take(6)
     }
-    Column(modifier.fillMaxWidth()) {
+    val onChange: (String) -> Unit = { onValue(if (numeric) it.toLatinDigits().filter { c -> c.isDigit() || c == '.' } else it) }
+    val options = KeyboardOptions(keyboardType = if (numeric) KeyboardType.Decimal else KeyboardType.Text, imeAction = imeAction)
+    val chips: @Composable (Modifier) -> Unit = { m ->
+        if (matches.isNotEmpty()) FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = m.fillMaxWidth(),
+        ) {
+            matches.forEach { s ->
+                if (onDeleteSuggestion == null) SuggestionChip(onClick = { onValue(s) },
+                    label = { Text(s, style = MaterialTheme.typography.labelMedium, maxLines = 1) }, shape = RoundedCornerShape(10.dp))
+                else DeletableSuggestion(s, onPick = { onValue(s) }, onDelete = { onDeleteSuggestion(s) })
+            }
+        }
+    }
+    if (look == FieldLook.OUTLINED) Column(modifier.fillMaxWidth()) {
         OutlinedTextField(
             colors = fieldColors(),
             value = value,
-            onValueChange = { onValue(if (numeric) it.toLatinDigits().filter { c -> c.isDigit() || c == '.' } else it) },
+            onValueChange = onChange,
             modifier = Modifier.fillMaxWidth(),
             label = { Text(label) },
             singleLine = true,
             shape = FieldShape,
-            keyboardOptions = KeyboardOptions(
-                keyboardType = if (numeric) KeyboardType.Decimal else KeyboardType.Text,
-                imeAction = imeAction,
-            ),
+            keyboardOptions = options,
         )
         if (matches.isNotEmpty()) {
             Spacer(Modifier.height(6.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                matches.forEach { s ->
-                    if (onDeleteSuggestion == null) SuggestionChip(onClick = { onValue(s) },
-                        label = { Text(s, style = MaterialTheme.typography.labelMedium, maxLines = 1) }, shape = RoundedCornerShape(10.dp))
-                    else DeletableSuggestion(s, onPick = { onValue(s) }, onDelete = { onDeleteSuggestion(s) })
-                }
-            }
+            chips(Modifier)
         }
+    } else {
+        val body: @Composable ColumnScope.() -> Unit = {
+            TextField(
+                colors = tileFieldColors(),
+                value = value,
+                onValueChange = onChange,
+                modifier = Modifier.fillMaxWidth(),
+                label = { TileLabel(label, icon, Modifier.fillMaxWidth(), badge = badge) },
+                textStyle = TileValueStyle,
+                singleLine = true,
+                keyboardOptions = options,
+            )
+            if (!supporting.isNullOrBlank()) Text(supporting, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp).offset(y = (-6).dp),
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                overflow = TextOverflow.Ellipsis)
+            chips(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp))
+        }
+        if (look == FieldLook.TILE) FormTile(modifier, contentPadding = PaddingValues(0.dp), content = body)
+        else Column(modifier.fillMaxWidth(), content = body)
     }
 }
 

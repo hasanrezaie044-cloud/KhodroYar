@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Context
 import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -99,6 +100,11 @@ fun CarManagerRoot(
     var destination by remember { mutableStateOf(AppDestination.HOME) }
     var companyReportOpen by remember { mutableStateOf(false) }
     var tool by remember { mutableStateOf<ToolDestination?>(null) }
+    // Board 25: the open settings sub-page (null = the index); the assistant sheet asked for from settings.
+    var settingsPage by rememberSaveable { mutableStateOf<String?>(null) }
+    var assistantSheet by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(destination) { if (destination != AppDestination.SETTINGS) settingsPage = null }
+    LaunchedEffect(tool) { if (tool != ToolDestination.AI_ASSISTANT) assistantSheet = null }
     var overlay by remember { mutableStateOf<Overlay?>(null) }
     val recentEntry by repository.quickEntries.receipt.collectAsState()
     var pendingUndo by remember { mutableStateOf<EntryReceipt?>(null) }
@@ -127,7 +133,7 @@ fun CarManagerRoot(
             Notifications.TARGET_SETTINGS -> { tool = null; destination = AppDestination.SETTINGS }
             Notifications.TARGET_TRAFFIC -> tool = ToolDestination.TRAFFIC
             Notifications.TARGET_SERVICES -> { tool = null; destination = AppDestination.SERVICES }
-            Notifications.TARGET_BACKUP -> { tool = null; destination = AppDestination.SETTINGS }
+            Notifications.TARGET_BACKUP -> { tool = null; destination = AppDestination.SETTINGS; settingsPage = "backup" }
             Notifications.TARGET_CALENDAR -> { tool = null; historyCalendar = true; destination = AppDestination.CALENDAR }
             else -> { tool = null; destination = AppDestination.HOME }
         }
@@ -142,7 +148,8 @@ fun CarManagerRoot(
             Notifications.TARGET_MAINTENANCE -> tool = ToolDestination.MAINTENANCE
             Notifications.TARGET_FINANCE -> tool = ToolDestination.FINANCE
             Notifications.TARGET_INSURANCE -> tool = ToolDestination.INSURANCE
-            Notifications.TARGET_BACKUP, Notifications.TARGET_SETTINGS -> { tool = null; destination = AppDestination.SETTINGS }
+            Notifications.TARGET_BACKUP -> { tool = null; destination = AppDestination.SETTINGS; settingsPage = "backup" }
+            Notifications.TARGET_SETTINGS -> { tool = null; destination = AppDestination.SETTINGS }
             else -> { tool = null; destination = AppDestination.HOME }
         }
     }
@@ -191,6 +198,8 @@ fun CarManagerRoot(
         overlay != null -> overlay!!.title
         tool != null -> if (settings.language == AppSettings.LANGUAGE_EN) tool!!.englishTitle else tool!!.title
         companyReportOpen && destination == AppDestination.REPORTS -> if (settings.language == AppSettings.LANGUAGE_EN) "Company service counts" else "مقایسهٔ کارکرد شرکت"
+        destination == AppDestination.SETTINGS && settingsPage != null ->
+            settingsPageTitle(settingsPage, settings.language == AppSettings.LANGUAGE_EN) ?: destination.title
         else -> if (settings.language == AppSettings.LANGUAGE_EN) destination.englishTitle else destination.title
     }
 
@@ -286,6 +295,7 @@ fun CarManagerRoot(
                                     overlay != null -> overlay = null
                                     tool != null -> tool = null
                                     companyReportOpen -> companyReportOpen = false
+                                    settingsPage != null -> settingsPage = null
                                     else -> destination = AppDestination.TOOLS
                                 }
                             },
@@ -358,7 +368,7 @@ fun CarManagerRoot(
                             ToolDestination.RATES -> RatesScreen(repository)
                             ToolDestination.INSURANCE -> InsuranceScreen(repository)
                             ToolDestination.TRAFFIC -> TrafficAssistantScreen(repository)
-                            ToolDestination.AI_ASSISTANT -> AiAssistantScreen(onBack = { agentReturn = false; tool = null }, onNavigate = { section ->
+                            ToolDestination.AI_ASSISTANT -> AiAssistantScreen(initialSheet = assistantSheet, onBack = { agentReturn = false; tool = null }, onNavigate = { section ->
                                 overlay = null
                                 quick = null
                                 agentReturn = true
@@ -416,6 +426,10 @@ fun CarManagerRoot(
                                 onNotifications = { overlay = Overlay.NotificationCenter },
                                 onSearch = { overlay = Overlay.Search },
                                 onSettings = { destination = AppDestination.SETTINGS },
+                                repository = repository,
+                                settings = settings,
+                                attention = attention,
+                                onBackup = { destination = AppDestination.SETTINGS; settingsPage = "backup" },
                             )
                             AppDestination.CALENDAR -> HistoryScreen(
                                 repository = repository,
@@ -429,7 +443,10 @@ fun CarManagerRoot(
                                 onQuickExpense = { date -> quick = QuickEntry(ToolDestination.FINANCE, date); tool = ToolDestination.FINANCE },
                             )
                             AppDestination.REPORTS -> ReportsScreen(repository, onOpenService = { overlay = Overlay.EditService(it) }, onWorkReport = { companyReportOpen = true })
-                            AppDestination.SETTINGS -> SettingsScreen(repository, settings, onToggleTheme)
+                            AppDestination.SETTINGS -> SettingsScreen(repository, settings, onToggleTheme,
+                                page = settingsPage, onPage = { settingsPage = it },
+                                onOpenTool = { tool = it },
+                                onOpenAssistant = { sheet -> assistantSheet = sheet; tool = ToolDestination.AI_ASSISTANT })
                             else -> DashboardScreen(
                                 repository = repository,
                                 settings = settings,
@@ -472,6 +489,7 @@ fun CarManagerRoot(
                 overlay != null -> overlay = null
                 tool != null -> tool = null
                 companyReportOpen -> companyReportOpen = false
+                destination == AppDestination.SETTINGS && settingsPage != null -> settingsPage = null
                 destination == AppDestination.SETTINGS -> destination = AppDestination.TOOLS
                 destination != AppDestination.HOME -> destination = AppDestination.HOME
                 else -> showExitDialog = true

@@ -51,19 +51,19 @@ import kotlinx.coroutines.delay
 
 /** The visual changes are deliberately local to chat and its options panel, not the app shell. */
 @Composable
-fun AiAssistantScreen(vm: AiAssistantViewModel = viewModel(), onNavigate: (AgentSection) -> Unit = {}, onBack: () -> Unit = {}) {
+fun AiAssistantScreen(vm: AiAssistantViewModel = viewModel(), onNavigate: (AgentSection) -> Unit = {}, onBack: () -> Unit = {}, initialSheet: String? = null) {
     val context = LocalContext.current
     val toast = LocalToast.current
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val settings = vm.settings
-    var showSettings by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(initialSheet == "settings") }
     var confirmImageSend by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
     var showModels by remember { mutableStateOf(false) }
     var showAttachments by remember { mutableStateOf(false) }
     var showHistory by remember { mutableStateOf(false) }
-    var showTasks by remember { mutableStateOf(false) }
+    var showTasks by remember { mutableStateOf(initialSheet == "tasks") }
     var showMemory by remember { mutableStateOf(false) }
     var confirmNew by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }

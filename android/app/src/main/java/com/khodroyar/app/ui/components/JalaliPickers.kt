@@ -28,6 +28,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
 import com.khodroyar.app.core.jalali.Jalali
 import com.khodroyar.app.core.rates.TimeRates
 
@@ -282,9 +284,21 @@ fun JalaliDateField(
     onValue: (String) -> Unit,
     modifier: Modifier = Modifier,
     isHoliday: (String) -> Boolean = { false },
+    look: FieldLook = FieldLook.OUTLINED,
+    icon: ImageVector? = null,
+    /** Visible caption in tile mode; the accessible name always uses [label] («تاریخ سرویس: …»). */
+    tileLabel: String = label,
+    display: String? = null,
+    supporting: String? = null,
 ) {
     var open by remember { mutableStateOf(false) }
-    Box(modifier.fillMaxWidth().clearAndSetSemantics {
+    if (look != FieldLook.OUTLINED) Box(modifier.fillMaxWidth().clearAndSetSemantics {
+        contentDescription = "$label: $value"
+        role = Role.Button
+        onClick { open = true; true }
+    }) {
+        PickerTile(tileLabel, icon ?: Icons.Outlined.CalendarMonth, display ?: value, supporting) { open = true }
+    } else Box(modifier.fillMaxWidth().clearAndSetSemantics {
         contentDescription = "$label: $value"
         role = Role.Button
         onClick { open = true; true }
@@ -328,9 +342,18 @@ fun TimeField(
     value: String,
     onValue: (String) -> Unit,
     modifier: Modifier = Modifier,
+    look: FieldLook = FieldLook.OUTLINED,
+    icon: ImageVector? = null,
+    supporting: String? = null,
 ) {
     var open by remember { mutableStateOf(false) }
-    Box(modifier.fillMaxWidth().clearAndSetSemantics {
+    if (look != FieldLook.OUTLINED) Box(modifier.fillMaxWidth().clearAndSetSemantics {
+        contentDescription = "$label: $value"
+        role = Role.Button
+        onClick { open = true; true }
+    }) {
+        PickerTile(label, icon ?: Icons.Outlined.AccessTime, value.ifBlank { "—" }, supporting) { open = true }
+    } else Box(modifier.fillMaxWidth().clearAndSetSemantics {
         contentDescription = "$label: $value"
         role = Role.Button
         onClick { open = true; true }
@@ -373,5 +396,17 @@ fun TimeField(
             },
             dismissButton = { TextButton(onClick = { open = false }) { Text("انصراف") } },
         )
+    }
+}
+
+
+/** Board 03 picker tile: caption with icon, the big value, and an optional hint line. */
+@Composable
+private fun PickerTile(label: String, icon: ImageVector, value: String, supporting: String?, onClick: () -> Unit) {
+    FormTile(onClick = onClick) {
+        TileLabel(label, icon)
+        Text(value, style = TileValueStyle, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+        if (!supporting.isNullOrBlank()) Text(supporting, style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

@@ -5,6 +5,9 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
@@ -62,14 +65,20 @@ import java.io.File
  * About section.
  */
 @Composable
-fun SettingsScreen(repository: AppRepository, settings: AppSettings, onToggleTheme: () -> Unit) {
+fun SettingsScreen(
+    repository: AppRepository,
+    settings: AppSettings,
+    onToggleTheme: () -> Unit,
+    /** Board 25: null = the settings index; otherwise the key of the open sub-page. */
+    page: String? = null,
+    onPage: (String?) -> Unit = {},
+    onOpenTool: (com.khodroyar.app.ui.nav.ToolDestination) -> Unit = {},
+    /** Opens the assistant with a sheet: "settings" (AI provider and models) or "tasks" (automations). */
+    onOpenAssistant: (String) -> Unit = {},
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val toast = LocalToast.current
-    val sectionOpen = remember { mutableStateOf(emptySet<String>()) }
-    fun toggleSection(key: String) {
-        sectionOpen.value = if (key in sectionOpen.value) sectionOpen.value - key else sectionOpen.value + key
-    }
     var profileFirst by remember(settings.userFirstName) { mutableStateOf(settings.userFirstName) }
     var profileLast by remember(settings.userLastName) { mutableStateOf(settings.userLastName) }
     val pinStore = remember { PinStore(context) }
@@ -212,14 +221,12 @@ fun SettingsScreen(repository: AppRepository, settings: AppSettings, onToggleThe
         ),
         verticalArrangement = Arrangement.spacedBy(AppDimens.gutter),
     ) {
+        /* ------------------------------------------------- board 25: the index */
+        if (page == null) settingsIndex(repository, settings, lockEnabled, notificationStatus.healthy, onPage, onOpenAssistant)
+        if (page == "vehicle") item { VehicleSettingsCard(repository, settings) }
+
         /* ------------------------------------------------------------- profile */
-        item { CollapsibleSectionTitle(
-            "پروفایل کاربر", icon = Icons.Outlined.Person,
-            expanded = "profile" in sectionOpen.value,
-            onToggle = { toggleSection("profile") },
-            englishTitle = "User Profile"
-        ) }
-        if ("profile" in sectionOpen.value) {
+        if (page == "profile") {
             item {
                 SurfaceCard {
                     Text(
@@ -273,13 +280,7 @@ fun SettingsScreen(repository: AppRepository, settings: AppSettings, onToggleThe
         }
 
         /* ------------------------------------------------------------- rental */
-        item { CollapsibleSectionTitle(
-            "نوع همکاری", icon = Icons.Outlined.Work,
-            expanded = "rental" in sectionOpen.value,
-            onToggle = { toggleSection("rental") },
-            englishTitle = "Work mode"
-        ) }
-        if ("rental" in sectionOpen.value) {
+        if (page == "rental") {
             item {
                 SurfaceCard {
                     SwitchRow(
@@ -292,13 +293,7 @@ fun SettingsScreen(repository: AppRepository, settings: AppSettings, onToggleThe
         }
 
         /* ------------------------------------------------------------- language */
-        item { CollapsibleSectionTitle(
-            "زبان / Language", icon = Icons.Outlined.Language,
-            expanded = "language" in sectionOpen.value,
-            onToggle = { toggleSection("language") },
-            englishTitle = "Language"
-        ) }
-        if ("language" in sectionOpen.value) {
+        if (page == "language") {
             item {
                 SurfaceCard {
                     Text(
@@ -317,8 +312,7 @@ fun SettingsScreen(repository: AppRepository, settings: AppSettings, onToggleThe
         }
 
         /* ---------------------------------------------------------- appearance */
-        item { CollapsibleSectionTitle("ظاهر برنامه", icon = Icons.Outlined.Palette, expanded = "appearance" in sectionOpen.value, onToggle = { toggleSection("appearance") }, englishTitle = "Appearance") }
-        if ("appearance" in sectionOpen.value) {
+        if (page == "appearance") {
         item {
             SurfaceCard {
                 Text("حالت نمایش", style = MaterialTheme.typography.titleMedium)
@@ -357,8 +351,7 @@ fun SettingsScreen(repository: AppRepository, settings: AppSettings, onToggleThe
         /* --------------------------------------------------------------- goal */
                 }
 
-        item { CollapsibleSectionTitle("هدف درآمد ماهانه", icon = Icons.Outlined.Flag, expanded = "income_goal" in sectionOpen.value, onToggle = { toggleSection("income_goal") }, englishTitle = "Monthly Income Goal") }
-        if ("income_goal" in sectionOpen.value) {
+        if (page == "income_goal") {
         item {
             SurfaceCard {
                 MoneyField("هدف ماهانه", goalText, { goalText = it }, imeAction = ImeAction.Done)
@@ -377,8 +370,7 @@ fun SettingsScreen(repository: AppRepository, settings: AppSettings, onToggleThe
         /* ------------------------------------------------------ notifications */
                 }
 
-        item { CollapsibleSectionTitle("یادآورها و اعلان‌ها", icon = Icons.Outlined.NotificationsActive, expanded = "reminders" in sectionOpen.value, onToggle = { toggleSection("reminders") }, englishTitle = "Reminders & Notifications") }
-        if ("reminders" in sectionOpen.value) {
+        if (page == "reminders") {
         item { BackgroundExecutionCard() }
         item {
             NotificationHealthCard(
@@ -443,6 +435,8 @@ fun SettingsScreen(repository: AppRepository, settings: AppSettings, onToggleThe
                 healthToken++
             }
         }
+        }
+        if (page == "expiry") {
         item {
             SurfaceCard {
                 Text(tr("تاریخ‌های انقضا", "Expiry Dates"), style = MaterialTheme.typography.titleMedium)
@@ -479,6 +473,12 @@ fun SettingsScreen(repository: AppRepository, settings: AppSettings, onToggleThe
             }
         }
         item {
+            ActionRow(tr("بیمه‌نامه‌ها و مدارک خودرو", "Insurance and documents"), tr("ثبت بیمه‌نامه، مبلغ و پیوست", "Policies, amounts and attachments"),
+                Icons.Outlined.Shield) { onOpenTool(com.khodroyar.app.ui.nav.ToolDestination.INSURANCE) }
+        }
+        }
+        if (page == "reminders") {
+        item {
             SwitchRow(
                 "یادآور پشتیبان‌گیری دوره‌ای",
                 "هر ${settings.backupIntervalDays} روز",
@@ -493,15 +493,13 @@ fun SettingsScreen(repository: AppRepository, settings: AppSettings, onToggleThe
         /* ------------------------------------------- internet connections & privacy */
                 }
 
-        item { CollapsibleSectionTitle("اتصالات اینترنت و حریم خصوصی", icon = Icons.Outlined.PrivacyTip, expanded = "network" in sectionOpen.value, onToggle = { toggleSection("network") }, englishTitle = "Internet & Privacy", modifier = Modifier.testTag("settings-network-privacy")) }
-        if ("network" in sectionOpen.value) {
+        if (page == "network") {
         networkPrivacyItems(settings)
 
         /* ------------------------------------------------------------- backup */
                 }
 
-        item { CollapsibleSectionTitle("پشتیبان‌گیری و بازگردانی", icon = Icons.Outlined.Backup, expanded = "backup" in sectionOpen.value, onToggle = { toggleSection("backup") }, englishTitle = "Backup & Restore") }
-        if ("backup" in sectionOpen.value) {
+        if (page == "backup") {
         item {
             SwitchRow(
                 "پشتیبان‌گیری خودکار روزانه",
@@ -588,22 +586,19 @@ fun SettingsScreen(repository: AppRepository, settings: AppSettings, onToggleThe
         /* ----------------------------------------------------------- holidays */
                 }
 
-        item { CollapsibleSectionTitle("تعطیلات", icon = Icons.Outlined.EventBusy, expanded = "holidays" in sectionOpen.value, onToggle = { toggleSection("holidays") }, englishTitle = "Holidays") }
-        if ("holidays" in sectionOpen.value) {
+        if (page == "holidays") {
         item { ManualHolidaysCard(repository) }
 
         /* ---------------------------------------------------------- personnel */
                 }
 
-        item { CollapsibleSectionTitle("پرسنل", icon = Icons.Outlined.Group, expanded = "personnel" in sectionOpen.value, onToggle = { toggleSection("personnel") }, englishTitle = "Personnel") }
-        if ("personnel" in sectionOpen.value) {
+        if (page == "personnel") {
         item { PersonnelCard(repository) }
 
         /* ------------------------------------------------------------ security */
                 }
 
-        item { CollapsibleSectionTitle("امنیت", icon = Icons.Outlined.Lock, expanded = "security" in sectionOpen.value, onToggle = { toggleSection("security") }, englishTitle = "Security") }
-        if ("security" in sectionOpen.value) {
+        if (page == "security") {
         item {
             SwitchRow(
                 "قفل ورود با PIN",
@@ -626,8 +621,7 @@ fun SettingsScreen(repository: AppRepository, settings: AppSettings, onToggleThe
         /* --------------------------------------------------------------- about */
                 }
 
-        item { CollapsibleSectionTitle("درباره برنامه", icon = Icons.Outlined.Info, expanded = "about" in sectionOpen.value, onToggle = { toggleSection("about") }, englishTitle = "About") }
-        if ("about" in sectionOpen.value) {
+        if (page == "about") {
         item { AboutCard() }
         item { com.khodroyar.app.update.BazaarUpdateSettings() }
         item { TermsLinkCard() }
@@ -983,6 +977,10 @@ private fun FontLicenseLink() {
         val licence = remember(context) { context.resources.openRawResource(R.raw.vazirmatn_license).bufferedReader().use { it.readText() } }
         AlertDialog(onDismissRequest = { show = false }, title = { Text("Vazirmatn · OFL 1.1") },
             text = { Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                // OFL 1.1 §2/§5: the bundled «KhodroYar Digits» is a Modified Version and says so.
+                Text(tr("«KhodroYar Digits» نسخهٔ تغییریافتهٔ وزیرمتن است: فقط شکل ارقام لاتین به ارقام فارسی نگاشت شده و با همین مجوز OFL 1.1 منتشر می‌شود.",
+                    "«KhodroYar Digits» is a Modified Version of Vazirmatn: only the Latin digit glyphs are mapped to Persian digits; it is released under the same OFL 1.1."),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(bottom = 10.dp))
                 Text(licence, style = MaterialTheme.typography.bodySmall.copy(textDirection = androidx.compose.ui.text.style.TextDirection.Ltr))
             } }, confirmButton = { TextButton(onClick = { show = false }) { Text(tr("بستن", "Close")) } })
     }
@@ -1238,5 +1236,221 @@ private fun ThemeColorPicker(selected: String, onSelect: (String) -> Unit) {
                 repeat(2 - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
+    }
+}
+
+/* ======================================================================= board 25 */
+
+/** Sub-page titles for the shell header (null = the index, titled «تنظیمات»). */
+internal fun settingsPageTitle(page: String?, english: Boolean): String? = when (page) {
+    "profile" -> if (english) "Profile" else "پروفایل"
+    "vehicle" -> if (english) "Vehicle" else "مدیریت خودرو"
+    "personnel" -> if (english) "Personnel" else "پرسنل"
+    "rental" -> if (english) "Work mode" else "نوع همکاری"
+    "appearance" -> if (english) "Appearance" else "ظاهر برنامه"
+    "income_goal" -> if (english) "Monthly income goal" else "هدف درآمد ماهانه"
+    "language" -> "زبان / Language"
+    "reminders" -> if (english) "Reminders & notifications" else "یادآورها و اعلان‌ها"
+    "expiry" -> if (english) "Expiry dates" else "تاریخ‌های انقضا"
+    "holidays" -> if (english) "Holidays" else "تعطیلات"
+    "backup" -> if (english) "Backup & restore" else "پشتیبان‌گیری و بازگردانی"
+    "network" -> if (english) "Internet & privacy" else "اتصالات اینترنت و حریم خصوصی"
+    "security" -> if (english) "Security" else "امنیت"
+    "about" -> if (english) "About" else "درباره برنامه"
+    else -> null
+}
+
+private data class SettingsEntry(
+    val key: String,
+    val title: String,
+    val summary: String,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val tone: Tone,
+    val shape: androidx.compose.ui.graphics.Shape,
+    val badge: String? = null,
+    val tag: String? = null,
+)
+
+/** Board 25 index: search, profile card and the five grouped lists. Every row opens its own page. */
+private fun androidx.compose.foundation.lazy.LazyListScope.settingsIndex(
+    repository: AppRepository,
+    settings: AppSettings,
+    lockEnabled: Boolean,
+    notificationsHealthy: Boolean,
+    onPage: (String?) -> Unit,
+    onOpenAssistant: (String) -> Unit,
+) {
+    item(key = "settings-index") {
+        val en = settings.language == AppSettings.LANGUAGE_EN
+        var query by rememberSaveable { mutableStateOf("") }
+        val people by repository.personnel().collectAsState(initial = emptyList())
+        val manual by repository.manualHolidays.collectAsState(initial = emptyList())
+        val year = remember { Jalali.currentYear() }
+        val holidayDays = remember(manual, year) {
+            (IranHolidays.datesFor(year) + manual.map { it.date }.filter { it.startsWith("$year/") }).size
+        }
+        val reminders = listOf(settings.remindDailySummary, settings.remindWeeklySummary, settings.remindMonthlySummary,
+            settings.remindInstallments, settings.remindOilChange, settings.remindBodyInsurance, settings.remindVehicleInsurance,
+            settings.remindInspection, settings.remindBackup).count { it }
+        val palette = AppPalette.all.firstOrNull { it.wire == settings.themeColor }
+        val themeLabel = when (settings.themeMode) {
+            AppSettings.THEME_LIGHT -> "روشن"; AppSettings.THEME_DARK -> "تاریک"; else -> "خودکار"
+        }
+        val sep = "  |  "
+        val groups: List<Pair<String, List<SettingsEntry>>> = listOf(
+            "خودرو و افراد" to listOf(
+                SettingsEntry("vehicle", "مدیریت خودرو",
+                    listOf(settings.vehicleName.ifBlank { "خودروی من" }, settings.vehiclePlate.takeIf { it.isNotBlank() },
+                        settings.vehicleCurrentKm.takeIf { it > 0 }?.let { "${money(it)} کیلومتر" }).filterNotNull().joinToString(sep),
+                    Icons.Outlined.DirectionsCar, Tone.PRIMARY, ExpressiveShapes.Cookie9),
+                SettingsEntry("personnel", "پرسنل",
+                    if (people.isEmpty()) "هنوز کسی ثبت نشده" else "${money(people.size)} نفر$sep" + people.take(3).joinToString("، ") { it.name },
+                    Icons.Outlined.Group, Tone.POSITIVE, ExpressiveShapes.Cookie6),
+                SettingsEntry("rental", "نوع همکاری", if (settings.isRental) "اجاره" else "پیمانکار شرکت",
+                    Icons.Outlined.Work, Tone.WARNING, ExpressiveShapes.Cookie4),
+            ),
+            "ظاهر و هدف" to listOf(
+                SettingsEntry("appearance", "ظاهر برنامه", "$themeLabel: ${palette?.label ?: "نیلی کاغذی / شب نفتی"}",
+                    Icons.Outlined.Palette, Tone.SECONDARY, ExpressiveShapes.Sunny),
+                SettingsEntry("income_goal", "هدف درآمد ماهانه",
+                    if (settings.monthlyIncomeGoal > 0) "${money(settings.monthlyIncomeGoal)} تومان" else "تعیین نشده",
+                    Icons.Outlined.Flag, Tone.POSITIVE, ExpressiveShapes.Cookie6),
+                SettingsEntry("language", "زبان / Language", if (en) "English" else "فارسی",
+                    Icons.Outlined.Language, Tone.NEUTRAL, ExpressiveShapes.Cookie9),
+            ),
+            "یادآوری و تقویم" to listOf(
+                SettingsEntry("reminders", "یادآورها و اعلان‌ها",
+                    "${money(reminders)} یادآور فعال$sep" + if (notificationsHealthy) "اجازهٔ اعلان: داده شده" else "اجازهٔ اعلان: نیاز به بررسی",
+                    Icons.Outlined.NotificationsActive, Tone.WARNING, ExpressiveShapes.Sunny),
+                SettingsEntry("expiry", "تاریخ‌های انقضا", "بیمه بدنه، شخص ثالث، معاینه فنی",
+                    Icons.Outlined.EventAvailable, Tone.ERROR, ExpressiveShapes.Cookie4),
+                SettingsEntry("holidays", "تعطیلات", "${money(holidayDays)} روز در ${year}",
+                    Icons.Outlined.EventBusy, Tone.SECONDARY, ExpressiveShapes.Cookie9),
+            ),
+            "امنیت، داده و اتصال" to listOf(
+                SettingsEntry("backup", "پشتیبان‌گیری و بازگردانی",
+                    "رمزنگاری‌شده$sep" + when {
+                        settings.autoBackupLastDate.isNotBlank() -> "آخرین: ${settings.autoBackupLastDate}"
+                        settings.lastBackupAt > 0 -> "آخرین: ${daysAgoLabel(settings.lastBackupAt)}"
+                        else -> "هنوز پشتیبانی ساخته نشده"
+                    },
+                    Icons.Outlined.CloudDone, Tone.PRIMARY, ExpressiveShapes.Cookie9),
+                SettingsEntry("network", "اتصالات اینترنت و حریم خصوصی",
+                    if (settings.privacyMode) "حالت حریم خصوصی: بدون اینترنت" else "فقط سرویس‌های مجاز",
+                    Icons.Outlined.Shield, Tone.POSITIVE, ExpressiveShapes.Cookie6, badge = "ایمن", tag = "settings-network-privacy"),
+                SettingsEntry("security", "امنیت", if (lockEnabled) "قفل با PIN و اثر انگشت" else "قفل ورود خاموش",
+                    Icons.Outlined.Lock, Tone.ERROR, ExpressiveShapes.Cookie4),
+                SettingsEntry("ai", "هوش مصنوعی", "Groq / OpenRouter${sep}مدل و کلید",
+                    Icons.Outlined.AutoAwesome, Tone.PRIMARY, ExpressiveShapes.Clover),
+                SettingsEntry("tasks", "کارهای خودکار",
+                    listOfNotNull("ثبت روزانه".takeIf { settings.autoServiceEnabled }, "پشتیبان".takeIf { settings.autoBackupEnabled }, "اعلان ترافیک")
+                        .joinToString("، "),
+                    Icons.Outlined.Bolt, Tone.WARNING, ExpressiveShapes.Sunny),
+            ),
+            "" to listOf(
+                SettingsEntry("about", "درباره برنامه", "نسخهٔ ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})${sep}مجوزها",
+                    Icons.Outlined.Info, Tone.NEUTRAL, ExpressiveShapes.Circle),
+            ),
+        )
+        val open: (SettingsEntry) -> Unit = { e ->
+            when (e.key) { "ai" -> onOpenAssistant("settings"); "tasks" -> onOpenAssistant("tasks"); else -> onPage(e.key) }
+        }
+        val q = query.trim()
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextField(
+                value = query, onValueChange = { query = it }, singleLine = true,
+                placeholder = { Text(tr("جستجو در تنظیمات…", "Search settings…")) },
+                leadingIcon = { Icon(Icons.Outlined.Search, null) },
+                trailingIcon = if (query.isNotEmpty()) { { IconButton(onClick = { query = "" }) { Icon(Icons.Outlined.Close, tr("پاک کردن", "Clear")) } } } else null,
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(50),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh, unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
+                modifier = Modifier.fillMaxWidth().testTag("settings-search"),
+            )
+            if (q.isEmpty()) ProfileCard(settings) { onPage("profile") }
+            var shown = 0
+            groups.forEach { (group, entries) ->
+                val visible = entries.filter { q.isEmpty() || it.title.contains(q, true) || it.summary.contains(q, true) || group.contains(q) }
+                if (visible.isEmpty()) return@forEach
+                shown += visible.size
+                if (group.isNotBlank()) Text(group, Modifier.padding(start = 6.dp, top = 10.dp), style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                else Spacer(Modifier.height(6.dp))
+                visible.forEach { SettingsRow(it) { open(it) } }
+            }
+            if (shown == 0) Text(tr("موردی پیدا نشد", "Nothing found"), Modifier.fillMaxWidth().padding(24.dp),
+                textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun ProfileCard(settings: AppSettings, onEdit: () -> Unit) {
+    val name = settings.displayName.ifBlank { tr("کاربر خودرویار", "KhodroYar user") }
+    PaperCard(contentPadding = PaddingValues(0.dp), onClick = onEdit) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(48.dp).clip(androidx.compose.foundation.shape.CircleShape).background(MaterialTheme.colorScheme.secondaryContainer),
+                contentAlignment = Alignment.Center) {
+                Text(settings.userFirstName.trim().take(1).ifBlank { "؟" }, style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer, fontWeight = FontWeight.Bold)
+            }
+            Column(Modifier.weight(1f)) {
+                Text(name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text((if (settings.isRental) "اجاره" else "پیمانکار شرکت") + "  |  نسخهٔ ${BuildConfig.VERSION_NAME}",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            }
+            TonePill(tr("ویرایش", "Edit"))
+        }
+    }
+}
+
+@Composable
+private fun SettingsRow(entry: SettingsEntry, onClick: () -> Unit) {
+    PaperCard(modifier = entry.tag?.let { Modifier.testTag(it) } ?: Modifier, contentPadding = PaddingValues(0.dp), onClick = onClick) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ShapeIcon(entry.icon, tone = entry.tone, shape = entry.shape, size = 38.dp)
+            Column(Modifier.weight(1f)) {
+                Text(entry.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (entry.summary.isNotBlank()) Text(entry.summary, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (entry.badge != null) TonePill(entry.badge, tone = Tone.POSITIVE)
+            else Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** «مدیریت خودرو»: name, plate and odometer (the odometer also drives maintenance reminders). */
+@Composable
+private fun VehicleSettingsCard(repository: AppRepository, settings: AppSettings) {
+    val toast = LocalToast.current
+    var name by rememberSaveable { mutableStateOf(settings.vehicleName) }
+    var plate by rememberSaveable { mutableStateOf(settings.vehiclePlate) }
+    var km by rememberSaveable { mutableStateOf(settings.vehicleCurrentKm.takeIf { it > 0 }?.trimNumber().orEmpty()) }
+    SurfaceCard {
+        TextFieldR(tr("نام خودرو", "Vehicle name"), name, { name = it })
+        Spacer(Modifier.height(8.dp))
+        TextFieldR(tr("پلاک (مثلاً ۲۴ ص ۳۵۸ ۱۱)", "Plate (e.g. 24 ص 358 11)"), plate, { plate = it })
+        parsePlate(plate.toLatinDigits())?.let { parts ->
+            Spacer(Modifier.height(8.dp))
+            IranPlate(parts[0], parts[1], parts[2], parts[3])
+        }
+        Spacer(Modifier.height(8.dp))
+        NumberField(tr("کیلومتر فعلی خودرو", "Current odometer"), km, { km = it }, suffix = tr("کیلومتر", "km"), imeAction = ImeAction.Done)
+        Spacer(Modifier.height(12.dp))
+        Button(
+            onClick = {
+                val odometer = km.asDouble()
+                repository.updateSettings {
+                    it.copy(vehicleName = name.trim(), vehiclePlate = plate.trim(),
+                        vehicleCurrentKm = if (km.isBlank()) it.vehicleCurrentKm else odometer)
+                }
+                toast.show(tr("مشخصات خودرو ذخیره شد", "Vehicle saved"))
+            },
+            modifier = Modifier.fillMaxWidth().heightIn(min = AppDimens.buttonHeight), shape = FieldShape,
+        ) { Text(tr("ذخیره", "Save")) }
     }
 }
