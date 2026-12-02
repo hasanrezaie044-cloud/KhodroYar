@@ -536,7 +536,10 @@ class OrbitUiSmokeTest {
         render { TrafficAssistantScreen(repository, traffic) }
         // 5.9.2: opening the screen sends nothing; only the user's refresh reaches Neshan.
         compose.onNodeWithTag("traffic-privacy-note").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithTag("traffic-key-saved").assertExists()
+        // A saved key collapses the connection card; expanding it shows only a "saved" note, never the key.
+        compose.onNodeWithText("کلید ذخیره شده").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithTag("traffic-key-saved").performScrollTo().assertIsDisplayed()
+        compose.onAllNodesWithText("synthetic-neshan-compatibility-key", substring = true).assertCountEquals(0)
         compose.waitForIdle()
         Thread.sleep(2_000) // Real time for any (wrong) IO-dispatched request to arrive.
         compose.waitForIdle()
