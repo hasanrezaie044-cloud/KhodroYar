@@ -416,7 +416,7 @@ private fun ServiceFormBody(
             /* ------------------------------------------- two-column core fields */
             SurfaceCard(contentPadding = 12.dp) {
                 FieldPair(
-                    { JalaliDateField("تاریخ", date, { date = it }, Modifier.testTag("service-date")) },
+                    { JalaliDateField("تاریخ سرویس", date, { date = it }, Modifier.testTag("service-date")) },
                     {
                         Column {
                             Text("خودرو", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
