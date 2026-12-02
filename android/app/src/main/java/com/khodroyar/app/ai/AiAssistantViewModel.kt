@@ -397,7 +397,7 @@ class AiAssistantViewModel @JvmOverloads constructor(
             runAgent()
             return true
         }
-        if (draftImage != null && modelState.models.firstOrNull { it.model.key.id == (modelState.active?.id ?: settings.modelFor()) }?.model?.capability?.imageInput == false) {
+        if (imageWouldBeRejected) {
             failure = AiResult.Failure(AiErrorKind.MODEL_INVALID, "این مدل تصویر نمی‌پذیرد؛ مدل تصویری انتخاب کنید."); return false
         }
         if (settings.mode != AiMode.LOCAL && !settings.consented) {
@@ -421,6 +421,9 @@ class AiAssistantViewModel @JvmOverloads constructor(
         failure = null
         runAgent(retrying = settings.mode != AiMode.LOCAL && agent.canResume)
     }
+    /** True when sending would refuse the attached image locally (the model takes no images), so nothing leaves the phone. */
+    val imageWouldBeRejected: Boolean
+        get() = draftImage != null && modelState.models.firstOrNull { it.model.key.id == (modelState.active?.id ?: settings.modelFor()) }?.model?.capability?.imageInput == false
     private fun textCallback(run: Int): (String) -> Unit = { text ->
         viewModelScope.launch { if (run == generation && busy) streamingText = safeText(text) }
     }

@@ -146,7 +146,7 @@ fun AiAssistantScreen(vm: AiAssistantViewModel = viewModel(), onNavigate: (Agent
             onSend = {
                 focusManager.clearFocus(); keyboard?.hide()
                 // A photo/document leaves the phone only after its own confirmation.
-                if (settings.mode != AiMode.LOCAL && vm.draftImage != null) confirmImageSend = true else vm.sendDraft()
+                if (settings.mode != AiMode.LOCAL && vm.draftImage != null && !vm.imageWouldBeRejected) confirmImageSend = true else vm.sendDraft()
             },
             onVoice = {
                 try { voice.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)

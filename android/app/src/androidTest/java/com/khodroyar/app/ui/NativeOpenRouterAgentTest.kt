@@ -774,6 +774,10 @@ class NativeOpenRouterAgentTest {
         assertNull(androidx.exifinterface.media.ExifInterface(local).latLong)
         compose.onNodeWithTag("ai-draft-image").assertIsDisplayed()
         send("تصویر انتخابی را توضیح بده")
+        // 5.9.2: a photo leaves the phone only after its own confirmation naming the recipient.
+        compose.onNodeWithTag("ai-image-send-confirm").assertIsDisplayed()
+        assertTrue(requests.none { it.method == "POST" })
+        compose.onNodeWithTag("ai-image-send-ok").performClick()
         compose.waitUntil(10000) { !vm.busy && vm.messages.any { it.role == ChatRole.ASSISTANT } }
         assertNull(vm.failure)
         val post = requests.single { it.method == "POST" }; val body = JSONObject(requireNotNull(post.body))
