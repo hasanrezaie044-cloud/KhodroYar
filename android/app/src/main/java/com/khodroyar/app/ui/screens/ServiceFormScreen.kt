@@ -141,7 +141,7 @@ private fun ServiceFormBody(
     var origin by remember { mutableStateOf(editing?.origin ?: "") }
     var destination by remember { mutableStateOf(editing?.destination ?: "") }
     var passengers by remember { mutableStateOf(editing?.passengers ?: "") }
-    var requestNumber by remember { mutableStateOf(editing?.requestNumber?.requestNumberChars(12) ?: "") }
+    var requestNumber by remember { mutableStateOf(editing?.requestNumber?.requestNumberChars() ?: "") }
     // A holiday date (Thursday, Friday, official or manual) makes it a holiday service.
     val isHolidayDate = remember(date, manualHolidayDates) {
         WorkCalendar.isNonWorkingDay(date, manualHolidayDates.orEmpty())
@@ -332,7 +332,6 @@ private fun ServiceFormBody(
                         label = "شماره درخواست",
                         value = requestNumber,
                         onValue = { requestNumber = it },
-                        maxLength = 12,
                         imeAction = ImeAction.Done,
                     )
                     Spacer(Modifier.height(AppDimens.gap))

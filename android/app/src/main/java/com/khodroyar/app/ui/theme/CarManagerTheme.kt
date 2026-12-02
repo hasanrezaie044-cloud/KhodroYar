@@ -23,9 +23,14 @@ class AppPalette internal constructor(
     internal val accentLight: Color, internal val accentDark: Color,
     internal val tertiaryLight: Color, internal val tertiaryDark: Color,
     internal val deep: Color, internal val trueBlack: Boolean = false,
+    /** 6.0.0 "Indigo Paper": cool paper neutrals instead of the Orbit teal-tinted ones. */
+    internal val paper: Boolean = false,
 ) {
     val swatch: Color get() = light
     companion object {
+        /** 6.0.0 default (approved design direction B): indigo primary, teal secondary, deep-indigo hero. */
+        val INDIGO_PAPER = AppPalette("indigo_paper", "نیلی کاغذی", "Indigo Paper", Color(0xFF4447B5), Color(0xFFBEC2FF),
+            Color(0xFF0D6A62), Color(0xFF7FD6CB), Color(0xFF8A5A12), Color(0xFFF0C27E), Color(0xFF1B1E4A), paper = true)
         // Legacy wire values stay readable. A new palette is selected only for new installs.
         val ORBIT = AppPalette("orbit", "مدار · سبز اقیانوسی", "Orbit · Ocean", Color(0xFF086D61), Color(0xFF71DFCC),
             Color(0xFF426284), Color(0xFFA4C5EF), Color(0xFF8A5812), Color(0xFFF0C583), Color(0xFF103C36))
@@ -43,12 +48,44 @@ class AppPalette internal constructor(
             Color(0xFF4B6A4D), Color(0xFFB6D7AC), Color(0xFF72568A), Color(0xFFD5BAE9), Color(0xFF423020))
         val BLACK = AppPalette("black", "گرافیت", "Graphite", Color(0xFF35424A), Color(0xFFCFDCE2),
             Color(0xFF286F6A), Color(0xFF94D8CC), Color(0xFF7F6132), Color(0xFFE3CA97), Color(0xFF1A2227), true)
-        val all = listOf(ORBIT, INDIGO, PETROL, BLUE, PURPLE, ORANGE, BROWN, BLACK)
-        fun fromWire(wire: String?) = all.firstOrNull { it.wire == wire } ?: ORBIT
+        val all = listOf(INDIGO_PAPER, ORBIT, INDIGO, PETROL, BLUE, PURPLE, ORANGE, BROWN, BLACK)
+        val DEFAULT get() = INDIGO_PAPER
+        fun fromWire(wire: String?) = all.firstOrNull { it.wire == wire } ?: INDIGO_PAPER
     }
 }
 
-private fun lightSchemeFor(p: AppPalette) = lightColorScheme(
+private fun paperLightScheme(p: AppPalette) = lightColorScheme(
+    primary = p.light, onPrimary = Color.White,
+    primaryContainer = Color(0xFFE3E4FF), onPrimaryContainer = p.deep,
+    secondary = p.accentLight, onSecondary = Color.White,
+    secondaryContainer = Color(0xFFD3F0EA), onSecondaryContainer = Color(0xFF07403A),
+    tertiary = p.tertiaryLight, onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFFFF0D9), onTertiaryContainer = Color(0xFF65420D),
+    background = Color(0xFFF6F6FB), onBackground = Color(0xFF151935),
+    surface = Color(0xFFFFFFFF), onSurface = Color(0xFF151935),
+    surfaceVariant = Color(0xFFE6E7F2), onSurfaceVariant = Color(0xFF4E5170),
+    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF9F9FD),
+    surfaceContainer = Color(0xFFF1F1F8), surfaceContainerHigh = Color(0xFFEAEAF4), surfaceContainerHighest = Color(0xFFE2E3EF),
+    outline = Color(0xFF75778F), outlineVariant = Color(0xFFE0E1EE), surfaceTint = p.light,
+    error = Color(0xFFB3261E), onError = Color.White, errorContainer = Color(0xFFFFE9E7), onErrorContainer = Color(0xFF7F1F1A),
+    inverseSurface = Color(0xFF23264A), inverseOnSurface = Color(0xFFF2F2FB), inversePrimary = p.dark,
+)
+private fun paperDarkScheme(p: AppPalette) = darkColorScheme(
+    primary = p.dark, onPrimary = p.deep, primaryContainer = Color(0xFF2E3180), onPrimaryContainer = Color(0xFFE1E1FF),
+    secondary = p.accentDark, onSecondary = Color(0xFF00382F),
+    secondaryContainer = Color(0xFF0B4F48), onSecondaryContainer = Color(0xFFB4F0E6),
+    tertiary = p.tertiaryDark, onTertiary = Color(0xFF3F2B0E), tertiaryContainer = Color(0xFF49391F), onTertiaryContainer = p.tertiaryDark,
+    background = Color(0xFF0F1022), onBackground = Color(0xFFE5E5F4),
+    surface = Color(0xFF16182D), onSurface = Color(0xFFE5E5F4),
+    surfaceVariant = Color(0xFF2A2C46), onSurfaceVariant = Color(0xFFB2B4CE),
+    surfaceContainerLowest = Color(0xFF121327), surfaceContainerLow = Color(0xFF1A1C33),
+    surfaceContainer = Color(0xFF20223B), surfaceContainerHigh = Color(0xFF282A45), surfaceContainerHighest = Color(0xFF32344F),
+    outline = Color(0xFF8A8CA8), outlineVariant = Color(0xFF33354F), surfaceTint = p.dark,
+    error = Color(0xFFFFB4AB), onError = Color(0xFF5C1A15), errorContainer = Color(0xFF5A2722), onErrorContainer = Color(0xFFFFDAD5),
+    inverseSurface = Color(0xFFE5E5F4), inverseOnSurface = Color(0xFF1A1C33), inversePrimary = p.light,
+)
+
+private fun lightSchemeFor(p: AppPalette) = if (p.paper) paperLightScheme(p) else lightColorScheme(
     primary = p.light, onPrimary = Color.White,
     primaryContainer = mix(Color(0xFFE3F2ED), p.light, 0.035f), onPrimaryContainer = p.deep,
     secondary = p.accentLight, onSecondary = Color.White,
@@ -64,7 +101,7 @@ private fun lightSchemeFor(p: AppPalette) = lightColorScheme(
     error = Color(0xFFAE3D42), onError = Color.White, errorContainer = Color(0xFFFFE9E8), onErrorContainer = Color(0xFF7F282E),
     inverseSurface = Color(0xFF1A3037), inverseOnSurface = Color(0xFFF0F7F6), inversePrimary = p.dark,
 )
-private fun darkSchemeFor(p: AppPalette) = darkColorScheme(
+private fun darkSchemeFor(p: AppPalette) = if (p.paper) paperDarkScheme(p) else darkColorScheme(
     primary = p.dark, onPrimary = p.deep, primaryContainer = mix(p.deep, p.light, 0.18f), onPrimaryContainer = mix(p.dark, Color.White, 0.23f),
     secondary = p.accentDark, onSecondary = mix(p.accentLight, Color.Black, 0.55f),
     secondaryContainer = mix(p.accentLight, Color.Black, 0.50f), onSecondaryContainer = p.accentDark,
@@ -97,8 +134,9 @@ private val PersianTypography = Typography(
     bodyLarge = type(16, 28), bodyMedium = type(14, 24), bodySmall = type(12, 21),
     labelLarge = type(14, 22, FontWeight.SemiBold), labelMedium = type(12, 20, FontWeight.Medium), labelSmall = type(11, 18, FontWeight.Medium),
 )
+// 6.0.0: slightly rounder Material 3 Expressive scale (cards 20/28dp), shared by every palette.
 private val AppShapes = Shapes(extraSmall = RoundedCornerShape(8.dp), small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(18.dp), large = RoundedCornerShape(24.dp), extraLarge = RoundedCornerShape(30.dp))
+    medium = RoundedCornerShape(20.dp), large = RoundedCornerShape(28.dp), extraLarge = RoundedCornerShape(32.dp))
 
 object AppDimens {
     val screenPadding = 16.dp
@@ -113,24 +151,38 @@ object AppDimens {
     val buttonHeight = 54.dp
 }
 class AppAccents(val chart: List<Color>, val positive: Color, val negative: Color, val headerGradient: List<Color>, val heroGradient: List<Color>)
-private fun accents(p: AppPalette, dark: Boolean) = AppAccents(
+private fun accents(p: AppPalette, dark: Boolean) = if (p.paper) paperAccents(p, dark) else AppAccents(
     chart = if (dark) listOf(p.dark, Color(0xFFA7C9FF), Color(0xFFF2C082), Color(0xFFDBB9ED), Color(0xFFF4ADA8), Color(0xFFA1CFA8))
         else listOf(p.light, Color(0xFF4776A8), Color(0xFFA96C23), Color(0xFF9365A3), Color(0xFFB35759), Color(0xFF62805A)),
     positive = if (dark) Color(0xFF86DABD) else Color(0xFF14765B), negative = if (dark) Color(0xFFFFAAA8) else Color(0xFFAE3D42),
     headerGradient = listOf(p.deep, p.deep),
     heroGradient = listOf(Color(0xFF112C38), mix(Color(0xFF124A44), p.deep, 0.45f), Color(0xFF102A31)),
 )
-val LocalAppAccents = staticCompositionLocalOf { accents(AppPalette.ORBIT, false) }
-val LocalAppPalette = staticCompositionLocalOf { AppPalette.ORBIT }
+// Every chart series keeps >= 3:1 against its background; the dark set is a separate, desaturated pass.
+private fun paperAccents(p: AppPalette, dark: Boolean) = AppAccents(
+    chart = if (dark) listOf(p.dark, p.accentDark, Color(0xFFF2C082), Color(0xFFDBB9ED), Color(0xFFF4ADA8), Color(0xFFA1CFA8))
+        else listOf(p.light, p.accentLight, Color(0xFFA96C23), Color(0xFF9365A3), Color(0xFFB35759), Color(0xFF62805A)),
+    positive = if (dark) Color(0xFF86DABD) else Color(0xFF14765B), negative = if (dark) Color(0xFFFFB4AB) else Color(0xFFB3261E),
+    headerGradient = listOf(p.deep, p.deep),
+    heroGradient = if (dark) listOf(Color(0xFF1E2152), Color(0xFF262A66), Color(0xFF1B1E4A))
+        else listOf(p.deep, Color(0xFF262A6E), p.deep),
+)
+val LocalAppAccents = staticCompositionLocalOf { accents(AppPalette.DEFAULT, false) }
+val LocalAppPalette = staticCompositionLocalOf { AppPalette.DEFAULT }
 val LocalDarkTheme = staticCompositionLocalOf { false }
 val appAccents: AppAccents @Composable @ReadOnlyComposable get() = LocalAppAccents.current
 @Composable @ReadOnlyComposable fun headerBrush(): Brush = Brush.verticalGradient(LocalAppAccents.current.headerGradient)
 @Composable @ReadOnlyComposable fun heroBrush(): Brush = Brush.linearGradient(LocalAppAccents.current.heroGradient)
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun CarManagerTheme(darkTheme: Boolean = isSystemInDarkTheme(), palette: AppPalette = AppPalette.ORBIT, content: @Composable () -> Unit) {
-    CompositionLocalProvider(LocalAppAccents provides accents(palette, darkTheme), LocalAppPalette provides palette, LocalDarkTheme provides darkTheme) {
-        MaterialTheme(colorScheme = orbitColorScheme(palette, darkTheme), typography = PersianTypography,
-            shapes = AppShapes, content = content)
+fun CarManagerTheme(darkTheme: Boolean = isSystemInDarkTheme(), palette: AppPalette = AppPalette.DEFAULT, content: @Composable () -> Unit) {
+    val reduceMotion = rememberSystemReduceMotion()
+    CompositionLocalProvider(LocalAppAccents provides accents(palette, darkTheme), LocalAppPalette provides palette,
+        LocalDarkTheme provides darkTheme, LocalReduceMotion provides reduceMotion) {
+        // 6.0.0: Material 3 1.5 motion scheme. "Standard" (no overshoot) everywhere: entry forms are high-frequency
+        // flows, so the springy "expressive" scheme is deliberately not used.
+        MaterialTheme(colorScheme = orbitColorScheme(palette, darkTheme), motionScheme = MotionScheme.standard(),
+            shapes = AppShapes, typography = PersianTypography, content = content)
     }
 }

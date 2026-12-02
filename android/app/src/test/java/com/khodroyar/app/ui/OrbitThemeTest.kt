@@ -11,8 +11,26 @@ class OrbitThemeTest {
     @Test fun allLegacyPaletteWiresAreStillRecognised() {
         listOf("indigo", "petrol", "purple", "blue", "orange", "brown", "black").forEach { assertEquals(it, AppPalette.fromWire(it).wire) }
     }
-    @Test fun newDefaultAndUnknownWireAreSafe() { assertSame(AppPalette.ORBIT, AppPalette.fromWire("orbit")); assertSame(AppPalette.ORBIT, AppPalette.fromWire(null)); assertSame(AppPalette.ORBIT, AppPalette.fromWire("unknown")) }
-    @Test fun pickerHasUniqueStableKeys() { assertEquals(8, AppPalette.all.size); assertEquals(8, AppPalette.all.map { it.wire }.distinct().size) }
+    @Test fun newDefaultAndUnknownWireAreSafe() {
+        // 6.0.0: the approved "Indigo Paper" design is the default; the 5.x "orbit" wire still resolves to Orbit.
+        assertSame(AppPalette.ORBIT, AppPalette.fromWire("orbit"))
+        assertSame(AppPalette.INDIGO_PAPER, AppPalette.fromWire("indigo_paper"))
+        assertSame(AppPalette.INDIGO_PAPER, AppPalette.fromWire(null))
+        assertSame(AppPalette.INDIGO_PAPER, AppPalette.fromWire("unknown"))
+        assertSame(AppPalette.INDIGO_PAPER, AppPalette.DEFAULT)
+        assertEquals("indigo_paper", com.khodroyar.app.data.prefs.AppSettings.THEME_COLOR_DEFAULT)
+    }
+    @Test fun pickerHasUniqueStableKeys() { assertEquals(9, AppPalette.all.size); assertEquals(9, AppPalette.all.map { it.wire }.distinct().size) }
+    @Test fun indigoPaperMatchesTheApprovedDesign() {
+        val light = orbitColorScheme(AppPalette.INDIGO_PAPER, false)
+        assertEquals(Color(0xFF4447B5), light.primary)
+        assertEquals(Color(0xFF0D6A62), light.secondary)
+        assertEquals(Color(0xFFF6F6FB), light.background)
+        assertEquals(Color.White, light.surface)
+        // Every other palette keeps its exact 5.9.2 scheme.
+        assertEquals(Color(0xFF086D61), orbitColorScheme(AppPalette.ORBIT, false).primary)
+        assertEquals(Color(0xFFF4F6F7), orbitColorScheme(AppPalette.ORBIT, false).background)
+    }
     @Test fun bodyTextAndPrimaryControlsHaveReadableContrastInEveryTheme() {
         AppPalette.all.forEach { palette -> listOf(false, true).forEach { dark ->
             val s = orbitColorScheme(palette, dark)

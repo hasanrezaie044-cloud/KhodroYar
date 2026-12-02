@@ -13,7 +13,11 @@ if (easBuildGradle.exists()) {
 
 android {
     namespace 'com.khodroyar.app'
-    compileSdk 36
+    // 6.0.0: 37.1, not 36: Compose 1.13 (compose-bom 2026.11.01, Material 3 1.5 Expressive) refuses
+    // to build against older platforms. Compile-only; targetSdk 36 below keeps runtime behaviour unchanged.
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
     buildToolsVersion '36.0.0'
 
     defaultConfig {
@@ -103,7 +107,7 @@ java {
 }
 
 dependencies {
-    def composeBom = platform('androidx.compose:compose-bom:2026.02.00')
+    def composeBom = platform('androidx.compose:compose-bom:2026.11.01')
     implementation composeBom
     androidTestImplementation composeBom
 

@@ -111,7 +111,9 @@ data class AppSettings(
         const val THEME_DARK = "dark"
         const val LANGUAGE_FA = "fa"
         const val LANGUAGE_EN = "en"
-        const val THEME_COLOR_DEFAULT = "orbit"
+        const val THEME_COLOR_DEFAULT = "indigo_paper"
+        /** The 5.x default; installs still on it are moved to the 6.0.0 design exactly once. */
+        const val THEME_COLOR_LEGACY_DEFAULT = "orbit"
     }
 
     /** Full display name, trimmed. Empty when profile not set yet. */
@@ -164,7 +166,23 @@ class SettingsStore private constructor(context: Context) {
     /** 5.9.2: the Neshan key lives only in Keystore-encrypted storage, never in these plaintext prefs. */
     private val neshanSecret = KeystoreSecretSlot(context, NeshanApiKey.FILE)
 
+    init { adoptDesign600Once() }
+
     private val _state = MutableStateFlow(read())
+
+    /**
+     * 6.0.0: the approved "Indigo Paper" design becomes the look of the app. Only installs that still use
+     * the old 5.x default palette ("orbit") are moved, once; any other palette the user picked is kept.
+     * The user can switch back at any time in Settings, and the flag makes sure we never override that.
+     */
+    private fun adoptDesign600Once() {
+        if (prefs.getBoolean(K_DESIGN_600_ADOPTED, false)) return
+        val editor = prefs.edit()
+        if (prefs.getString(K_THEME_COLOR, null) == AppSettings.THEME_COLOR_LEGACY_DEFAULT) {
+            editor.putString(K_THEME_COLOR, AppSettings.THEME_COLOR_DEFAULT)
+        }
+        editor.putBoolean(K_DESIGN_600_ADOPTED, true).apply()
+    }
 
     /** Re-reads the persisted preferences, exactly as a process start after an app update does. Tests only. */
     @androidx.annotation.VisibleForTesting
@@ -529,6 +547,7 @@ class SettingsStore private constructor(context: Context) {
     companion object {
         private const val K_THEME = "themeMode"
         private const val K_THEME_COLOR = "themeColor"
+        private const val K_DESIGN_600_ADOPTED = "design600Adopted"
         private const val K_LANGUAGE = "language"
         private const val K_USER_FIRST = "userFirstName"
         private const val K_USER_LAST = "userLastName"

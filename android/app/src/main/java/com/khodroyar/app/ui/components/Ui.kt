@@ -110,9 +110,10 @@ fun String.digitsOnly(): String = toLatinDigits().substringBefore('.').filter { 
 /**
  * A service request number: usually digits, sometimes with letters. Keeps Latin digits
  * (Persian/Arabic digits are normalised), letters of any script, '-' and '/'; drops spaces
- * and everything else, capped at [maxLength].
+ * and everything else. 6.0.0: no length limit by default (the old 12-character cap cut real
+ * request numbers short); [maxLength] stays only for callers that explicitly want a cap.
  */
-fun String.requestNumberChars(maxLength: Int = 12): String =
+fun String.requestNumberChars(maxLength: Int = Int.MAX_VALUE): String =
     toLatinDigits().filter { it in '0'..'9' || it.isLetter() || it == '-' || it == '/' }.take(maxLength)
 
 /**
@@ -607,7 +608,7 @@ fun RequestNumberField(
     value: String,
     onValue: (String) -> Unit,
     modifier: Modifier = Modifier,
-    maxLength: Int = 12,
+    maxLength: Int = Int.MAX_VALUE,
     imeAction: ImeAction = ImeAction.Done,
 ) {
     var letters by rememberSaveable { mutableStateOf(false) }
