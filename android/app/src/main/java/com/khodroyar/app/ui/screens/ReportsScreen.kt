@@ -2,11 +2,12 @@ package com.khodroyar.app.ui.screens
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -20,6 +21,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.khodroyar.app.core.analytics.Analytics
@@ -34,7 +40,6 @@ import com.khodroyar.app.export.PdfReportWriter
 import com.khodroyar.app.export.XlsxWriter
 import com.khodroyar.app.ui.components.*
 import com.khodroyar.app.ui.theme.AppDimens
-import com.khodroyar.app.ui.theme.heroBrush
 import com.khodroyar.app.ui.theme.appAccents
 import kotlinx.coroutines.launch
 import java.io.File
@@ -52,8 +57,18 @@ import java.io.File
  * Crucially, the very same [Analytics.summarizeByType] aggregation feeds the screen,
  * the PDF and the Excel workbook, so the three can never disagree.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ReportsScreen(repository: AppRepository, onOpenService: (ServiceEntity) -> Unit = {}, onWorkReport: () -> Unit = {}) {
+fun ReportsScreen(
+    repository: AppRepository,
+    onOpenService: (ServiceEntity) -> Unit = {},
+    onWorkReport: () -> Unit = {},
+    /** Board 10 header subtitle («۱ تا ۱۱ آذر ۱۴۰۵ | ۱۸ سرویس»), shown by the shell. */
+    onHeader: (String) -> Unit = {},
+    /** Incremented by the header share / filter icons. */
+    shareRequests: Int = 0,
+    filterRequests: Int = 0,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val toast = LocalToast.current
@@ -93,8 +108,6 @@ fun ReportsScreen(repository: AppRepository, onOpenService: (ServiceEntity) -> U
     val baseName = "vehicle-report-${from.replace("/", "-")}_${to.replace("/", "-")}"
     val excelFileName = "$baseName.xlsx"
 
-    var selectedSliceId by remember { mutableStateOf<String?>(null) }
-    var expenseBreakdown by remember { mutableStateOf(true) }
     val personalExpenses = remember(allPersonalExpenses, from, to) {
         allPersonalExpenses.filter { it.date >= from && it.date <= to }
     }
@@ -107,13 +120,6 @@ fun ReportsScreen(repository: AppRepository, onOpenService: (ServiceEntity) -> U
     val serviceIncomeTotal = remember(services) { services.sumOf { it.income.toDouble() } }
     val personalIncomeTotalAmt = remember(personalIncomes) { personalIncomes.sumOf { it.amount } }
     val chartColors = appAccents.chart
-    // A partition, not a mixture of income, expense and its own aggregate (which double-counted costs).
-    val breakdownSlices = remember(fuelTotal, maintTotal, purchaseTotal, serviceIncomeTotal,
-        personalIncomeTotalAmt, expenseBreakdown, chartColors) {
-        ReportChartData.parts(expenseBreakdown, fuelTotal, maintTotal, purchaseTotal, serviceIncomeTotal, personalIncomeTotalAmt)
-            .map { DonutSlice(it.id, it.label, it.value, chartColors[it.colorIndex]) }
-    }
-    LaunchedEffect(from, to, typeFilter, expenseBreakdown) { selectedSliceId = null }
 
     /* --------------------------------------------------------------- workbook */
 
@@ -279,7 +285,54 @@ fun ReportsScreen(repository: AppRepository, onOpenService: (ServiceEntity) -> U
         }
     }
 
+    // Header actions live in the shell's tab header (board 10): share = PDF, filter = service type.
+    var filterOpen by rememberSaveable { mutableStateOf(false) }
+    var exportMenu by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    val presets = remember(today) {
+        listOf(
+            "week" to Jalali.weekRange(today),
+            "month" to Jalali.monthRange(ymd.year, ymd.month),
+            "previous" to (Jalali.parse(Jalali.addMonths(today, -1))?.let { Jalali.monthRange(it.year, it.month) } ?: monthRange),
+            "year" to (Jalali.format(ymd.year, 1, 1) to Jalali.format(ymd.year, 12, Jalali.monthLength(ymd.year, 12))),
+        )
+    }
+    val selectedPreset = presets.firstOrNull { it.second.first == from && it.second.second == to }?.first ?: "custom"
+
+    fun sharePdf() {
+        scope.launch {
+            runCatching {
+                val file = File(context.cacheDir, "exports/$baseName.pdf").also { it.parentFile?.mkdirs() }
+                PdfReportWriter().write(file, "گزارش کارکرد خودرو", rangeLabel, pdfTables())
+                BackupFiles.shareFile(context, file, BackupFiles.mimeFor(file), "اشتراک گزارش PDF")
+            }.onSuccess { toast.show("خروجی PDF آماده شد") }
+                .onFailure { toast.show("ساخت خروجی PDF انجام نشد") }
+        }
+    }
+    fun shareExcel() {
+        scope.launch {
+            runCatching {
+                val file = File(context.cacheDir, "exports/$excelFileName").also { it.parentFile?.mkdirs() }
+                buildWorkbook().write(file)
+                BackupFiles.shareFile(context, file, BackupFiles.mimeFor(file), "اشتراک گزارش Excel")
+            }.onSuccess { toast.show("خروجی Excel آماده شد") }
+                .onFailure { toast.show("ساخت خروجی Excel انجام نشد") }
+        }
+    }
+
+    // Month-to-date, like the comparison window, so «این ماه» reads «۱ تا ۱۱ آذر».
+    val subtitle = rangeSubtitle(from, if (to > today && from <= today) today else to) + "  |  " + tr("${money(summary.totals.count)} سرویس", "${summary.totals.count} trips")
+    LaunchedEffect(subtitle) { onHeader(subtitle) }
+    // Only taps made while this screen is shown count (the counters outlive it in the shell).
+    val shareSeen = remember { mutableIntStateOf(shareRequests) }
+    val filterSeen = remember { mutableIntStateOf(filterRequests) }
+    LaunchedEffect(shareRequests) { if (shareRequests != shareSeen.intValue) { shareSeen.intValue = shareRequests; sharePdf() } }
+    LaunchedEffect(filterRequests) {
+        if (filterRequests != filterSeen.intValue) { filterSeen.intValue = filterRequests; filterOpen = !filterOpen; listState.animateScrollToItem(0) }
+    }
+
     LazyColumn(
+        state = listState,
         modifier = Modifier.testTag("report-list"),
         contentPadding = PaddingValues(
             start = AppDimens.screenPadding,
@@ -287,35 +340,170 @@ fun ReportsScreen(repository: AppRepository, onOpenService: (ServiceEntity) -> U
             top = AppDimens.gutter,
             bottom = 32.dp,
         ),
-        verticalArrangement = Arrangement.spacedBy(AppDimens.sectionSpacing),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item {
-            GradientCard(brush = heroBrush()) {
-                Text(tr("گزارش سرویس‌های شما", "Your service report"), color = Color(0xFFB9CFD0), style = MaterialTheme.typography.labelLarge)
-                Text(rangeLabel, color = Color(0xFFB9CFD0), style = MaterialTheme.typography.labelSmall, maxLines = 2)
-                Spacer(Modifier.height(14.dp))
-                Text(amount(summary.totals.totalAmount), color = Color.White, style = MaterialTheme.typography.displaySmall,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(tr("تومان درآمد سرویس", "Toman · service income"), color = Color(0xFFA5CFC5), style = MaterialTheme.typography.labelMedium)
-                HorizontalDivider(Modifier.padding(vertical = 16.dp), color = Color.White.copy(alpha = 0.13f))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    HeroStat(tr("سرویس", "Trips"), money(summary.totals.count), Modifier.weight(1f))
-                    HeroStat(tr("کیلومتر", "Kilometres"), money(summary.totals.totalKm), Modifier.weight(1f))
-                    HeroStat(tr("ساعت", "Hours"), Analytics.formatHours(summary.totals.totalHours), Modifier.weight(1f))
+        /* ------------------------------------------- range segments (board 10) */
+        item(key = "range") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).testTag("report-range"), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    val labels = mapOf("week" to tr("هفته", "Week"), "month" to tr("این ماه", "This month"),
+                        "previous" to tr("ماه قبل", "Last month"), "year" to tr("سال", "Year"))
+                    presets.forEach { (key, range) ->
+                        RangeSegment(labels.getValue(key), selectedPreset == key, Modifier.weight(1f).testTag("report-range-$key")) {
+                            from = range.first; to = range.second
+                        }
+                    }
+                    RangeSegment(null, selectedPreset == "custom", Modifier.width(52.dp).testTag("report-range-custom")) {
+                        scope.launch { listState.animateScrollToItem(customRangeIndex(annualExpanded, recentExpanded, recent.size)) }
+                    }
+                }
+                if (filterOpen || typeFilter != null) {
+                    val typeOptions = listOf<ServiceType?>(null) + ServiceType.entries.toList()
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("report-type-filter"),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        typeOptions.forEach { opt ->
+                            FilterChip(selected = typeFilter == opt, onClick = { typeFilter = opt },
+                                label = { Text(opt?.label ?: "همه", maxLines = 1, overflow = TextOverflow.Ellipsis) })
+                        }
+                    }
                 }
             }
         }
 
-        item {
+        item(key = "comparison") { FinancialComparisonSection(repository, from, to, today) }
+
+        /* --------------------------------------------- by service type (share of km) */
+        item(key = "by-type") {
+            PaperCard(Modifier.testTag("report-by-type")) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(tr("بر اساس نوع سرویس", "By service type"), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(tr("سهم کیلومتر", "Share of km"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (summary.rows.isEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(tr("برای این بازه گزارشی نیست", "No report for this range"), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    val shareColors = listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary, appAccents.chart.getOrElse(4) { MaterialTheme.colorScheme.tertiary },
+                        MaterialTheme.colorScheme.tertiary, MaterialTheme.colorScheme.error)
+                    val kmTotal = summary.totals.totalKm.takeIf { it > 0 }
+                    summary.rows.forEachIndexed { index, row ->
+                        Spacer(Modifier.height(12.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(row.label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.weight(1f))
+                            Text(typeLine(row.count, row.totalKm, row.totalHours), style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        val fraction = kmTotal?.let { (row.totalKm / it).toFloat().coerceIn(0f, 1f) }
+                            ?: (row.count.toFloat() / summary.totals.count.coerceAtLeast(1))
+                        ShareBar(fraction, shareColors[index % shareColors.size])
+                    }
+                    HorizontalDivider(Modifier.padding(top = 12.dp, bottom = 10.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(tr("جمع کل", "Total"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.weight(1f))
+                        Text(typeLine(summary.totals.count, summary.totals.totalKm, summary.totals.totalHours),
+                            style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                }
+            }
+        }
+
+        /* ---------------------------------------------------- cost mix (stacked bar) */
+        item(key = "cost-mix") {
+            val parts = ReportChartData.parts(true, fuelTotal, maintTotal, purchaseTotal, serviceIncomeTotal, personalIncomeTotalAmt)
+            val costTotal = parts.sumOf { it.value }
+            PaperCard(Modifier.testTag("report-cost-mix")) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(tr("ترکیب هزینه‌ها", "Cost mix"), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(amount(costTotal), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                }
+                Spacer(Modifier.height(12.dp))
+                // Largest first, as on the board.
+                val ordered = parts.sortedByDescending { it.value }
+                Row(Modifier.fillMaxWidth().height(12.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (costTotal <= 0) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(50)))
+                    else ordered.filter { it.value > 0 }.forEach { part ->
+                        Box(Modifier.weight((part.value / costTotal).toFloat().coerceAtLeast(0.02f)).fillMaxHeight()
+                            .background(chartColors[part.colorIndex], RoundedCornerShape(50)))
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    ordered.forEach { part ->
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Box(Modifier.size(9.dp).background(chartColors[part.colorIndex], RoundedCornerShape(2.dp)))
+                            val pct = if (costTotal > 0 && part.value > 0) " ${money(Math.round(part.value * 1000 / costTotal) / 10.0)}٪" else " ۰"
+                            Text(part.label + if (LocalPrivacyMode.current) "" else pct, style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        }
+
+        /* ------------------------------------------------------------ exports */
+        item(key = "exports") {
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Split button: the main action shares a PDF; the chevron lists the other outputs.
+                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Button(onClick = { sharePdf() }, modifier = Modifier.weight(1f).heightIn(min = AppDimens.buttonHeight).testTag("report-pdf"),
+                        shape = RoundedCornerShape(topStartPercent = 50, bottomStartPercent = 50, topEndPercent = 12, bottomEndPercent = 12)) {
+                        Icon(Icons.Outlined.PictureAsPdf, null); Spacer(Modifier.width(6.dp)); Text(tr("خروجی PDF", "PDF Export"), maxLines = 1)
+                    }
+                    Box {
+                        Button(onClick = { exportMenu = true }, modifier = Modifier.width(48.dp).heightIn(min = AppDimens.buttonHeight).testTag("report-export-more"),
+                            contentPadding = PaddingValues(0.dp),
+                            shape = RoundedCornerShape(topStartPercent = 12, bottomStartPercent = 12, topEndPercent = 50, bottomEndPercent = 50)) {
+                            Icon(Icons.Outlined.KeyboardArrowDown, tr("گزینه‌های خروجی", "More export options"))
+                        }
+                        DropdownMenu(expanded = exportMenu, onDismissRequest = { exportMenu = false }) {
+                            DropdownMenuItem(text = { Text(tr("اشتراک PDF", "Share PDF")) }, leadingIcon = { Icon(Icons.Outlined.PictureAsPdf, null) },
+                                onClick = { exportMenu = false; sharePdf() })
+                            DropdownMenuItem(text = { Text(tr("ذخیره Excel روی دستگاه", "Save Excel to device")) }, leadingIcon = { Icon(Icons.Outlined.SaveAlt, null) },
+                                onClick = { exportMenu = false; saveExcel.launch(excelFileName) })
+                            DropdownMenuItem(text = { Text(tr("اشتراک Excel", "Share Excel")) }, leadingIcon = { Icon(Icons.Outlined.GridOn, null) },
+                                onClick = { exportMenu = false; shareExcel() })
+                        }
+                    }
+                }
+                FilledTonalButton(onClick = { saveExcel.launch(excelFileName) }, modifier = Modifier.heightIn(min = AppDimens.buttonHeight).testTag("report-excel"),
+                    shape = RoundedCornerShape(50)) {
+                    Icon(Icons.Outlined.GridOn, null); Spacer(Modifier.width(6.dp)); Text("Excel")
+                }
+            }
+        }
+
+        /* ----------------------------------------------- below the fold: deeper tools */
+        item(key = "work-report") {
             Box(Modifier.testTag("open-work-report")) {
                 ActionRow(title = "مقایسهٔ کارکرد شرکت", subtitle = "تاریخ و تعداد سرویس",
                     icon = Icons.Outlined.DocumentScanner, onClick = onWorkReport)
             }
         }
+        item(key = "annual-toggle") {
+            CollapsibleSectionTitle("آمار سال ${ymd.year}", icon = Icons.Outlined.CalendarToday,
+                expanded = annualExpanded, onToggle = { annualExpanded = !annualExpanded },
+                englishTitle = "Annual statistics · ${ymd.year}", modifier = Modifier.testTag("report-annual-toggle"))
+        }
+        if (annualExpanded) item(key = "annual") { AnnualReportStatistics(repository, ymd.year) }
+        item(key = "recent-toggle") {
+            CollapsibleSectionTitle(tr("آخرین سرویس‌ها", "Recent services"), icon = Icons.Outlined.History,
+                expanded = recentExpanded, onToggle = { recentExpanded = !recentExpanded },
+                modifier = Modifier.testTag("report-recent-toggle"))
+        }
+        if (recentExpanded) {
+            if (recent.isEmpty()) item(key = "recent-empty") { EmptyState(tr("سرویسی ثبت نشده", "No services yet"), icon = Icons.Outlined.Route) }
+            else items(recent, key = { "recent-${it.id}" }) { service ->
+                ServiceRow(service, onClick = { onOpenService(service) }, modifier = Modifier.testTag("report-recent-${service.id}"))
+            }
+        }
 
-        /* ------------------------------------------------------------- filters */
-        item {
-            FormSection("بازه گزارش", Icons.Outlined.DateRange) {
+        /* --------------------------------------------- custom range (calendar segment) */
+        item(key = "custom-range") {
+            FormSection(tr("بازهٔ دلخواه", "Custom range"), Icons.Outlined.DateRange) {
                 BoxWithConstraints(Modifier.testTag("report-date-fields")) {
                     if (maxWidth < 320.dp || LocalDensity.current.fontScale > 1.2f) {
                         Column(verticalArrangement = Arrangement.spacedBy(AppDimens.gap)) {
@@ -329,157 +517,15 @@ fun ReportsScreen(repository: AppRepository, onOpenService: (ServiceEntity) -> U
                         }
                     }
                 }
-                Spacer(Modifier.height(AppDimens.gap))
-                val periods = listOf("این ماه", "ماه گذشته", "این هفته", "سال ${ymd.year}")
-                val actions: List<() -> Unit> = listOf(
-                    { val r = Jalali.monthRange(ymd.year, ymd.month); from = r.first; to = r.second },
-                    { Jalali.parse(Jalali.addMonths(today, -1))?.let { val r = Jalali.monthRange(it.year, it.month); from = r.first; to = r.second } },
-                    { val r = Jalali.weekRange(today); from = r.first; to = r.second },
-                    { from = Jalali.format(ymd.year, 1, 1); to = Jalali.format(ymd.year, 12, Jalali.monthLength(ymd.year, 12)) },
-                )
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    periods.forEachIndexed { index, label ->
-                        SuggestionChip(onClick = actions[index], label = { Text(label, maxLines = 1) }, modifier = Modifier.heightIn(min = 48.dp))
-                    }
-                }
-                Spacer(Modifier.height(AppDimens.gap))
-                Text(
-                    "نوع سرویس",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(6.dp))
-                // Horizontal bar-style service type selector
-                val typeOptions = listOf<ServiceType?>(null) + ServiceType.entries.toList()
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    typeOptions.forEach { opt ->
-                        val selected = typeFilter == opt
-                        FilterChip(
-                            selected = selected,
-                            onClick = { typeFilter = opt },
-                            label = {
-                                Text(
-                                    opt?.label ?: "همه",
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            },
-                        )
-                    }
-                }
-            }
-        }
-
-        item { FinancialComparisonSection(repository, from, to, today) }
-
-        item {
-            CollapsibleSectionTitle("آمار سال ${ymd.year}", icon = Icons.Outlined.CalendarToday,
-                expanded = annualExpanded, onToggle = { annualExpanded = !annualExpanded },
-                englishTitle = "Annual statistics · ${ymd.year}", modifier = Modifier.testTag("report-annual-toggle"))
-        }
-        if (annualExpanded) item { AnnualReportStatistics(repository, ymd.year) }
-        item {
-            CollapsibleSectionTitle(tr("آخرین سرویس‌ها", "Recent services"), icon = Icons.Outlined.History,
-                expanded = recentExpanded, onToggle = { recentExpanded = !recentExpanded },
-                modifier = Modifier.testTag("report-recent-toggle"))
-        }
-        if (recentExpanded) {
-            if (recent.isEmpty()) item { EmptyState(tr("سرویسی ثبت نشده", "No services yet"), icon = Icons.Outlined.Route) }
-            else items(recent, key = { "recent-${it.id}" }) { service ->
-                ServiceRow(service, onClick = { onOpenService(service) }, modifier = Modifier.testTag("report-recent-${service.id}"))
-            }
-        }
-
-        /* ---------------------------------------------------- circular breakdown */
-        item {
-            SurfaceCard {
-                Text(tr("ترکیب مالی بازه", "Financial breakdown"), style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(12.dp))
-                val expenseLabel = tr("هزینه‌ها", "Expenses")
-                val incomeLabel = tr("درآمدها", "Income")
-                SegmentedSelector(options = listOf(true, false), selected = expenseBreakdown,
-                    label = { if (it) expenseLabel else incomeLabel }, onSelect = { expenseBreakdown = it })
-                Spacer(Modifier.height(16.dp))
-                InteractiveDonutChart(
-                    slices = breakdownSlices,
-                    selectedId = selectedSliceId,
-                    onSelect = { id -> selectedSliceId = id.ifBlank { null } },
-                    centerTitle = if (expenseBreakdown) tr("جمع هزینه‌ها", "Total expenses") else tr("جمع درآمدها", "Total income"),
-                    centerSubtitle = rangeLabel,
-                )
-                val sel = breakdownSlices.firstOrNull { it.id == selectedSliceId }
-                if (sel != null && !LocalPrivacyMode.current) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        when (sel.id) {
-                            "fuel" -> "${fuels.size} سوخت‌گیری · ${amount(sel.value)} تومان"
-                            "maint" -> "${maintenance.size} تعمیر · ${amount(sel.value)} تومان"
-                            "buy" -> "${personalExpenses.size} خرید · ${amount(sel.value)} تومان"
-                            "income" -> "${services.size} سرویس · ${amount(sel.value)} تومان"
-                            "pincome" -> "${personalIncomes.size} درآمد شخصی · ${amount(sel.value)} تومان"
-                            else -> "${sel.label}: ${amount(sel.value)} تومان"
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = sel.color,
-                    )
-                }
-            }
-        }
-
-        /* ------------------------------------------------------------ exports */
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(AppDimens.gap)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    OutlinedButton(
-                        onClick = { saveExcel.launch(excelFileName) },
-                        modifier = Modifier.weight(1f).heightIn(min = AppDimens.buttonHeight),
-                        shape = FieldShape,
-                    ) { Icon(Icons.Outlined.SaveAlt, null); Spacer(Modifier.width(6.dp)); Text(tr("ذخیره Excel", "Save Excel")) }
-                    OutlinedButton(
-                        onClick = {
-                            scope.launch {
-                                runCatching {
-                                    val file = File(context.cacheDir, "exports/$excelFileName")
-                                        .also { it.parentFile?.mkdirs() }
-                                    buildWorkbook().write(file)
-                                    BackupFiles.shareFile(context, file, BackupFiles.mimeFor(file), "اشتراک گزارش Excel")
-                                }.onSuccess { toast.show("خروجی Excel آماده شد") }
-                                    .onFailure { toast.show("ساخت خروجی Excel انجام نشد") }
-                            }
-                        },
-                        modifier = Modifier.weight(1f).heightIn(min = AppDimens.buttonHeight),
-                        shape = FieldShape,
-                    ) { Icon(Icons.Outlined.GridOn, null); Spacer(Modifier.width(6.dp)); Text(tr("اشتراک Excel", "Share Excel")) }
-                }
-                Button(
-                    onClick = {
-                        scope.launch {
-                            runCatching {
-                                val file = File(context.cacheDir, "exports/$baseName.pdf")
-                                    .also { it.parentFile?.mkdirs() }
-                                PdfReportWriter().write(file, "گزارش کارکرد خودرو", rangeLabel, pdfTables())
-                                BackupFiles.shareFile(context, file, BackupFiles.mimeFor(file), "اشتراک گزارش PDF")
-                            }.onSuccess { toast.show("خروجی PDF آماده شد") }
-                                .onFailure { toast.show("ساخت خروجی PDF انجام نشد") }
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = AppDimens.buttonHeight),
-                    shape = FieldShape,
-                ) { Icon(Icons.Outlined.PictureAsPdf, null); Spacer(Modifier.width(6.dp)); Text(tr("خروجی PDF", "PDF Export")) }
             }
         }
 
         /* ----------------------------------------- summary table by service type */
-        item { SectionTitle("خلاصه بر اساس نوع سرویس", "${summary.rows.size} نوع", Icons.Outlined.TableChart) }
+        item(key = "table-title") { SectionTitle("خلاصه بر اساس نوع سرویس", "${summary.rows.size} نوع", Icons.Outlined.TableChart) }
         if (summary.rows.isEmpty()) {
-            item { EmptyState("برای این بازه گزارشی نیست", icon = Icons.Outlined.Assessment) }
+            item(key = "table-empty") { EmptyState("برای این بازه گزارشی نیست", icon = Icons.Outlined.Assessment) }
         } else {
-            item {
+            item(key = "table") {
                 SurfaceCard(contentPadding = 10.dp) {
                     DataTable(
                         modifier = Modifier.testTag("report-summary-table"),
@@ -512,12 +558,11 @@ fun ReportsScreen(repository: AppRepository, onOpenService: (ServiceEntity) -> U
                     )
                 }
             }
-
         }
 
         /* -------------------------------------------------- fuel & maintenance */
-        item { SectionTitle("سوخت و تعمیرات این بازه", icon = Icons.Outlined.Receipt) }
-        item {
+        item(key = "fuel-maint-title") { SectionTitle("سوخت و تعمیرات این بازه", icon = Icons.Outlined.Receipt) }
+        item(key = "fuel-maint") {
             SurfaceCard {
                 InfoRow(
                     "سوخت (${fuels.size} رکورد)",
@@ -528,7 +573,7 @@ fun ReportsScreen(repository: AppRepository, onOpenService: (ServiceEntity) -> U
         }
 
         /* --------------------------------------- service detail, collapsed by default */
-        item {
+        item(key = "details-toggle") {
             ActionRow(
                 title = if (showDetails) "بستن جزئیات سرویس‌ها" else "نمایش جزئیات سرویس‌ها",
                 subtitle = "${services.size} رکورد در این بازه",
@@ -538,6 +583,57 @@ fun ReportsScreen(repository: AppRepository, onOpenService: (ServiceEntity) -> U
         }
         if (showDetails) {
             items(services, key = { it.id }) { ServiceRow(it, detailed = true, onClick = { onOpenService(it) }) }
+        }
+    }
+}
+
+/** Index of the «بازهٔ دلخواه» item: range, comparison, by-type, cost-mix, exports, work report, annual toggle (+annual), recent toggle (+recent). */
+private fun customRangeIndex(annual: Boolean, recentOpen: Boolean, recentCount: Int): Int =
+    8 + (if (annual) 1 else 0) + (if (recentOpen) recentCount.coerceAtLeast(1) else 0)
+
+/** «۱ تا ۱۱ آذر ۱۴۰۵» when the range sits inside one month, else the plain dates. */
+@Composable
+private fun rangeSubtitle(from: String, to: String): String {
+    val a = Jalali.parse(from); val b = Jalali.parse(to)
+    return when {
+        a == null || b == null -> "$from تا $to"
+        a.year == b.year && a.month == b.month -> tr("${a.day} تا ${b.day} ${Jalali.monthName(a.month)} ${a.year}", "${a.day}–${b.day} ${Jalali.monthName(a.month)} ${a.year}")
+        a.year == b.year -> tr("${a.day} ${Jalali.monthName(a.month)} تا ${b.day} ${Jalali.monthName(b.month)} ${a.year}",
+            "${a.day} ${Jalali.monthName(a.month)} – ${b.day} ${Jalali.monthName(b.month)} ${a.year}")
+        else -> "$from تا $to"
+    }
+}
+
+@Composable
+private fun typeLine(count: Int, km: Double, hours: Double): String =
+    tr("${money(count)} سرویس  |  ${money(km)} کم  |  ${Analytics.formatHours(hours)} ساعت",
+        "$count trips  |  ${money(km)} km  |  ${Analytics.formatHours(hours)} h")
+
+@Composable
+private fun ShareBar(fraction: Float, color: Color) {
+    Box(Modifier.fillMaxWidth().height(8.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(50))) {
+        if (fraction > 0f) Box(Modifier.fillMaxHeight().fillMaxWidth(fraction.coerceAtLeast(0.03f)).background(color, RoundedCornerShape(50)))
+    }
+}
+
+/** One cell of the board-10 range row; [label] null = the calendar (custom range) segment. */
+@Composable
+private fun RangeSegment(label: String?, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        modifier = modifier.heightIn(min = 44.dp).semantics { this.selected = selected; role = Role.Tab },
+        shape = RoundedCornerShape(50),
+        color = if (selected) scheme.primary else scheme.surfaceContainerHigh,
+        contentColor = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
+    ) {
+        Row(Modifier.padding(horizontal = 6.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+            if (label == null) Icon(Icons.Outlined.CalendarMonth, tr("بازهٔ دلخواه", "Custom range"), Modifier.size(20.dp))
+            else {
+                if (selected) { Icon(Icons.Outlined.Check, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)) }
+                Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }

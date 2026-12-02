@@ -1441,6 +1441,7 @@ private fun VehicleSettingsCard(repository: AppRepository, settings: AppSettings
         Spacer(Modifier.height(8.dp))
         NumberField(tr("کیلومتر فعلی خودرو", "Current odometer"), km, { km = it }, suffix = tr("کیلومتر", "km"), imeAction = ImeAction.Done)
         Spacer(Modifier.height(12.dp))
+        val savedMessage = tr("مشخصات خودرو ذخیره شد", "Vehicle saved")
         Button(
             onClick = {
                 val odometer = km.asDouble()
@@ -1448,7 +1449,7 @@ private fun VehicleSettingsCard(repository: AppRepository, settings: AppSettings
                     it.copy(vehicleName = name.trim(), vehiclePlate = plate.trim(),
                         vehicleCurrentKm = if (km.isBlank()) it.vehicleCurrentKm else odometer)
                 }
-                toast.show(tr("مشخصات خودرو ذخیره شد", "Vehicle saved"))
+                toast.show(savedMessage)
             },
             modifier = Modifier.fillMaxWidth().heightIn(min = AppDimens.buttonHeight), shape = FieldShape,
         ) { Text(tr("ذخیره", "Save")) }

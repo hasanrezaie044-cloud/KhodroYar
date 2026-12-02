@@ -185,10 +185,12 @@ class OrbitUiSmokeTest {
         compose.onNodeWithTag("nav-CALENDAR").performClick()
         shot("04-calendar")
         compose.onNodeWithTag("nav-REPORTS").performClick()
-        compose.onNodeWithText("گزارش سرویس‌های شما").assertIsDisplayed()
+        // Board 10: range segments first, «این ماه» selected by default.
+        compose.onNodeWithTag("report-range").assertIsDisplayed()
+        compose.onNodeWithTag("report-range-month").assertIsSelected()
         shot("05-reports-summary")
-        compose.onNodeWithTag("report-list").performScrollToNode(hasText("ترکیب مالی بازه"))
-        compose.onNodeWithText("ترکیب مالی بازه").assertIsDisplayed()
+        compose.onNodeWithTag("report-list").performScrollToNode(hasTestTag("report-cost-mix"))
+        compose.onNodeWithText("ترکیب هزینه‌ها").assertIsDisplayed()
         shot("06-report-donut")
         // 6.0.0 round 4: settings opens from the Tools tab header (board 12) and from the avatar.
         compose.onNodeWithTag("nav-TOOLS").performClick()

@@ -34,6 +34,8 @@ import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.IosShare
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.text.font.FontWeight
@@ -102,6 +104,10 @@ fun CarManagerRoot(
     var tool by remember { mutableStateOf<ToolDestination?>(null) }
     // Board 25: the open settings sub-page (null = the index); the assistant sheet asked for from settings.
     var settingsPage by rememberSaveable { mutableStateOf<String?>(null) }
+    // Board 10 header: the report range subtitle and the share / filter icons, owned by ReportsScreen.
+    var reportSubtitle by remember { mutableStateOf("") }
+    var reportShare by remember { mutableIntStateOf(0) }
+    var reportFilter by remember { mutableIntStateOf(0) }
     var assistantSheet by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(destination) { if (destination != AppDestination.SETTINGS) settingsPage = null }
     LaunchedEffect(tool) { if (tool != ToolDestination.AI_ASSISTANT) assistantSheet = null }
@@ -271,12 +277,20 @@ fun CarManagerRoot(
                             onAvatar = goSettings, onSearch = goSearch, onNotifications = goNotifications,
                         )
                         onTab && destination != AppDestination.SETTINGS -> TabHeader(
-                            title = title, subtitle = tabSubtitle(destination), avatar = avatar, privacyMode = settings.privacyMode,
+                            title = title, subtitle = if (destination == AppDestination.REPORTS && reportSubtitle.isNotBlank()) reportSubtitle else tabSubtitle(destination), avatar = avatar, privacyMode = settings.privacyMode,
                             onAvatar = goSettings,
                         ) {
                             if (destination == AppDestination.TOOLS) {
                                 FilledTonalIconButton(onClick = goSettings, modifier = Modifier.testTag("toolbar-settings")) {
                                     Icon(Icons.Outlined.Settings, tr("تنظیمات", "Settings"), modifier = Modifier.size(22.dp))
+                                }
+                            }
+                            if (destination == AppDestination.REPORTS) {
+                                IconButton(onClick = { reportShare++ }, modifier = Modifier.testTag("toolbar-report-share")) {
+                                    Icon(Icons.Outlined.IosShare, tr("اشتراک گزارش", "Share report"), modifier = Modifier.size(22.dp))
+                                }
+                                IconButton(onClick = { reportFilter++ }, modifier = Modifier.testTag("toolbar-report-filter")) {
+                                    Icon(Icons.Outlined.Tune, tr("فیلتر نوع سرویس", "Filter by service type"), modifier = Modifier.size(22.dp))
                                 }
                             }
                             if (destination != AppDestination.REPORTS) IconButton(onClick = goSearch) {
@@ -442,7 +456,8 @@ fun CarManagerRoot(
                                 onQuickMaintenance = { date -> quick = QuickEntry(ToolDestination.MAINTENANCE, date); tool = ToolDestination.MAINTENANCE },
                                 onQuickExpense = { date -> quick = QuickEntry(ToolDestination.FINANCE, date); tool = ToolDestination.FINANCE },
                             )
-                            AppDestination.REPORTS -> ReportsScreen(repository, onOpenService = { overlay = Overlay.EditService(it) }, onWorkReport = { companyReportOpen = true })
+                            AppDestination.REPORTS -> ReportsScreen(repository, onOpenService = { overlay = Overlay.EditService(it) }, onWorkReport = { companyReportOpen = true },
+                                onHeader = { reportSubtitle = it }, shareRequests = reportShare, filterRequests = reportFilter)
                             AppDestination.SETTINGS -> SettingsScreen(repository, settings, onToggleTheme,
                                 page = settingsPage, onPage = { settingsPage = it },
                                 onOpenTool = { tool = it },

@@ -8,6 +8,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.automirrored.outlined.CallMade
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -73,7 +74,10 @@ fun ToolsHubScreen(
             .padding(horizontal = AppDimens.screenPadding, vertical = AppDimens.gutter),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        val tiles = ToolDestination.entries.filter { it != ToolDestination.AI_ASSISTANT }
+        // Board 12 order: fuel, finance | maintenance, insurance | rates, traffic.
+        val tiles = listOf(ToolDestination.FUEL, ToolDestination.FINANCE, ToolDestination.MAINTENANCE,
+            ToolDestination.INSURANCE, ToolDestination.RATES, ToolDestination.TRAFFIC) +
+            ToolDestination.entries.filter { it !in boardOrder }
         tiles.chunked(2).forEach { pair ->
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 pair.forEach { item ->
@@ -109,6 +113,9 @@ fun ToolsHubScreen(
         Spacer(Modifier.height(12.dp))
     }
 }
+
+private val boardOrder = setOf(ToolDestination.FUEL, ToolDestination.FINANCE, ToolDestination.MAINTENANCE,
+    ToolDestination.INSURANCE, ToolDestination.RATES, ToolDestination.TRAFFIC, ToolDestination.AI_ASSISTANT)
 
 private data class ToolSummary(val value: String, val supporting: String, val pill: String? = null, val pillTone: Tone = Tone.WARNING)
 
@@ -227,7 +234,7 @@ private fun ToolTile(
                 Spacer(Modifier.weight(1f))
                 if (pill != null) TonePill(pill, tone = pillTone)
                 // Board 12: a small "opens" arrow points up and outwards (mirrored in RTL).
-                else Icon(Icons.Outlined.CallMade, null, Modifier.size(16.dp),
+                else Icon(Icons.AutoMirrored.Outlined.CallMade, null, Modifier.size(16.dp),
                     tint = scheme.onSurfaceVariant.copy(alpha = 0.7f))
             }
             Spacer(Modifier.height(14.dp))
