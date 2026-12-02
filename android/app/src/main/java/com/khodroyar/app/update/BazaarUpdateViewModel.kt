@@ -23,6 +23,9 @@ class BazaarUpdateViewModel(app: Application) : AndroidViewModel(app) {
 
     fun check(manual: Boolean = false) {
         if (job?.isActive == true) return
+        // Privacy Mode: no automatic store contact (Bazaar would ask its server on our behalf).
+        // A manual "check for update" stays the user's explicit choice.
+        if (!manual && com.khodroyar.app.core.net.NetworkPolicy.privacyMode) return
         val elapsed = SystemClock.elapsedRealtime()
         if (!manual && lastCheck?.let { elapsed - it < 5 * 60_000 } == true) return
         lastCheck = elapsed; checking = true

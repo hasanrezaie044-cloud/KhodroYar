@@ -1,0 +1,49 @@
+package com.khodroyar.app.security
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+/** Static guards for the 5.9.2 network/privacy rules, read from the real source tree. */
+class NetworkSourceGuardTest {
+    private val main: File = listOf("src/main", "app/src/main", "android/app/src/main").map(::File).first { it.isDirectory }
+    private val kotlinFiles = main.resolve("java").walkTopDown().filter { it.extension == "kt" }.toList()
+
+    @Test fun onlyTheNetworkGateOpensConnections() {
+        val offenders = kotlinFiles.filter { it.name != "NetworkPolicy.kt" && Regex("""\.openConnection\s*\(|\bOkHttpClient\b|\bSocket\s*\(""").containsMatchIn(it.readText()) }
+        assertEquals("Network access must go through NetworkPolicy.open", emptyList<String>(), offenders.map { it.name })
+    }
+
+    @Test fun noCleartextEndpointsInCode() {
+        val offenders = kotlinFiles.filter { f ->
+            Regex(""""http://(?!schemas\.openxmlformats\.org|www\.w3\.org|purl\.org|ns\.adobe\.com)""").containsMatchIn(f.readText())
+        }
+        assertEquals(emptyList<String>(), offenders.map { it.name })
+    }
+
+    @Test fun manifestAndXmlHardening() {
+        val manifest = main.resolve("AndroidManifest.xml").readText()
+        assertTrue(manifest.contains("""android:allowBackup="false""""))
+        assertTrue(manifest.contains("""android:usesCleartextTraffic="false""""))
+        assertTrue(manifest.contains("@xml/network_security_config"))
+        val nsc = main.resolve("res/xml/network_security_config.xml").readText()
+        assertTrue(nsc.contains("""cleartextTrafficPermitted="false""""))
+        assertTrue(!nsc.contains("""src="user""""))
+        val rules = main.resolve("res/xml/data_extraction_rules.xml").readText()
+        for (section in listOf("cloud-backup", "device-transfer")) {
+            val body = rules.substringAfter("<$section>").substringBefore("</$section>")
+            for (domain in listOf("root", "file", "database", "sharedpref", "external")) {
+                assertTrue("$section must exclude $domain (credentials and PIN are Keystore-bound)", body.contains("""<exclude domain="$domain" />"""))
+            }
+        }
+        val paths = main.resolve("res/xml/file_paths.xml").readText()
+        assertTrue("FileProvider must not expose the whole files dir", !Regex("""<files-path[^>]*path="(\.|/)?"""").containsMatchIn(paths))
+    }
+
+    @Test fun autoBackupNeverWritesPlaintextToSharedStorage() {
+        val auto = kotlinFiles.first { it.name == "AutoBackup.kt" }.readText()
+        assertTrue(auto.contains("noBackupFilesDir"))
+        assertTrue(!Regex("""MediaStore\.Downloads\.EXTERNAL_CONTENT_URI[^\n]*insert|contentResolver\.insert""").containsMatchIn(auto))
+    }
+}
