@@ -108,6 +108,7 @@ fun CarManagerRoot(
     var reportSubtitle by remember { mutableStateOf("") }
     var reportShare by remember { mutableIntStateOf(0) }
     var reportFilter by remember { mutableIntStateOf(0) }
+    var historyMonth by remember { mutableIntStateOf(0) }
     var assistantSheet by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(destination) { if (destination != AppDestination.SETTINGS) settingsPage = null }
     LaunchedEffect(tool) { if (tool != ToolDestination.AI_ASSISTANT) assistantSheet = null }
@@ -279,7 +280,15 @@ fun CarManagerRoot(
                         onTab && destination != AppDestination.SETTINGS -> TabHeader(
                             title = title, subtitle = if (destination == AppDestination.REPORTS && reportSubtitle.isNotBlank()) reportSubtitle else tabSubtitle(destination), avatar = avatar, privacyMode = settings.privacyMode,
                             onAvatar = goSettings,
+                            trailing = if (destination == AppDestination.CALENDAR) {
+                                { HistoryViewToggle(historyCalendar, { historyCalendar = it }) }
+                            } else null,
                         ) {
+                            if (destination == AppDestination.CALENDAR && !historyCalendar) {
+                                IconButton(onClick = { historyMonth++ }, modifier = Modifier.testTag("toolbar-history-month")) {
+                                    Icon(Icons.Outlined.Tune, tr("انتخاب ماه", "Choose month"), modifier = Modifier.size(22.dp))
+                                }
+                            }
                             if (destination == AppDestination.TOOLS) {
                                 FilledTonalIconButton(onClick = goSettings, modifier = Modifier.testTag("toolbar-settings")) {
                                     Icon(Icons.Outlined.Settings, tr("تنظیمات", "Settings"), modifier = Modifier.size(22.dp))
@@ -455,6 +464,7 @@ fun CarManagerRoot(
                                 onQuickFuel = { date -> quick = QuickEntry(ToolDestination.FUEL, date); tool = ToolDestination.FUEL },
                                 onQuickMaintenance = { date -> quick = QuickEntry(ToolDestination.MAINTENANCE, date); tool = ToolDestination.MAINTENANCE },
                                 onQuickExpense = { date -> quick = QuickEntry(ToolDestination.FINANCE, date); tool = ToolDestination.FINANCE },
+                                monthRequests = historyMonth,
                             )
                             AppDestination.REPORTS -> ReportsScreen(repository, onOpenService = { overlay = Overlay.EditService(it) }, onWorkReport = { companyReportOpen = true },
                                 onHeader = { reportSubtitle = it }, shareRequests = reportShare, filterRequests = reportFilter)
@@ -667,6 +677,8 @@ private fun NotificationsButton(attentionCount: Int, urgent: Boolean, onClick: (
 @Composable
 private fun TabHeader(
     title: String, subtitle: String, avatar: String, privacyMode: Boolean, onAvatar: () -> Unit,
+    /** Shown at the end of the title block (board 06: the list / calendar toggle). */
+    trailing: (@Composable () -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).statusBarsPadding()
@@ -677,7 +689,11 @@ private fun TabHeader(
             PrivacyMark(privacyMode)
             actions()
         }
-        LargeTitle(title, subtitle)
+        if (trailing == null) LargeTitle(title, subtitle)
+        else Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.Bottom) {
+            Column(Modifier.weight(1f)) { LargeTitle(title, subtitle) }
+            Box(Modifier.padding(bottom = 2.dp)) { trailing() }
+        }
     }
 }
 

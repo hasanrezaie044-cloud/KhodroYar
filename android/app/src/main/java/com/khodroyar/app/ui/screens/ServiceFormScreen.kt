@@ -621,198 +621,148 @@ private fun ServiceFormBody(
         }
     }
 
-    /* «ابزارهای ثبت» sheet: daily auto-entry and named presets (≤ 8), exactly as before. */
+    /* Board 05 «پریست‌ها و ثبت خودکار» sheet: named presets (≤ 8) and the daily auto-entry. */
     if (toolsOpen) {
+        val saveAuto: (Boolean?) -> Unit = { enable ->
+            repository.updateSettings {
+                it.copy(
+                    autoServicePresetSaved = true,
+                    autoServiceEnabled = enable ?: it.autoServiceEnabled,
+                    autoServiceOrigin = origin.trim(), autoServiceDestination = destination.trim(),
+                    autoServicePassengers = passengers.trim(),
+                    autoServiceKm = km.asDouble(), autoServiceHours = hours.asDouble(),
+                    autoServiceStartTime = startTime, autoServiceEndTime = endTime,
+                    autoServiceTollCount = tollCount.asInt(),
+                    autoServiceType = type.wire, autoServiceCarType = carType.wire,
+                )
+            }
+        }
         ModalBottomSheet(
             onDismissRequest = { toolsOpen = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         ) {
             Column(
                 Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).testTag("service-tools-sheet")
                     .padding(horizontal = AppDimens.screenPadding).padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text("ابزارهای ثبت", style = MaterialTheme.typography.titleLarge)
-                Text("ثبت خودکار روزانه و پریست‌های نام‌دار", style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (settings.autoServicePresetSaved) {
-                    Spacer(Modifier.height(AppDimens.gap))
-                    Surface(
-                        shape = FieldShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(Modifier.padding(12.dp)) {
-                            InfoRow(
-                                "مسیر",
-                                listOf(settings.autoServiceOrigin, settings.autoServiceDestination)
-                                    .filter { it.isNotBlank() }.joinToString(" ← ").ifBlank { "—" },
-                            )
+                Row(verticalAlignment = Alignment.Top) {
+                    Column(Modifier.weight(1f)) {
+                        Text("پریست‌ها و ثبت خودکار", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text("فرم‌های آماده برای ثبت با یک لمس", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    FilledTonalIconButton(onClick = { toolsOpen = false }, modifier = Modifier.testTag("service-tools-close"),
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest)) {
+                        Icon(Icons.Outlined.Close, "بستن")
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                presets.forEach { preset ->
+                    PaperCard(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            ShapeIcon(Icons.Outlined.Bookmark, tone = Tone.PRIMARY,
+                                shape = ExpressiveShapes.Cookie9, size = 38.dp)
+                            Column(Modifier.weight(1f)) {
+                                Text(preset.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
+                                Text(presetLine(preset), style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            FilledTonalButton(onClick = { applyPreset(preset); toolsOpen = false }, shape = RoundedCornerShape(50),
+                                contentPadding = PaddingValues(horizontal = 16.dp), modifier = Modifier.heightIn(min = 40.dp).testTag("preset-apply-${preset.id}")) {
+                                Text("اعمال", fontWeight = FontWeight.Bold)
+                            }
+                            IconButton(onClick = {
+                                val next = presets.filter { it.id != preset.id }
+                                repository.updateSettings { it.copy(servicePresetsJson = ServicePresets.encode(next)) }
+                                toast.show("پریست «${preset.name}» حذف شد")
+                            }) { Icon(Icons.Outlined.DeleteOutline, "حذف ${preset.name}", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        }
+                    }
+                }
+                if (presets.size < 8) {
+                    var presetName by remember { mutableStateOf("") }
+                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        TextField(
+                            value = presetName, onValueChange = { presetName = it },
+                            modifier = Modifier.weight(1f).testTag("preset-name"), singleLine = true,
+                            placeholder = { Text("نام پریست جدید…", maxLines = 1) },
+                            leadingIcon = { Icon(Icons.Outlined.Edit, null, Modifier.size(20.dp)) },
+                            shape = RoundedCornerShape(50),
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+                            ),
+                        )
+                        Button(
+                            onClick = {
+                                val name = presetName.trim()
+                                if (name.isEmpty()) { toast.show("نام پریست را وارد کنید"); return@Button }
+                                val item = ServicePreset(
+                                    id = java.util.UUID.randomUUID().toString(), name = name,
+                                    type = type.wire, carType = carType.wire,
+                                    origin = origin.trim(), destination = destination.trim(), passengers = passengers.trim(),
+                                    km = km.asDouble(), hours = hours.asDouble(), startTime = startTime, endTime = endTime,
+                                    tollCount = tollCount.asInt(),
+                                )
+                                repository.updateSettings { it.copy(servicePresetsJson = ServicePresets.encode(presets + item)) }
+                                presetName = ""
+                                toast.show("پریست ذخیره شد")
+                            },
+                            modifier = Modifier.fillMaxHeight().heightIn(min = 52.dp).testTag("preset-save"),
+                            shape = RoundedCornerShape(50),
+                        ) {
+                            Icon(Icons.Outlined.BookmarkAdd, null, Modifier.size(20.dp)); Spacer(Modifier.width(6.dp))
+                            Text("ذخیرهٔ فرم فعلی", fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                    }
+                }
+                Text("ثبت خودکار روزانه", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 10.dp, start = 4.dp))
+                PaperCard(contentPadding = PaddingValues(0.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ShapeIcon(Icons.Outlined.EventRepeat, tone = Tone.POSITIVE, shape = ExpressiveShapes.Cookie6, size = 38.dp)
+                        Column(Modifier.weight(1f)) {
+                            Text("ثبت خودکار روزانه", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text(if (settings.autoServiceEnabled) "هر روز کاری، سرویس زیر خودکار ثبت می‌شود  |  ${AutoServiceScheduler.runTimeLabel()}"
+                                else "خاموش؛ با روشن کردن، فرم فعلی هر روز کاری ثبت می‌شود",
+                                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(
+                            checked = settings.autoServiceEnabled,
+                            onCheckedChange = { enabled ->
+                                if (enabled) { saveAuto(true); toast.show("ثبت خودکار روزانه فعال شد") }
+                                else { repository.updateSettings { it.copy(autoServiceEnabled = false) }; toast.show("ثبت خودکار روزانه غیرفعال شد") }
+                            },
+                            modifier = Modifier.testTag("auto-service-switch"),
+                            thumbContent = if (settings.autoServiceEnabled) { { Icon(Icons.Outlined.Check, null, Modifier.size(SwitchDefaults.IconSize)) } } else null,
+                        )
+                    }
+                    if (settings.autoServicePresetSaved) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                        Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
+                            InfoRow("مسیر", listOf(settings.autoServiceOrigin, settings.autoServiceDestination)
+                                .filter { it.isNotBlank() }.joinToString(" ← ").ifBlank { "—" })
                             InfoRow("کیلومتر / ساعت", "${settings.autoServiceKm.trimNumber()} / ${settings.autoServiceHours.trimNumber()}")
                             InfoRow("سرنشین", settings.autoServicePassengers.ifBlank { "—" })
                         }
                     }
-                    Spacer(Modifier.height(AppDimens.gap))
-                    OutlinedButton(
-                        onClick = {
-                            origin = settings.autoServiceOrigin
-                            destination = settings.autoServiceDestination
-                            if (settings.autoServicePassengers.isNotBlank()) passengers = settings.autoServicePassengers
-                            km = if (settings.autoServiceKm > 0) settings.autoServiceKm.trimNumber() else km
-                            hours = if (settings.autoServiceHours > 0) settings.autoServiceHours.trimNumber() else hours
-                            startTime = settings.autoServiceStartTime
-                            endTime = settings.autoServiceEndTime
-                            tollCount = if (settings.autoServiceTollCount > 0) settings.autoServiceTollCount.toString() else tollCount
-                            if (settings.autoServiceType.isNotBlank()) {
-                                manualType = ServiceTypeDetector.manualOverride(
-                                    ServiceType.fromWire(settings.autoServiceType),
-                                    settings.autoServiceStartTime.ifBlank { startTime }, requestNumber, isHolidayDate,
-                                )
-                            }
-                            if (settings.autoServiceCarType.isNotBlank()) carType = CarType.fromWire(settings.autoServiceCarType)
-                            toast.show("فرم از ثبت خودکار پر شد"); toolsOpen = false
-                        },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = AppDimens.buttonHeight),
-                        shape = FieldShape,
-                    ) {
-                        Icon(Icons.Outlined.Bolt, null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("پر کردن از ثبت خودکار")
+                }
+                Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(onClick = { applyAutoPreset(); toolsOpen = false }, enabled = settings.autoServicePresetSaved,
+                        modifier = Modifier.weight(1f).heightIn(min = AppDimens.buttonHeight).testTag("auto-service-fill"), shape = RoundedCornerShape(50)) {
+                        Icon(Icons.Outlined.Bolt, null, Modifier.size(20.dp)); Spacer(Modifier.width(6.dp))
+                        Text("پر کردن از خودکار", maxLines = 1)
                     }
-                }
-                Spacer(Modifier.height(AppDimens.gap))
-                OutlinedButton(
-                    onClick = {
-                        repository.updateSettings {
-                            it.copy(
-                                autoServicePresetSaved = true,
-                                autoServiceOrigin = origin.trim(), autoServiceDestination = destination.trim(),
-                                autoServicePassengers = passengers.trim(),
-                                autoServiceKm = km.asDouble(), autoServiceHours = hours.asDouble(),
-                                autoServiceStartTime = startTime, autoServiceEndTime = endTime,
-                                autoServiceTollCount = tollCount.asInt(),
-                                autoServiceType = type.wire, autoServiceCarType = carType.wire,
-                            )
-                        }
-                        toast.show("برای ثبت خودکار ذخیره شد")
-                    },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = AppDimens.buttonHeight),
-                    shape = FieldShape,
-                ) {
-                    Icon(Icons.Outlined.SaveAlt, null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("ذخیره فرم فعلی برای ثبت خودکار")
-                }
-                Spacer(Modifier.height(AppDimens.gap))
-                SwitchRow(
-                    "ثبت خودکار روزانه",
-                    if (settings.autoServiceEnabled) {
-                        "فعال — ${AutoServiceScheduler.runTimeLabel()}"
-                    } else {
-                        "غیرفعال"
-                    },
-                    settings.autoServiceEnabled,
-                ) { enabled ->
-                    if (enabled) {
-                        repository.updateSettings {
-                            it.copy(
-                                autoServicePresetSaved = true,
-                                autoServiceEnabled = true,
-                                autoServiceOrigin = origin.trim(), autoServiceDestination = destination.trim(),
-                                autoServicePassengers = passengers.trim(),
-                                autoServiceKm = km.asDouble(), autoServiceHours = hours.asDouble(),
-                                autoServiceStartTime = startTime, autoServiceEndTime = endTime,
-                                autoServiceTollCount = tollCount.asInt(),
-                                autoServiceType = type.wire, autoServiceCarType = carType.wire,
-                            )
-                        }
-                        toast.show("ثبت خودکار روزانه فعال شد")
-                    } else {
-                        repository.updateSettings { it.copy(autoServiceEnabled = false) }
-                        toast.show("ثبت خودکار روزانه غیرفعال شد")
-                    }
-                }
-                HorizontalDivider(Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                Text("پریست‌های نام‌دار", style = MaterialTheme.typography.titleSmall)
-                Spacer(Modifier.height(6.dp))
-                var presetName by remember { mutableStateOf("") }
-                presets.forEach { preset ->
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(preset.name, style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                listOf(preset.origin, preset.destination).filter { it.isNotBlank() }.joinToString(" ← ").ifBlank { "—" },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                            )
-                        }
-                        TextButton(onClick = {
-                            origin = preset.origin
-                            destination = preset.destination
-                            passengers = preset.passengers
-                            km = if (preset.km > 0) preset.km.trimNumber() else km
-                            hours = if (preset.hours > 0) preset.hours.trimNumber() else hours
-                            startTime = preset.startTime.ifBlank { startTime }
-                            endTime = preset.endTime.ifBlank { endTime }
-                            if (preset.tollCount > 0) tollCount = preset.tollCount.toString()
-                            if (preset.type.isNotBlank()) {
-                                manualType = ServiceTypeDetector.manualOverride(
-                                    ServiceType.fromWire(preset.type),
-                                    preset.startTime.ifBlank { startTime }, requestNumber, isHolidayDate,
-                                )
-                            }
-                            if (preset.carType.isNotBlank()) carType = CarType.fromWire(preset.carType)
-                            toast.show("پریست «${preset.name}» اعمال شد"); toolsOpen = false
-                        }) { Text("اعمال") }
-                        IconButton(onClick = {
-                            val next = presets.filter { it.id != preset.id }
-                            repository.updateSettings { it.copy(servicePresetsJson = ServicePresets.encode(next)) }
-                            toast.show("حذف شد")
-                        }) { Icon(Icons.Outlined.Delete, null, tint = MaterialTheme.colorScheme.error) }
-                    }
-                }
-                if (presets.size < 8) {
-                    Spacer(Modifier.height(6.dp))
-                    OutlinedTextField(
-                        colors = fieldColors(),
-                        value = presetName,
-                        onValueChange = { presetName = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        shape = FieldShape,
-                        label = { Text("نام پریست جدید") },
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    OutlinedButton(
-                        onClick = {
-                            val name = presetName.trim()
-                            if (name.isEmpty()) { toast.show("نام پریست را وارد کنید"); return@OutlinedButton }
-                            val item = ServicePreset(
-                                id = java.util.UUID.randomUUID().toString(),
-                                name = name,
-                                type = type.wire,
-                                carType = carType.wire,
-                                origin = origin.trim(),
-                                destination = destination.trim(),
-                                passengers = passengers.trim(),
-                                km = km.asDouble(),
-                                hours = hours.asDouble(),
-                                startTime = startTime,
-                                endTime = endTime,
-                                tollCount = tollCount.asInt(),
-                            )
-                            val next = presets + item
-                            repository.updateSettings { it.copy(servicePresetsJson = ServicePresets.encode(next)) }
-                            presetName = ""
-                            toast.show("پریست ذخیره شد")
-                        },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = AppDimens.buttonHeight),
-                        shape = FieldShape,
-                    ) {
-                        Icon(Icons.Outlined.BookmarkAdd, null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("ذخیره فرم به‌عنوان پریست")
+                    OutlinedButton(onClick = { saveAuto(null); toast.show("برای ثبت خودکار ذخیره شد") },
+                        modifier = Modifier.weight(1f).heightIn(min = AppDimens.buttonHeight).testTag("auto-service-save"), shape = RoundedCornerShape(50)) {
+                        Icon(Icons.Outlined.Save, null, Modifier.size(20.dp)); Spacer(Modifier.width(6.dp))
+                        Text("ذخیرهٔ فرم برای خودکار", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -939,3 +889,12 @@ private fun savedLabel(timestamp: String): String? = runCatching {
     val j = Jalali.fromGregorian(local.year, local.monthValue, local.dayOfMonth)
     "ثبت‌شده: ${j.day} ${Jalali.monthName(j.month)}، %02d:%02d".format(java.util.Locale.US, local.hour, local.minute)
 }.getOrNull()
+
+
+/** Board 05 preset line: «ذوب‌آهن ← اصفهان  |  ۰۷:۰۰–۱۷:۰۰  |  ۱۶۰ کم». */
+private fun presetLine(preset: ServicePreset): String = listOfNotNull(
+    listOf(preset.origin, preset.destination).filter { it.isNotBlank() }.joinToString(" ← ").ifBlank { null },
+    if (preset.startTime.isNotBlank() && preset.endTime.isNotBlank()) "${preset.startTime}–${preset.endTime}" else null,
+    if (preset.km > 0) "${money(preset.km)} کم" else null,
+    if (preset.tollCount > 0) "${money(preset.tollCount)} عوارضی" else null,
+).joinToString("  |  ").ifBlank { "—" }
