@@ -8,6 +8,8 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.khodroyar.app.core.net.NetService
+import com.khodroyar.app.core.net.NetworkPolicy
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 
@@ -20,7 +22,9 @@ class AIModelCatalogWorker(context: Context, params: WorkerParameters) : Corouti
         val usage = AndroidAIUsageStore(applicationContext)
         // Even an expired 429 cooldown is not permission for an automatic metadata retry.
         if (!usage.read().permitsBackgroundMetadata(settings.modelAccountScope)) return Result.success()
-        try {
+        // Privacy Mode / per-service switch: no attempt at all. The network gate enforces the same rule.
+        if (!NetworkPolicy.allows(NetService.OPENROUTER_MODEL_REFRESH)) return Result.success()
+        try { NetworkPolicy.background(NetService.OPENROUTER_MODEL_REFRESH) {
             val client = OpenRouterClient(store::load, OpenRouterApiKeyStore(applicationContext), runtime = AIRequestRuntime(OpenRouterHttp(), { store.load().usage }, { store.load().modelAccountScope }, usage))
             val adapter = OpenRouterModelAdapter(client)
             // Discovery includes both public pricing and the key-scoped /models/user guardrail view.
@@ -36,7 +40,7 @@ class AIModelCatalogWorker(context: Context, params: WorkerParameters) : Corouti
                 }
                 is AIModelDiscovery.Failed -> { AIModelCatalogEpoch.value.incrementAndGet() } // No rapid retry, no paid/other endpoint fallback.
             }
-        } catch (e: CancellationException) { throw e }
+        } } catch (e: CancellationException) { throw e }
         catch (_: Exception) { /* No raw exception or sensitive request is logged. Next periodic refresh can try metadata again. */ }
         return Result.success()
     }

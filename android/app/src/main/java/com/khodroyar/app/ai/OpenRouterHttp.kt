@@ -1,11 +1,11 @@
 package com.khodroyar.app.ai
 
+import com.khodroyar.app.core.net.NetworkPolicy
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.io.InterruptedIOException
 import java.io.Reader
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
-import java.net.URL
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.ThreadPoolExecutor
@@ -35,10 +35,12 @@ class OpenRouterHttp : AiHttpTransport, AiStreamingTransport {
     /** Only the production transport needs this bridge; test transports remain deterministic and key-free. */
     suspend fun await(request: AiHttpRequest, onEvent: ((String) -> Unit)? = null): AiHttpResponse = suspendCancellableCoroutine { continuation ->
         val flight = Flight()
+        // The worker thread is not the caller's coroutine thread: carry a background marker over.
+        val caller = NetworkPolicy.currentCaller()
         val task = try {
             workers.submit {
                 try {
-                    val reply = request(request, onEvent, flight)
+                    val reply = NetworkPolicy.withCaller(caller) { request(request, onEvent, flight) }
                     if (continuation.isActive) continuation.resume(reply)
                 } catch (e: Exception) {
                     if (continuation.isActive) continuation.resumeWithException(e)
@@ -59,8 +61,11 @@ class OpenRouterHttp : AiHttpTransport, AiStreamingTransport {
                 request.url.startsWith(OpenRouterFreePolicy.MODELS_URL + "/") && request.url.endsWith("/endpoints") &&
                     OpenRouterModelMetadata.validId(request.url.removePrefix(OpenRouterFreePolicy.MODELS_URL + "/").removeSuffix("/endpoints")))))
         flight.check()
-        val c = (URL(request.url).openConnection() as HttpURLConnection)
+        // Groq and OpenRouter both use this transport; the policy resolves which one from the host.
+        val c = NetworkPolicy.open(request.url)
         flight.connection = c
+        var status: Int? = null
+        var failure: Throwable? = null
         val timeout = deadlines.schedule({ flight.cancel(timeout = true) }, 90, TimeUnit.SECONDS)
         try {
             flight.check()
@@ -76,6 +81,7 @@ class OpenRouterHttp : AiHttpTransport, AiStreamingTransport {
             }
             flight.check()
             val code = c.responseCode
+            status = code
             val stream = if (code in 200..299) c.inputStream else c.errorStream
             if (stream == null) return AiHttpResponse(code, "", c.getHeaderField("Retry-After"))
             val body = stream.bufferedReader(Charsets.UTF_8).use { reader ->
@@ -86,9 +92,10 @@ class OpenRouterHttp : AiHttpTransport, AiStreamingTransport {
             flight.check()
             return AiHttpResponse(code, body, c.getHeaderField("Retry-After"), listOf("x-ratelimit-remaining-requests", "x-ratelimit-remaining-tokens").mapNotNull { k -> c.getHeaderField(k)?.takeIf { it.length <= 40 }?.let { k to it } }.toMap())
         } catch (e: Exception) {
+            failure = e
             if (flight.expired) throw SocketTimeoutException("Request deadline exceeded")
             throw e
-        } finally { timeout.cancel(false); c.disconnect(); flight.connection = null }
+        } finally { timeout.cancel(false); NetworkPolicy.finish(c, status, failure); c.disconnect(); flight.connection = null }
     }
     private fun boundedText(reader: Reader, limit: Int, check: () -> Unit): String {
         val text = StringBuilder(); val buf = CharArray(8192)

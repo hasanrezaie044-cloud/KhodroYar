@@ -1,6 +1,7 @@
 package com.khodroyar.app.workreport
 
-import java.net.HttpURLConnection
+import com.khodroyar.app.core.net.NetService
+import com.khodroyar.app.core.net.NetworkPolicy
 import java.net.URI
 import java.util.UUID
 import org.json.JSONObject
@@ -43,7 +44,8 @@ class FastOcrClient(
         override fun execute(request: Request): Response {
             val uri = URI(request.url)
             require(uri.scheme == "https" && uri.userInfo == null)
-            val connection = (uri.toURL().openConnection() as HttpURLConnection).apply {
+            // Presigned storage URLs live on other hosts; they are reachable only as an explicit FastOCR step.
+            val connection = NetworkPolicy.open(request.url, explicit = NetService.FASTOCR).apply {
                 requestMethod = request.method
                 instanceFollowRedirects = false
                 connectTimeout = 15_000
@@ -51,9 +53,12 @@ class FastOcrClient(
                 request.headers.forEach { (name, value) -> setRequestProperty(name, value) }
                 doOutput = request.body != null
             }
+            var code: Int? = null
+            var failure: Throwable? = null
             try {
                 request.body?.let { connection.outputStream.use { out -> out.write(it) } }
                 val status = connection.responseCode
+                code = status
                 val stream = if (status in 200..299) connection.inputStream else connection.errorStream
                 val bytes = stream?.use { input ->
                     val out = java.io.ByteArrayOutputStream()
@@ -67,7 +72,11 @@ class FastOcrClient(
                     out.toByteArray()
                 } ?: ByteArray(0)
                 return Response(status, bytes)
+            } catch (e: Exception) {
+                failure = e
+                throw e
             } finally {
+                NetworkPolicy.finish(connection, code, failure)
                 connection.disconnect()
             }
         }

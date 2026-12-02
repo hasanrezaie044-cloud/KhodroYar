@@ -3,6 +3,9 @@ package com.khodroyar.app.notifications
 import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
+import com.khodroyar.app.core.net.NetService
+import com.khodroyar.app.core.net.NetworkBlockedException
+import com.khodroyar.app.core.net.NetworkPolicy
 import com.khodroyar.app.data.prefs.SettingsStore
 import com.khodroyar.app.traffic.TrafficRepository
 import org.json.JSONObject
@@ -20,9 +23,12 @@ class TrafficCheckWorker(context: Context, params: WorkerParameters) : Coroutine
         if (!settings.trafficNotifyEnabled) return Result.success()
         val key = settings.neshanApiKey.trim()
         if (key.isBlank()) return Result.success()
+        // Privacy Mode / background switch: finish quietly, never retry-storm. The gate enforces it too.
+        if (!NetworkPolicy.allows(NetService.NESHAN_BACKGROUND)) return Result.success()
 
         return try {
-            val levels = TrafficRepository().fetch(key).statuses.mapValues { it.value.level.name }
+            val levels = NetworkPolicy.background(NetService.NESHAN_BACKGROUND) { TrafficRepository().fetch(key) }
+                .statuses.mapValues { it.value.level.name }
 
             val previous = parseLevels(settings.trafficLastLevels)
             val worsened = mutableListOf<String>()
@@ -52,6 +58,8 @@ class TrafficCheckWorker(context: Context, params: WorkerParameters) : Coroutine
             Result.success()
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
+        } catch (_: NetworkBlockedException) {
+            Result.success()
         } catch (_: Exception) {
             if (runAttemptCount >= 2) Result.success() else Result.retry()
         }

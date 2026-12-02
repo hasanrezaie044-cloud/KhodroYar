@@ -6,6 +6,8 @@ import androidx.work.WorkerParameters
 import com.khodroyar.app.automation.AutomationEngine
 import com.khodroyar.app.automation.AutomationStore
 import com.khodroyar.app.automation.RuleKind
+import com.khodroyar.app.core.net.NetService
+import com.khodroyar.app.core.net.NetworkPolicy
 import com.khodroyar.app.traffic.TrafficRepository
 import com.khodroyar.app.data.repo.AppRepository
 import kotlinx.coroutines.CancellationException
@@ -20,7 +22,10 @@ class AgentAutomationWorker(context: Context, params: WorkerParameters) : Corout
         store.change { rules ->
             val batch = AutomationEngine { rule, date, id ->
                 if (rule.kind == RuleKind.TRAFFIC) {
-                    val snapshot = TrafficRepository().fetch(repo.settingsNow.neshanApiKey)
+                    // Respect Privacy Mode / background switch without a network attempt or retry loop.
+                    if (!NetworkPolicy.allows(NetService.NESHAN_BACKGROUND))
+                        return@AutomationEngine "بررسی ترافیک انجام نشد؛ حالت حریم خصوصی یا اتصال پس‌زمینهٔ نشان خاموش است."
+                    val snapshot = NetworkPolicy.background(NetService.NESHAN_BACKGROUND) { TrafficRepository().fetch(repo.settingsNow.neshanApiKey) }
                     TrafficRepository.CORRIDORS.joinToString("؛ ") { c -> "${c.title.substringBefore('(')}: ${snapshot.statuses.getValue(c.id).labelFa}" }
                 } else {
                     repo.recordAutomation(rule, date, id)

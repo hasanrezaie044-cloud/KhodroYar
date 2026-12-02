@@ -32,6 +32,8 @@ class CarManagerApp : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
+        // The network gate must know Privacy Mode / per-service switches before any worker or screen runs.
+        com.khodroyar.app.core.net.NetworkPolicy.init(this)
         // Reclaim only the retired OCR-model directory from older installs.
         // Source reports, drafts, credentials and service records are untouched.
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {

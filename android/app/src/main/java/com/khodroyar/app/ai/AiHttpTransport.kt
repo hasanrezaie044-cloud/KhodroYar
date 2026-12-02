@@ -1,8 +1,7 @@
 package com.khodroyar.app.ai
 
+import com.khodroyar.app.core.net.NetworkPolicy
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
 
 /** Intentionally not a data class: toString must never print Authorization or message bodies. */
 class AiHttpRequest(
@@ -22,12 +21,14 @@ fun interface AiHttpTransport {
     fun execute(request: AiHttpRequest): AiHttpResponse
 }
 
-/** Executed on Dispatchers.IO by the provider. No redirects, logging or plaintext HTTP. */
+/**
+ * Executed on Dispatchers.IO by the provider. No redirects, logging or plaintext HTTP.
+ * The connection comes only from [NetworkPolicy]: Privacy Mode, per-service switches and
+ * the host allow-list (Neshan) are enforced before any socket opens.
+ */
 class UrlConnectionAiTransport : AiHttpTransport {
     override fun execute(request: AiHttpRequest): AiHttpResponse {
-        val url = URL(request.url)
-        require(url.protocol == "https")
-        val connection = (url.openConnection() as HttpURLConnection).apply {
+        val connection = NetworkPolicy.open(request.url).apply {
             requestMethod = request.method
             instanceFollowRedirects = false
             connectTimeout = 15_000
@@ -35,11 +36,13 @@ class UrlConnectionAiTransport : AiHttpTransport {
             request.headers.forEach { (name, value) -> setRequestProperty(name, value) }
             doOutput = request.body != null
         }
+        var status: Int? = null
+        var failure: Throwable? = null
         try {
             request.body?.let { body ->
                 connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             }
-            val status = connection.responseCode
+            status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val body = stream?.bufferedReader(Charsets.UTF_8)?.use { reader ->
                 val result = StringBuilder()
@@ -53,7 +56,11 @@ class UrlConnectionAiTransport : AiHttpTransport {
                 result.toString()
             }.orEmpty()
             return AiHttpResponse(status, body, connection.getHeaderField("Retry-After"))
+        } catch (e: Exception) {
+            failure = e
+            throw e
         } finally {
+            NetworkPolicy.finish(connection, status, failure)
             connection.disconnect()
         }
     }
