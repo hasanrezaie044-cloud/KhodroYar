@@ -70,6 +70,8 @@ fun ServiceFormScreen(
     initialDate: String,
     editing: ServiceEntity? = null,
     onDone: (() -> Unit)? = null,
+    /** 1a header ✕: closes the form without saving (tab: back to home; overlay: back to where it came from). */
+    onClose: (() -> Unit)? = null,
 ) {
     // In tab mode (onDone == null) a successful save clears the form for the next
     // entry; as an overlay it closes instead.
@@ -81,6 +83,7 @@ fun ServiceFormScreen(
             editing = editing,
             standalone = onDone == null,
             onFinished = { if (onDone != null) onDone() else resetToken++ },
+            onClose = onClose,
         )
     }
 }
@@ -93,6 +96,7 @@ private fun ServiceFormBody(
     editing: ServiceEntity?,
     standalone: Boolean,
     onFinished: () -> Unit,
+    onClose: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
@@ -355,6 +359,9 @@ private fun ServiceFormBody(
         ) {
             /* ------------------------------------------------------------ header */
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (onClose != null) IconButton(onClick = onClose, modifier = Modifier.testTag("service-close")) {
+                    Icon(Icons.Outlined.Close, tr("بستن فرم", "Close form"))
+                }
                 Column(Modifier.weight(1f)) {
                     Text(if (editing != null) tr("ویرایش سرویس", "Edit service") else tr("سرویس جدید", "New service"),
                         style = MaterialTheme.typography.titleLarge)

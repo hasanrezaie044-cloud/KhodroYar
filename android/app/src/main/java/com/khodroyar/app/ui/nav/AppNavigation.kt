@@ -18,9 +18,9 @@ enum class AppDestination(val title: String, val englishTitle: String, val icon:
     HOME("خانه", "Home", Icons.Outlined.Home, Icons.Filled.Home),
     SERVICES("ثبت سرویس", "Add Service", Icons.Outlined.AddCircle, Icons.Filled.AddCircle),
     CALENDAR("تاریخچه", "History", Icons.Outlined.History, Icons.Filled.History),
-    REPORTS("گزارش", "Reports", Icons.Outlined.Assessment, Icons.Filled.Assessment),
+    REPORTS("گزارش", "Reports", Icons.Outlined.BarChart, Icons.Filled.BarChart),
     SETTINGS("تنظیمات", "Settings", Icons.Outlined.Settings, Icons.Filled.Settings),
-    TOOLS("ابزارها", "Tools", Icons.Outlined.GridView, Icons.Filled.GridView);
+    TOOLS("ابزارها", "Tools", Icons.Outlined.Apps, Icons.Filled.Apps);
 
     companion object {
         /** Order of the bottom bar; under RTL the first item sits on the right. */

@@ -141,6 +141,26 @@ val AppFontFamily = FontFamily(
     Font(R.font.vazirmatn_semibold, FontWeight.SemiBold),
     Font(R.font.vazirmatn_bold, FontWeight.Bold),
 )
+/**
+ * 6.0.0 round 4: Vazirmatn (OFL 1.1, renamed as required for a modified version) whose ASCII digits draw the
+ * Persian glyphs ۰–۹. Text stays ASCII in memory, semantics, clipboard and storage; only the glyphs change,
+ * which is what the approved boards show (۴۷,۸۳۹,۲۲۴). Used in Persian mode only.
+ */
+val PersianDigitFontFamily = FontFamily(
+    Font(R.font.khodroyar_digits_regular, FontWeight.Normal),
+    Font(R.font.khodroyar_digits_medium, FontWeight.Medium),
+    Font(R.font.khodroyar_digits_semibold, FontWeight.SemiBold),
+    Font(R.font.khodroyar_digits_bold, FontWeight.Bold),
+)
+private fun TextStyle.digits() = copy(fontFamily = PersianDigitFontFamily)
+/** The app typography with Persian digit glyphs, provided by the shell when the language is Persian. */
+fun Typography.withPersianDigits(): Typography = copy(
+    displayLarge = displayLarge.digits(), displayMedium = displayMedium.digits(), displaySmall = displaySmall.digits(),
+    headlineLarge = headlineLarge.digits(), headlineMedium = headlineMedium.digits(), headlineSmall = headlineSmall.digits(),
+    titleLarge = titleLarge.digits(), titleMedium = titleMedium.digits(), titleSmall = titleSmall.digits(),
+    bodyLarge = bodyLarge.digits(), bodyMedium = bodyMedium.digits(), bodySmall = bodySmall.digits(),
+    labelLarge = labelLarge.digits(), labelMedium = labelMedium.digits(), labelSmall = labelSmall.digits(),
+)
 private fun type(size: Int, height: Int, weight: FontWeight = FontWeight.Normal) = TextStyle(
     fontFamily = AppFontFamily, fontWeight = weight, fontSize = size.sp, lineHeight = height.sp, letterSpacing = 0.sp,
 )
@@ -151,6 +171,7 @@ private val PersianTypography = Typography(
     bodyLarge = type(16, 28), bodyMedium = type(14, 24), bodySmall = type(12, 21),
     labelLarge = type(14, 22, FontWeight.SemiBold), labelMedium = type(12, 20, FontWeight.Medium), labelSmall = type(11, 18, FontWeight.Medium),
 )
+private val PersianDigitTypography = PersianTypography.withPersianDigits()
 // 6.0.0: slightly rounder Material 3 Expressive scale (cards 20/28dp), shared by every palette.
 private val AppShapes = Shapes(extraSmall = RoundedCornerShape(8.dp), small = RoundedCornerShape(12.dp),
     medium = RoundedCornerShape(20.dp), large = RoundedCornerShape(28.dp), extraLarge = RoundedCornerShape(32.dp))
@@ -193,13 +214,19 @@ val appAccents: AppAccents @Composable @ReadOnlyComposable get() = LocalAppAccen
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun CarManagerTheme(darkTheme: Boolean = isSystemInDarkTheme(), palette: AppPalette = AppPalette.DEFAULT, content: @Composable () -> Unit) {
+fun CarManagerTheme(
+    darkTheme: Boolean = isSystemInDarkTheme(),
+    palette: AppPalette = AppPalette.DEFAULT,
+    /** Persian digit glyphs (round-4 boards); MainActivity turns this off for the English UI. */
+    persianDigits: Boolean = true,
+    content: @Composable () -> Unit,
+) {
     val reduceMotion = rememberSystemReduceMotion()
     CompositionLocalProvider(LocalAppAccents provides accents(palette, darkTheme), LocalAppPalette provides palette,
         LocalDarkTheme provides darkTheme, LocalReduceMotion provides reduceMotion) {
         // 6.0.0: Material 3 1.5 motion scheme. "Standard" (no overshoot) everywhere: entry forms are high-frequency
         // flows, so the springy "expressive" scheme is deliberately not used.
         MaterialTheme(colorScheme = orbitColorScheme(palette, darkTheme), motionScheme = MotionScheme.standard(),
-            shapes = AppShapes, typography = PersianTypography, content = content)
+            shapes = AppShapes, typography = if (persianDigits) PersianDigitTypography else PersianTypography, content = content)
     }
 }

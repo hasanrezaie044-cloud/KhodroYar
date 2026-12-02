@@ -14,6 +14,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -27,6 +29,7 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.NotificationsNone
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.VisibilityOff
@@ -44,6 +47,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import com.khodroyar.app.core.jalali.Jalali
 import com.khodroyar.app.data.db.PersonnelEntity
 import com.khodroyar.app.data.db.ServiceEntity
@@ -186,10 +193,6 @@ fun CarManagerRoot(
         companyReportOpen && destination == AppDestination.REPORTS -> if (settings.language == AppSettings.LANGUAGE_EN) "Company service counts" else "مقایسهٔ کارکرد شرکت"
         else -> if (settings.language == AppSettings.LANGUAGE_EN) destination.englishTitle else destination.title
     }
-    val subtitle = when {
-        overlay == null && tool == null && destination == AppDestination.HOME -> todayLabel()
-        else -> ""
-    }
 
     CompositionLocalProvider(
         LocalLayoutDirection provides(if (settings.language == AppSettings.LANGUAGE_EN) LayoutDirection.Ltr else LayoutDirection.Rtl),
@@ -241,27 +244,57 @@ fun CarManagerRoot(
                         // takes max(IME, navigation), never adds both heights.
                         .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom).union(WindowInsets.ime)),
                 ) {
-                    if (!assistantOpen) AppTopBar(
-                        title = title,
-                        subtitle = subtitle,
-                        privacyMode = settings.privacyMode,
-                        showBack = overlay != null || tool != null || companyReportOpen || agentReturn,
-                        onBack = {
-                            when {
-                                keyboardVisible -> { focus.clearFocus(force = true); keyboard?.hide() }
-                                overlay is Overlay.FastEntry -> (context as? androidx.activity.ComponentActivity)?.onBackPressedDispatcher?.onBackPressed()
-                                agentReturn -> { overlay = null; tool = ToolDestination.AI_ASSISTANT; agentReturn = false }
-                                overlay != null -> overlay = null
-                                tool != null -> tool = null
-                                else -> companyReportOpen = false
+                    val goSettings = { agentReturn = false; overlay = null; tool = null; companyReportOpen = false; destination = AppDestination.SETTINGS }
+                    val goSearch = { overlay = Overlay.Search }
+                    val goNotifications = { overlay = Overlay.NotificationCenter }
+                    val onTab = overlay == null && tool == null && !companyReportOpen && !agentReturn
+                    // The service form (tab and overlays) draws its own approved 1a header: ✕, title, ⋮.
+                    val formOwnsHeader = (onTab && destination == AppDestination.SERVICES) ||
+                        overlay is Overlay.EditService || overlay is Overlay.NewServiceOn
+                    val avatar = settings.userFirstName.trim().firstOrNull()?.toString() ?: ""
+                    when {
+                        assistantOpen -> Unit
+                        formOwnsHeader -> Spacer(Modifier.statusBarsPadding())
+                        onTab && destination == AppDestination.HOME -> HomeHeader(
+                            name = settings.userFirstName.trim(), avatar = avatar, privacyMode = settings.privacyMode,
+                            attentionCount = attention.size,
+                            urgent = attention.any { it.level == com.khodroyar.app.core.analytics.AttentionLevel.URGENT },
+                            onAvatar = goSettings, onSearch = goSearch, onNotifications = goNotifications,
+                        )
+                        onTab && destination != AppDestination.SETTINGS -> TabHeader(
+                            title = title, subtitle = tabSubtitle(destination), avatar = avatar, privacyMode = settings.privacyMode,
+                            onAvatar = goSettings,
+                        ) {
+                            if (destination == AppDestination.TOOLS) {
+                                FilledTonalIconButton(onClick = goSettings, modifier = Modifier.testTag("toolbar-settings")) {
+                                    Icon(Icons.Outlined.Settings, tr("تنظیمات", "Settings"), modifier = Modifier.size(22.dp))
+                                }
                             }
-                        },
-                        onSearch = { overlay = Overlay.Search },
-                        attentionCount = attention.size,
-                        urgent = attention.any { it.level == com.khodroyar.app.core.analytics.AttentionLevel.URGENT },
-                        onNotifications = { overlay = Overlay.NotificationCenter },
-                        onSettings = { agentReturn = false; overlay = null; tool = null; companyReportOpen = false; destination = AppDestination.SETTINGS },
-                    )
+                            if (destination != AppDestination.REPORTS) IconButton(onClick = goSearch) {
+                                Icon(Icons.Outlined.Search, tr("جستجو", "Search"), modifier = Modifier.size(23.dp))
+                            }
+                        }
+                        else -> SubPageHeader(
+                            title = title,
+                            subtitle = if (overlay is Overlay.NotificationCenter) tr("${attention.size} مورد نیاز به توجه", "${attention.size} items need attention") else "",
+                            privacyMode = settings.privacyMode,
+                            onBack = {
+                                when {
+                                    keyboardVisible -> { focus.clearFocus(force = true); keyboard?.hide() }
+                                    overlay is Overlay.FastEntry -> (context as? androidx.activity.ComponentActivity)?.onBackPressedDispatcher?.onBackPressed()
+                                    agentReturn -> { overlay = null; tool = ToolDestination.AI_ASSISTANT; agentReturn = false }
+                                    overlay != null -> overlay = null
+                                    tool != null -> tool = null
+                                    companyReportOpen -> companyReportOpen = false
+                                    else -> destination = AppDestination.TOOLS
+                                }
+                            },
+                        ) {
+                            if (overlay is Overlay.NotificationCenter) IconButton(onClick = goSettings) {
+                                Icon(Icons.Outlined.Settings, tr("تنظیمات یادآورها", "Reminder settings"), modifier = Modifier.size(22.dp))
+                            }
+                        }
+                    }
                     AnimatedContent(
                         targetState = (overlay ?: tool ?: if (companyReportOpen && destination == AppDestination.REPORTS) CompanyReportRoute else destination) as Any,
                         transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
@@ -281,12 +314,14 @@ fun CarManagerRoot(
                                 initialDate = target.service.date,
                                 editing = target.service,
                                 onDone = { overlay = null },
+                                onClose = { overlay = null },
                             )
                             is Overlay.NewServiceOn -> ServiceFormScreen(
                                 repository = repository,
                                 initialDate = target.date,
                                 editing = null,
                                 onDone = { overlay = null },
+                                onClose = { overlay = null },
                             )
                             is Overlay.PersonnelDetail -> PersonnelDetailScreen(
                                 repository = repository,
@@ -368,8 +403,10 @@ fun CarManagerRoot(
                                 attention = attention,
                                 onOpenAttention = { item -> openTarget(item.target) },
                                 onOpenNotifications = { overlay = Overlay.NotificationCenter },
+                                onOpenFinance = { tool = ToolDestination.FINANCE },
+                                onOpenSettings = { destination = AppDestination.SETTINGS },
                             )
-                            AppDestination.SERVICES -> ServicesScreen(repository)
+                            AppDestination.SERVICES -> ServicesScreen(repository, onClose = { destination = AppDestination.HOME })
                             AppDestination.TOOLS -> ToolsHubScreen(
                                 activeTool = tool,
                                 attentionCount = attention.size,
@@ -415,6 +452,8 @@ fun CarManagerRoot(
                                 attention = attention,
                                 onOpenAttention = { item -> openTarget(item.target) },
                                 onOpenNotifications = { overlay = Overlay.NotificationCenter },
+                                onOpenFinance = { tool = ToolDestination.FINANCE },
+                                onOpenSettings = { destination = AppDestination.SETTINGS },
                             )
                         }
                     }
@@ -505,98 +544,202 @@ sealed interface Overlay {
     }
 }
 
+
+/* ------------------------------------------------------------------ headers */
+
+/** Round-4 avatar: the first letter of the user's name on secondary-container; opens settings/profile. */
 @Composable
-private fun todayLabel(): String {
-    val today = remember { Jalali.todayString() }
-    val weekday = remember(today) {
-        Jalali.parse(today)?.let { Jalali.weekdayName(it.year, it.month, it.day) } ?: ""
+private fun AvatarButton(letter: String, onClick: () -> Unit) {
+    val label = tr("نمایه و تنظیمات", "Profile and settings")
+    Box(
+        Modifier.size(44.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer)
+            .clickable(onClickLabel = label, role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (letter.isNotBlank()) Text(letter, color = MaterialTheme.colorScheme.onSecondaryContainer,
+            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        else Icon(Icons.Outlined.Person, null, tint = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.size(22.dp))
     }
-    return "$today  •  $weekday"
 }
 
-/* ------------------------------------------------------------------- top bar */
-
-/**
- * 6.0.0 top bar: title, then search, the notification centre (with a count) and settings.
- * The side drawer is gone — tools have their own tab — so there is no menu button any more.
- */
 @Composable
-private fun AppTopBar(
-    title: String, subtitle: String, privacyMode: Boolean, showBack: Boolean,
-    onBack: () -> Unit, onSearch: (() -> Unit)? = null,
-    attentionCount: Int = 0, urgent: Boolean = false,
-    onNotifications: () -> Unit = {}, onSettings: () -> Unit = {},
+private fun PrivacyMark(privacyMode: Boolean) {
+    if (privacyMode) Icon(Icons.Outlined.VisibilityOff, tr("حالت حریم خصوصی", "Privacy mode"),
+        tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 6.dp).size(18.dp))
+}
+
+@Composable
+private fun homeDateLabel(): String {
+    val today = remember { Jalali.todayString() }
+    return remember(today) {
+        val d = Jalali.parse(today) ?: return@remember today
+        "${Jalali.weekdayName(d.year, d.month, d.day)} ${d.day} ${Jalali.monthName(d.month)} ${d.year}"
+    }
+}
+
+@Composable
+private fun tabSubtitle(destination: AppDestination): String {
+    val today = remember { Jalali.todayString() }
+    val d = remember(today) { Jalali.parse(today) }
+    val month = d?.let { "${Jalali.monthName(it.month)} ${it.year}" } ?: ""
+    return when (destination) {
+        AppDestination.CALENDAR -> tr("همهٔ ثبت‌ها در یک جا  |  $month", "Every record in one place  |  $month")
+        AppDestination.REPORTS -> d?.let { tr("1 تا ${it.day} ${Jalali.monthName(it.month)} ${it.year}", "1–${it.day} ${Jalali.monthName(it.month)} ${it.year}") } ?: ""
+        AppDestination.TOOLS -> tr("همهٔ بخش‌های خودرویار، با خلاصهٔ زنده", "Every part of KhodroYar, with a live summary")
+        else -> ""
+    }
+}
+
+/** Board 01 header: avatar, «سلام، علی» with today's date, search and the notification centre. */
+@Composable
+private fun HomeHeader(
+    name: String, avatar: String, privacyMode: Boolean, attentionCount: Int, urgent: Boolean,
+    onAvatar: () -> Unit, onSearch: () -> Unit, onNotifications: () -> Unit,
 ) {
-    Surface(color = MaterialTheme.colorScheme.background) {
-        Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            if (showBack) IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Outlined.ArrowBack, tr("بازگشت", "Back"), modifier = Modifier.size(22.dp))
-            } else Spacer(Modifier.width(8.dp))
-            Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
-                Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            if (privacyMode) Icon(Icons.Outlined.VisibilityOff, tr("حالت حریم خصوصی", "Privacy mode"),
-                tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 4.dp).size(18.dp))
-            if (onSearch != null && !showBack) IconButton(onClick = onSearch) {
-                Icon(Icons.Outlined.Search, tr("جستجو", "Search"), modifier = Modifier.size(23.dp))
-            }
-            if (!showBack) {
-                val label = if (attentionCount > 0) tr("اعلان‌ها، $attentionCount مورد", "Notifications, $attentionCount items") else tr("اعلان‌ها", "Notifications")
-                IconButton(onClick = onNotifications, modifier = Modifier.testTag("toolbar-notifications")) {
-                    BadgedBox(badge = {
-                        if (attentionCount > 0) Badge(containerColor = if (urgent) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary,
-                            contentColor = if (urgent) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onTertiary) {
-                            Text(if (attentionCount > 9) "9+" else attentionCount.toString())
-                        }
-                    }) { Icon(Icons.Outlined.NotificationsNone, label, modifier = Modifier.size(23.dp)) }
-                }
-                IconButton(onClick = onSettings, modifier = Modifier.testTag("toolbar-settings")) {
-                    Icon(Icons.Outlined.Settings, tr("تنظیمات", "Settings"), modifier = Modifier.size(23.dp))
-                }
-            }
+    Row(
+        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).statusBarsPadding()
+            .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        AvatarButton(avatar, onAvatar)
+        Column(Modifier.weight(1f)) {
+            Text(if (name.isNotBlank()) tr("سلام، $name", "Hi, $name") else tr("سلام، خوش آمدید", "Welcome back"),
+                style = MaterialTheme.typography.titleLarge.copy(fontSize = 21.sp, lineHeight = 30.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(homeDateLabel(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        PrivacyMark(privacyMode)
+        Row {
+            IconButton(onClick = onSearch) { Icon(Icons.Outlined.Search, tr("جستجو", "Search"), modifier = Modifier.size(24.dp)) }
+            NotificationsButton(attentionCount, urgent, onNotifications)
         }
     }
 }
 
+@Composable
+private fun NotificationsButton(attentionCount: Int, urgent: Boolean, onClick: () -> Unit) {
+    val label = if (attentionCount > 0) tr("اعلان‌ها، $attentionCount مورد", "Notifications, $attentionCount items") else tr("اعلان‌ها", "Notifications")
+    IconButton(onClick = onClick, modifier = Modifier.testTag("toolbar-notifications")) {
+        BadgedBox(badge = {
+            if (attentionCount > 0) Badge(containerColor = if (urgent) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary,
+                contentColor = if (urgent) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onTertiary) {
+                Text(if (attentionCount > 9) "9+" else attentionCount.toString())
+            }
+        }) { Icon(Icons.Outlined.NotificationsNone, label, modifier = Modifier.size(24.dp)) }
+    }
+}
+
+/** Boards 06/10/12: avatar and actions on one row, then the large title and a one-line subtitle. */
+@Composable
+private fun TabHeader(
+    title: String, subtitle: String, avatar: String, privacyMode: Boolean, onAvatar: () -> Unit,
+    actions: @Composable RowScope.() -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).statusBarsPadding()
+        .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 8.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            AvatarButton(avatar, onAvatar)
+            Spacer(Modifier.weight(1f))
+            PrivacyMark(privacyMode)
+            actions()
+        }
+        LargeTitle(title, subtitle)
+    }
+}
+
+/** Sub-pages (tools, overlays, settings): tonal back button, optional actions, then the large title. */
+@Composable
+private fun SubPageHeader(
+    title: String, subtitle: String, privacyMode: Boolean, onBack: () -> Unit,
+    actions: @Composable RowScope.() -> Unit = {},
+) {
+    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).statusBarsPadding()
+        .padding(start = 12.dp, end = 8.dp, top = 4.dp, bottom = 6.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            FilledTonalIconButton(onClick = onBack, colors = IconButtonDefaults.filledTonalIconButtonColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = MaterialTheme.colorScheme.onSurface)) {
+                Icon(Icons.AutoMirrored.Outlined.ArrowBack, tr("بازگشت", "Back"), modifier = Modifier.size(22.dp))
+            }
+            Spacer(Modifier.weight(1f))
+            PrivacyMark(privacyMode)
+            actions()
+        }
+        Column(Modifier.padding(start = 4.dp)) { LargeTitle(title, subtitle, size = 28) }
+    }
+}
+
+@Composable
+private fun LargeTitle(title: String, subtitle: String, size: Int = 30) {
+    Text(title, Modifier.padding(top = 6.dp).semantics { heading() },
+        style = MaterialTheme.typography.headlineLarge.copy(fontSize = size.sp, lineHeight = (size + 12).sp),
+        fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 20.sp),
+        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
+
+/* --------------------------------------------------------------- bottom bar */
+
 /**
- * Material navigation bar with the approved 6.0.0 order. «ثبت» is the centre action: a filled
- * pill instead of an indicator, so it reads as "add", while still being a normal, labelled tab.
+ * Round-4 navigation. Light (Indigo Paper): a flat bar whose centre «+ ثبت» is a filled pill.
+ * Dark (Petrol Night): a floating pill whose centre is a cookie-shaped "+" without a label.
+ * Every item is a real, labelled, selectable tab (`nav-<NAME>`), so TalkBack and tests see the same thing.
  */
 @Composable
 private fun AppBottomBar(selected: AppDestination, onSelect: (AppDestination) -> Unit) {
-    Surface(color = MaterialTheme.colorScheme.surfaceContainerLowest, tonalElevation = 0.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))) {
-        NavigationBar(containerColor = Color.Transparent, tonalElevation = 0.dp,
-            windowInsets = WindowInsets.navigationBars, modifier = Modifier.fillMaxWidth()) {
-            AppDestination.bottomBar.forEach { item ->
-                val active = selected == item
-                val centre = item == AppDestination.SERVICES
-                val label = when {
-                    centre -> tr("ثبت", "Add")
-                    LocalLanguage.current == "en" -> item.englishTitle
-                    else -> item.title
-                }
-                NavigationBarItem(selected = active, onClick = { onSelect(item) },
-                    modifier = Modifier.testTag("nav-${item.name}"),
-                    icon = {
-                        if (centre) Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary) {
-                            Icon(Icons.Outlined.Add, null, Modifier.padding(horizontal = 14.dp, vertical = 4.dp).size(24.dp))
-                        } else Icon(if (active) item.selectedIcon else item.icon, null)
-                    },
-                    label = { Text(label, style = MaterialTheme.typography.labelSmall,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium, maxLines = 1,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center, overflow = TextOverflow.Ellipsis) },
-                    colors = NavigationBarItemDefaults.colors(
-                        indicatorColor = if (centre) Color.Transparent else MaterialTheme.colorScheme.primaryContainer,
-                        selectedIconColor = if (centre) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimaryContainer,
-                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant, unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant))
+    val dark = LocalDarkTheme.current
+    val row: @Composable (Modifier) -> Unit = { modifier ->
+        Row(modifier, verticalAlignment = if (dark) Alignment.CenterVertically else Alignment.Top) {
+            AppDestination.bottomBar.forEach { item -> NavItem(item, selected == item, dark, Modifier.weight(1f)) { onSelect(item) } }
+        }
+    }
+    if (dark) {
+        Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 14.dp, end = 14.dp, bottom = 14.dp, top = 6.dp)) {
+            Surface(shape = RoundedCornerShape(34.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, shadowElevation = 12.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                row(Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(horizontal = 6.dp))
             }
         }
+    } else {
+        Surface(color = MaterialTheme.colorScheme.surfaceContainerLowest) {
+            Column {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                row(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 4.dp, end = 4.dp, top = 10.dp, bottom = 8.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun NavItem(item: AppDestination, active: Boolean, dark: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val centre = item == AppDestination.SERVICES
+    val label = when {
+        centre -> tr("ثبت", "Add")
+        LocalLanguage.current == "en" -> item.englishTitle
+        else -> item.title
+    }
+    val colors = MaterialTheme.colorScheme
+    Column(
+        modifier.testTag("nav-${item.name}")
+            .selectable(selected = active, onClick = onClick, role = androidx.compose.ui.semantics.Role.Tab)
+            .then(if (centre && dark) Modifier.semantics { contentDescription = label } else Modifier)
+            .heightIn(min = 52.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+    ) {
+        when {
+            centre && dark -> Box(Modifier.size(54.dp).clip(com.khodroyar.app.ui.components.ExpressiveShapes.Cookie9).background(colors.primary),
+                contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Add, null, tint = colors.onPrimary, modifier = Modifier.size(28.dp)) }
+            centre -> Box(Modifier.size(width = 54.dp, height = 30.dp).clip(RoundedCornerShape(12.dp)).background(colors.primary),
+                contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Add, null, tint = colors.onPrimary, modifier = Modifier.size(24.dp)) }
+            else -> Box(Modifier.size(width = 54.dp, height = 30.dp).clip(RoundedCornerShape(15.dp))
+                .background(if (active) colors.primaryContainer else Color.Transparent), contentAlignment = Alignment.Center) {
+                Icon(if (active) item.selectedIcon else item.icon, null, modifier = Modifier.size(24.dp),
+                    tint = if (active) colors.onPrimaryContainer else colors.onSurfaceVariant)
+            }
+        }
+        if (!(centre && dark)) Text(label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium, color = if (active) colors.onSurface else colors.onSurfaceVariant,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }
 }
 

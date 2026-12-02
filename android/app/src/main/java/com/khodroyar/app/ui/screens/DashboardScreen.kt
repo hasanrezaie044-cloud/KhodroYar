@@ -1,9 +1,9 @@
 package com.khodroyar.app.ui.screens
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -12,28 +12,40 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.khodroyar.app.core.analytics.Analytics
+import com.khodroyar.app.core.analytics.AttentionItem
+import com.khodroyar.app.core.analytics.AttentionKind
+import com.khodroyar.app.core.analytics.AttentionLevel
 import com.khodroyar.app.core.analytics.DailyTrends
 import com.khodroyar.app.core.analytics.HomeGoalLine
 import com.khodroyar.app.core.finance.MaintenanceType
-import com.khodroyar.app.data.repo.EntryReceipt
 import com.khodroyar.app.core.holidays.IranHolidays
 import com.khodroyar.app.core.jalali.Jalali
 import com.khodroyar.app.data.db.PersonnelEntity
 import com.khodroyar.app.data.db.ServiceTotals
 import com.khodroyar.app.data.prefs.AppSettings
 import com.khodroyar.app.data.repo.AppRepository
+import com.khodroyar.app.data.repo.EntryReceipt
+import com.khodroyar.app.notifications.TrafficCheckWorker
+import com.khodroyar.app.traffic.TrafficRepository
 import com.khodroyar.app.ui.components.*
 import com.khodroyar.app.ui.theme.AppDimens
+import com.khodroyar.app.ui.theme.appAccents
 import com.khodroyar.app.ui.theme.heroBrush
 
-/** A daily overview. Yearly totals and recent records live in Reports. */
+/**
+ * 6.0.0 round-4 home (board 01): vehicle chips, the monthly-income hero with a wavy goal line and
+ * three mini tiles, «نیاز به توجه», the 2×2 KPI grid, then shortcuts, the trend and personnel.
+ * Yearly totals and recent records live in Reports.
+ */
 @Composable
 fun DashboardScreen(
     repository: AppRepository,
@@ -52,9 +64,11 @@ fun DashboardScreen(
     onRecordMaintenance: (MaintenanceType) -> Unit = {},
     onOpenMaintenance: () -> Unit = {},
     onOpenFuel: () -> Unit = {},
-    attention: List<com.khodroyar.app.core.analytics.AttentionItem> = emptyList(),
-    onOpenAttention: (com.khodroyar.app.core.analytics.AttentionItem) -> Unit = {},
+    attention: List<AttentionItem> = emptyList(),
+    onOpenAttention: (AttentionItem) -> Unit = {},
     onOpenNotifications: () -> Unit = {},
+    onOpenFinance: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
 ) {
     val today = remember { Jalali.todayString() }
     val ymd = remember(today) { Jalali.parse(today) ?: Jalali.today() }
@@ -62,180 +76,320 @@ fun DashboardScreen(
         repository.insights.trendDays(Jalali.format(ymd.year - 3, 1, 1), Jalali.format(ymd.year, 12, Jalali.monthLength(ymd.year, 12)))
     }.collectAsState(initial = emptyList())
     val personnel by repository.personnel().collectAsState(initial = emptyList())
-    val todaySummary by remember(today) { repository.serviceTotals(today) }.collectAsState(initial = ServiceTotals())
     val holidayTitle = remember(today) { IranHolidays.titleFor(today) }
     val monthPrefix = remember(ymd) { "${ymd.year}/${ymd.month.toString().padStart(2, '0')}" }
     val monthSummary by remember(monthPrefix) { repository.serviceTotals(monthPrefix) }.collectAsState(initial = ServiceTotals())
     val monthFuel by remember(monthPrefix) { repository.fuelCost(monthPrefix) }.collectAsState(initial = 0.0)
+    val monthLiters by remember(monthPrefix) { repository.fuelLiters(monthPrefix) }.collectAsState(initial = 0.0)
     val monthMaintenance by remember(monthPrefix) { repository.maintenanceCost(monthPrefix) }.collectAsState(initial = 0.0)
-
-    // 5.9.0: the monthly target is drawn as a dashed line in the trend chart, not a card.
+    val monthPurchases by remember(monthPrefix) { repository.personalExpenseTotal(monthPrefix) }.collectAsState(initial = 0.0)
+    val monthPersonalIncome by remember(monthPrefix) { repository.personalIncomeTotal(monthPrefix) }.collectAsState(initial = 0.0)
+    val loans by remember { repository.loans() }.collectAsState(initial = emptyList())
+    val schedules = remember(loans) { loans.map { repository.loanSummary(it).schedule } }
+    val monthInstallments = remember(schedules, monthPrefix) { schedules.flatten().filter { it.dueDate.startsWith(monthPrefix) } }
+    val installmentsDue = monthInstallments.sumOf { it.amount }
+    val paidCount = remember(schedules) { schedules.sumOf { s -> s.count { it.paid } } }
+    val totalCount = remember(schedules) { schedules.sumOf { it.size } }
+    val workDays = remember(dailyTrendRows, monthPrefix) { dailyTrendRows.count { it.date.startsWith(monthPrefix) && it.count > 0 } }
+    // Same definition as «تراز این ماه» in Finance: income minus vehicle costs, purchases and instalments due.
+    val balance = monthSummary.totalIncome + monthPersonalIncome - (monthFuel + monthMaintenance + monthPurchases + installmentsDue)
+    val monthName = Jalali.monthName(ymd.month)
     val goal = settings.monthlyIncomeGoal
+    var vehicleDialog by rememberSaveable { mutableStateOf(false) }
 
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.testTag("dashboard-list"),
-            contentPadding = PaddingValues(
-                start = AppDimens.screenPadding,
-                end = AppDimens.screenPadding,
-                top = AppDimens.gutter,
-                bottom = 28.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(AppDimens.sectionSpacing),
+            contentPadding = PaddingValues(start = AppDimens.screenPadding, end = AppDimens.screenPadding, top = 2.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-        item {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(if (settings.displayName.isNotBlank()) "سلام، ${settings.displayName}" else tr("سلام، خوش آمدید", "Welcome back"),
-                        style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
-                IconBadge(Icons.Outlined.WbSunny, tint = MaterialTheme.colorScheme.tertiary, size = 44.dp)
+            item(key = "home-chips") {
+                VehicleChips(settings, onEditVehicle = { vehicleDialog = true }, onOdometer = onOpenMaintenance)
             }
-        }
-        item {
-            // 6.0.0: hero text follows the flat hero — petrol-muted in dark (A), indigo-muted in light (B).
-            val darkHero = MaterialTheme.colorScheme.background.luminance() < 0.5f
-            val heroMuted = if (darkHero) Color(0xFF9DCFC6) else Color(0xFFC9CBF4)
-            val heroWarm = if (darkHero) Color(0xFFF2C47F) else Color(0xFFFFD6B1)
-            GradientCard(brush = heroBrush(), contentPadding = 18.dp) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(tr("درآمد امروز", "Today's income"), color = heroMuted, style = MaterialTheme.typography.labelLarge)
-                        if (!settings.privacyMode) Text(today, color = heroMuted, style = MaterialTheme.typography.labelSmall)
+            item(key = "home-hero") {
+                MonthHero(
+                    monthName = monthName, totals = monthSummary, workDays = workDays, goal = goal,
+                    privacy = settings.privacyMode, onTogglePrivacy = onTogglePrivacy, onSetGoal = onOpenSettings,
+                    holidayTitle = holidayTitle,
+                )
+            }
+            if (attention.isNotEmpty()) item(key = "home-attention") {
+                AttentionCard(attention, onOpenAttention, onOpenNotifications)
+            }
+            item(key = "home-grid") {
+                val costPerKm = com.khodroyar.app.core.analytics.CostPerKm.of(monthFuel, monthMaintenance, monthSummary.totalKm)
+                val trafficLevel = remember(settings.trafficLastLevels) {
+                    TrafficCheckWorker.parseLevels(settings.trafficLastLevels)[TrafficRepository.CORRIDORS.first().id]
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        KpiTile(tr("سوخت", "Fuel") + " " + monthName, amount(monthFuel),
+                            listOfNotNull("${money(monthLiters)} " + tr("لیتر", "L"),
+                                costPerKm?.let { amount(it) + " " + tr("تومان/کم", "T/km") }).joinToString("  |  "),
+                            Icons.Outlined.LocalGasStation, Modifier.weight(1f).fillMaxHeight().testTag("home-cost-per-km"),
+                            tone = Tone.PRIMARY, shape = ExpressiveShapes.Cookie9, onClick = onOpenFuel)
+                        KpiTile(tr("اقساط", "Instalments") + " " + monthName, amount(installmentsDue),
+                            tr("${money(monthInstallments.size)} قسط  |  ${money(paidCount)} از ${money(totalCount)} پرداخت",
+                                "${monthInstallments.size} due  |  $paidCount of $totalCount paid"),
+                            Icons.Outlined.Payments, Modifier.weight(1f).fillMaxHeight(), tone = Tone.SECONDARY,
+                            shape = ExpressiveShapes.Clover, onClick = onOpenFinance)
                     }
-                    PrivacyToggle(enabled = settings.privacyMode, onToggle = onTogglePrivacy)
-                }
-                Spacer(Modifier.height(12.dp))
-                Text(amount(todaySummary.totalIncome), modifier = Modifier.testTag("today-income"), color = Color.White, style = MaterialTheme.typography.displaySmall,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(tr("تومان", "Toman"), color = heroMuted, style = MaterialTheme.typography.labelMedium)
-                holidayTitle?.takeIf { !settings.privacyMode }?.let {
-                    Spacer(Modifier.height(8.dp))
-                    Text("تعطیل رسمی: $it", color = heroWarm, style = MaterialTheme.typography.bodySmall, maxLines = 2)
-                }
-                HorizontalDivider(Modifier.padding(vertical = 12.dp), color = Color.White.copy(alpha = 0.13f))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    HeroStat(tr("سرویس", "Trips"), money(todaySummary.count), Modifier.weight(1f), Icons.Outlined.Route)
-                    HeroStat(tr("کیلومتر", "Kilometres"), money(todaySummary.totalKm), Modifier.weight(1f), Icons.Outlined.Speed)
-                    HeroStat(tr("ساعت کار", "Hours"), Analytics.formatHours(todaySummary.totalHours), Modifier.weight(1f), Icons.Outlined.Schedule)
-                }
-            }
-        }
-        item {
-            // 6.0.0: five quick actions — one primary next step, four shortcuts.
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(onClick = onAddService, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("home-quick-add"), shape = RoundedCornerShape(20.dp),
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)) {
-                    Icon(Icons.Outlined.Bolt, null, Modifier.size(24.dp))
-                    Spacer(Modifier.width(12.dp)); Text(tr("ثبت سریع", "Quick add"), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                    Icon(Icons.Outlined.Add, null)
-                }
-                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    DashboardAction(tr("سوخت", "Fuel"), Icons.Outlined.LocalGasStation, Modifier.weight(1f).fillMaxHeight(), onOpenFuel)
-                    DashboardAction(tr("تعمیرات", "Repairs"), Icons.Outlined.Build, Modifier.weight(1f).fillMaxHeight(), onOpenMaintenance)
-                    DashboardAction(tr("دستیار هوشمند", "Assistant"), Icons.Outlined.AutoAwesome, Modifier.weight(1f).fillMaxHeight(), onOpenAssistant)
-                    DashboardAction(tr("ترافیک مسیر", "Traffic"), Icons.Outlined.DirectionsCar, Modifier.weight(1f).fillMaxHeight(), onOpenTraffic)
+                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        val negative = balance < 0
+                        KpiTile(tr("تراز ماه", "Month balance"),
+                            if (negative) "\u200E\u2212" + amount(-balance) else amount(balance),
+                            tr("درآمد منهای هزینه و اقساط", "Income minus costs and instalments"),
+                            if (negative) Icons.Outlined.TrendingDown else Icons.Outlined.TrendingUp,
+                            Modifier.weight(1f).fillMaxHeight(), tone = if (negative) Tone.ERROR else Tone.POSITIVE,
+                            shape = ExpressiveShapes.Cookie4,
+                            valueColor = if (negative) appAccents.negative else MaterialTheme.colorScheme.onSurface, onClick = onOpenFinance)
+                        KpiTile(tr("ترافیک", "Traffic"), trafficLabel(trafficLevel),
+                            if (trafficLevel == null) tr("برای بررسی مسیر لمس کنید", "Tap to check the route") else tr("مبارکه ← اصفهان", "Mobarakeh → Isfahan"),
+                            Icons.Outlined.Traffic, Modifier.weight(1f).fillMaxHeight(),
+                            tone = when (trafficLevel) { "HEAVY" -> Tone.ERROR; "MODERATE" -> Tone.WARNING; else -> Tone.POSITIVE },
+                            shape = ExpressiveShapes.Sunny, onClick = onOpenTraffic)
+                    }
                 }
             }
-        }
-        if (attention.isNotEmpty()) item(key = "home-attention") {
-            AttentionCard(attention, onOpenAttention, onOpenNotifications)
-        }
-        item(key = "home-month") {
-            MonthKpiCard(
-                income = monthSummary.totalIncome, km = monthSummary.totalKm,
-                vehicleCost = monthFuel + monthMaintenance,
-                costPerKm = com.khodroyar.app.core.analytics.CostPerKm.of(monthFuel, monthMaintenance, monthSummary.totalKm),
-                monthLabel = Jalali.monthName(ymd.month),
-            )
-        }
-        recentEntry?.let { entry -> item { RecentQuickEntryCard(entry, onEditQuick, onUndoQuick) } }
-        if (!settings.privacyMode) {
-            item {
-                TrendSection(dailyRows = dailyTrendRows, today = today, onOpenReports = onOpenReports, monthlyGoal = goal)
+            item(key = "home-shortcuts") {
+                Shortcuts(onAddService, onOpenMaintenance, onOpenAssistant, onOpenCalendar)
             }
-        }
-
-        if (personnel.isNotEmpty()) {
-            item {
-                PersonnelBooklets(personnel, onOpen = onOpenPersonnel, onEdit = onEditPersonnel)
+            recentEntry?.let { entry -> item(key = "home-recent") { RecentQuickEntryCard(entry, onEditQuick, onUndoQuick) } }
+            if (!settings.privacyMode) {
+                item(key = "home-trend") {
+                    TrendSection(dailyRows = dailyTrendRows, today = today, onOpenReports = onOpenReports, monthlyGoal = goal)
+                }
             }
+            if (personnel.isNotEmpty()) {
+                item(key = "home-personnel") { PersonnelBooklets(personnel, onOpen = onOpenPersonnel, onEdit = onEditPersonnel) }
+            }
+            item { Spacer(Modifier.height(1.dp).testTag("dashboard-end")) }
         }
-        item { Spacer(Modifier.height(1.dp).testTag("dashboard-end")) }
-        }
+    }
+    if (vehicleDialog) VehicleDialog(settings, onDismiss = { vehicleDialog = false }) { name, plate ->
+        repository.updateSettings { it.copy(vehicleName = name, vehiclePlate = plate) }
+        vehicleDialog = false
     }
 }
 
-/* ------------------------------------------------------------ privacy toggle */
+@Composable
+private fun trafficLabel(level: String?): String = when (level) {
+    "HEAVY" -> tr("سنگین", "Heavy")
+    "MODERATE" -> tr("نیمه‌سنگین", "Moderate")
+    "SMOOTH" -> tr("روان", "Smooth")
+    else -> tr("بررسی مسیر", "Check route")
+}
+
+/* ------------------------------------------------------------- vehicle chips */
 
 @Composable
-private fun PrivacyToggle(enabled: Boolean, onToggle: () -> Unit) {
-    Surface(shape = RoundedCornerShape(12.dp), color = Color.White.copy(alpha = 0.10f)) {
-        IconButton(onClick = onToggle) {
-            Icon(if (enabled) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                if (enabled) tr("نمایش مبالغ", "Show amounts") else tr("پنهان کردن مبالغ", "Hide amounts"), tint = Color.White, modifier = Modifier.size(21.dp))
+private fun VehicleChips(settings: AppSettings, onEditVehicle: () -> Unit, onOdometer: () -> Unit) {
+    val name = settings.vehicleName.ifBlank { tr("خودروی من", "My car") }
+    val plate = parsePlate(settings.vehiclePlate)
+    Row(Modifier.fillMaxWidth().testTag("home-vehicle-chips"), horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        InfoChip(onClick = onEditVehicle, contentDescription = tr("خودرو: $name؛ ویرایش نام و پلاک", "Vehicle: $name; edit name and plate")) {
+            Icon(Icons.Outlined.DirectionsCar, null, Modifier.size(18.dp))
+            Text(name, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 96.dp))
+            Icon(Icons.Outlined.ExpandMore, null, Modifier.size(16.dp))
+        }
+        if (plate != null) InfoChip(onClick = onEditVehicle, contentDescription = tr("پلاک ${settings.vehiclePlate}", "Plate ${settings.vehiclePlate}")) {
+            IranPlate(plate[0], plate[1], plate[2], plate[3])
+        }
+        if (settings.vehicleCurrentKm > 0) InfoChip(onClick = onOdometer,
+            contentDescription = tr("کیلومترشمار ${money(settings.vehicleCurrentKm)} کیلومتر", "Odometer ${money(settings.vehicleCurrentKm)} km")) {
+            Icon(Icons.Outlined.Speed, null, Modifier.size(18.dp))
+            Text(money(settings.vehicleCurrentKm) + " " + tr("کم", "km"), style = MaterialTheme.typography.labelLarge, maxLines = 1)
         }
     }
 }
 
 @Composable
-private fun DashboardAction(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, modifier: Modifier, onClick: () -> Unit) {
-    Surface(onClick = onClick, modifier = modifier, color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        shape = RoundedCornerShape(18.dp), border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))) {
-        Column(Modifier.heightIn(min = 76.dp).padding(horizontal = 6.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            IconBadge(icon, size = 34.dp)
-            Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-        }
-    }
+private fun VehicleDialog(settings: AppSettings, onDismiss: () -> Unit, onSave: (String, String) -> Unit) {
+    var name by rememberSaveable { mutableStateOf(settings.vehicleName) }
+    var plate by rememberSaveable { mutableStateOf(settings.vehiclePlate) }
+    val plateOk = plate.isBlank() || parsePlate(plate) != null
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { ShapeIcon(Icons.Outlined.DirectionsCar, shape = ExpressiveShapes.Cookie9, size = 44.dp) },
+        title = { Text(tr("خودروی شما", "Your vehicle")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(name, { name = it.take(24) }, label = { Text(tr("نام خودرو", "Vehicle name")) },
+                    placeholder = { Text(tr("مثلاً تارا", "e.g. Tara")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(plate, { plate = it.take(16) }, label = { Text(tr("پلاک", "Plate")) },
+                    placeholder = { Text("24 ص 358 11") }, singleLine = true, isError = !plateOk,
+                    supportingText = { Text(if (plateOk) tr("دو رقم، حرف، سه رقم، کد استان", "Two digits, letter, three digits, region")
+                        else tr("قالب پلاک درست نیست", "Plate format is not valid")) },
+                    modifier = Modifier.fillMaxWidth())
+                Text(tr("فقط روی همین گوشی ذخیره می‌شود و در پشتیبان رمزنگاری‌شده می‌آید.", "Stored on this phone only and included in the encrypted backup."),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = { TextButton(enabled = plateOk, onClick = { onSave(name.trim(), plate.trim()) }) { Text(tr("ذخیره", "Save")) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("انصراف", "Cancel")) } },
+    )
 }
 
-/** «نیاز به توجه»: the three most pressing items of the notification centre. */
+/* ---------------------------------------------------------------- month hero */
+
 @Composable
-private fun AttentionCard(
-    items: List<com.khodroyar.app.core.analytics.AttentionItem>,
-    onOpen: (com.khodroyar.app.core.analytics.AttentionItem) -> Unit,
-    onAll: () -> Unit,
+private fun MonthHero(
+    monthName: String, totals: ServiceTotals, workDays: Int, goal: Double, privacy: Boolean,
+    onTogglePrivacy: () -> Unit, onSetGoal: () -> Unit, holidayTitle: String?,
 ) {
-    SurfaceCard(modifier = Modifier.testTag("home-attention-card"), contentPadding = 14.dp) {
+    val hero = heroColors()
+    GradientCard(brush = heroBrush(), contentPadding = 18.dp, modifier = Modifier.testTag("home-hero")) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(tr("درآمد سرویس‌های $monthName", "$monthName trip income"), Modifier.weight(1f), color = hero.muted,
+                style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Surface(shape = RoundedCornerShape(50), color = hero.accent.copy(alpha = 0.14f), contentColor = hero.accent) {
+                Text(tr("${money(totals.count)} سرویس", "${totals.count} trips"), Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                    style = MaterialTheme.typography.labelMedium, maxLines = 1)
+            }
+            IconButton(onClick = onTogglePrivacy, modifier = Modifier.size(36.dp)) {
+                Icon(if (privacy) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                    if (privacy) tr("نمایش مبالغ", "Show amounts") else tr("پنهان کردن مبالغ", "Hide amounts"),
+                    tint = hero.muted, modifier = Modifier.size(20.dp))
+            }
+        }
+        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 2.dp)) {
+            Text(amount(totals.totalIncome), Modifier.testTag("month-income"), color = hero.text,
+                style = MaterialTheme.typography.displaySmall.copy(fontSize = 36.sp, lineHeight = 46.sp),
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(tr("تومان", "Toman"), color = hero.muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = 6.dp))
+        }
+        if (goal > 0) {
+            val progress = (totals.totalIncome / goal).toFloat()
+            val percent = (progress * 100).toInt().coerceAtLeast(0)
+            val remaining = (goal - totals.totalIncome).coerceAtLeast(0.0)
+            Spacer(Modifier.height(10.dp))
+            WavyProgress(progress, color = hero.accent, track = hero.track,
+                contentDescription = tr("$percent درصد هدف ماه", "$percent percent of the monthly target"))
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                Text(tr("${money(percent)}٪ هدف ماه", "$percent% of target"), color = hero.muted, style = MaterialTheme.typography.labelSmall)
+                Spacer(Modifier.weight(1f))
+                Text(when {
+                    privacy -> ""
+                    remaining <= 0.0 -> tr("هدف ماه محقق شد", "Target reached")
+                    else -> tr("${millions(remaining)} میلیون مانده", "${millions(remaining)}M to go")
+                }, color = hero.muted, style = MaterialTheme.typography.labelSmall)
+            }
+        } else {
+            TextButton(onClick = onSetGoal, contentPadding = PaddingValues(0.dp), modifier = Modifier.heightIn(min = 36.dp)) {
+                Icon(Icons.Outlined.Flag, null, Modifier.size(16.dp), tint = hero.accent)
+                Spacer(Modifier.width(6.dp))
+                Text(tr("تعیین هدف درآمد ماهانه", "Set a monthly income target"), color = hero.accent, style = MaterialTheme.typography.labelLarge)
+            }
+        }
+        holidayTitle?.takeIf { !privacy }?.let {
+            Text(tr("تعطیل رسمی: $it", "Public holiday: $it"), color = Color(0xFFFFD6B1), style = MaterialTheme.typography.bodySmall,
+                maxLines = 2, modifier = Modifier.padding(top = 6.dp))
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp).height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HeroMini(tr("کیلومتر", "Kilometres"), money(totals.totalKm), Icons.Outlined.Route, Modifier.weight(1f).fillMaxHeight())
+            HeroMini(tr("ساعت", "Hours"), Analytics.formatHours(totals.totalHours), Icons.Outlined.Schedule, Modifier.weight(1f).fillMaxHeight())
+            HeroMini(tr("روز کاری", "Work days"), money(workDays), Icons.Outlined.EventAvailable, Modifier.weight(1f).fillMaxHeight())
+        }
+    }
+}
+
+private fun millions(value: Double): String {
+    val m = Math.round(value / 100_000.0) / 10.0
+    return if (m == Math.floor(m)) m.toLong().toString() else m.toString()
+}
+
+@Composable
+private fun HeroMini(label: String, value: String, icon: ImageVector, modifier: Modifier) {
+    val hero = heroColors()
+    Surface(modifier, shape = RoundedCornerShape(16.dp), color = hero.tile) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Icon(icon, null, Modifier.size(14.dp), tint = hero.muted)
+                Text(label, color = hero.muted, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Text(value, color = hero.text, style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp), fontWeight = FontWeight.Bold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/* ---------------------------------------------------------- needs attention */
+
+/** «نیاز به توجه»: the three most pressing items of the notification centre, with a direct action. */
+@Composable
+private fun AttentionCard(items: List<AttentionItem>, onOpen: (AttentionItem) -> Unit, onAll: () -> Unit) {
+    PaperCard(modifier = Modifier.testTag("home-attention-card"), contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 4.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(tr("نیاز به توجه", "Needs attention"), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            TextButton(onClick = onAll) { Text(tr("همه", "All") + " (${items.size})") }
+            TextButton(onClick = onAll) { Text(tr("همه", "All") + if (items.size > 3) " (${money(items.size)})" else "") }
         }
-        Spacer(Modifier.height(4.dp))
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items.take(3).forEach { item -> AttentionRow(item) { onOpen(item) } }
-        }
-    }
-}
-
-/** This month at a glance, including the running cost per kilometre (fuel + maintenance ÷ km). */
-@Composable
-private fun MonthKpiCard(income: Long, km: Double, vehicleCost: Double, costPerKm: Double?, monthLabel: String) {
-    SurfaceCard(modifier = Modifier.testTag("home-month-card"), contentPadding = 14.dp) {
-        Text(tr("این ماه", "This month") + "، $monthLabel", style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(10.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            KpiCell(tr("درآمد سرویس", "Trip income"), amount(income), Modifier.weight(1f), com.khodroyar.app.ui.theme.appAccents.positive)
-            KpiCell(tr("هزینهٔ خودرو", "Vehicle cost"), amount(vehicleCost), Modifier.weight(1f), com.khodroyar.app.ui.theme.appAccents.negative)
-        }
-        Spacer(Modifier.height(10.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            KpiCell(tr("کیلومتر", "Kilometres"), money(km), Modifier.weight(1f), MaterialTheme.colorScheme.onSurface)
-            KpiCell(tr("هزینهٔ هر کیلومتر", "Cost per km"), costPerKm?.let { amount(it) } ?: "—", Modifier.weight(1f).testTag("home-cost-per-km"),
-                MaterialTheme.colorScheme.onSurface)
+        items.take(3).forEachIndexed { index, item ->
+            if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            HomeAttentionRow(item) { onOpen(item) }
         }
     }
 }
 
 @Composable
-private fun KpiCell(label: String, value: String, modifier: Modifier, color: Color) {
-    Surface(modifier, shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
-                overflow = TextOverflow.Ellipsis)
-            Text(value, style = MaterialTheme.typography.titleSmall, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+private fun HomeAttentionRow(item: AttentionItem, onClick: () -> Unit) {
+    val urgent = item.level == AttentionLevel.URGENT
+    val tone = when {
+        urgent -> Tone.ERROR
+        item.kind == AttentionKind.INSTALLMENT -> Tone.SECONDARY
+        item.kind == AttentionKind.BACKUP -> Tone.PRIMARY
+        else -> Tone.WARNING
+    }
+    Surface(onClick = onClick, color = Color.Transparent, modifier = Modifier.fillMaxWidth().testTag("attention-${item.id}")) {
+        Row(Modifier.heightIn(min = 64.dp).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ShapeIcon(item.kind.icon, tone = tone, shape = ExpressiveShapes.Cookie6, size = 42.dp)
+            Column(Modifier.weight(1f)) {
+                Text(item.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(item.body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            // Colour is never the only signal: the state or the next action is always written.
+            when {
+                urgent && (item.days ?: 0) < 0 || urgent && item.kind == AttentionKind.MAINTENANCE ->
+                    TonePill(tr("گذشته", "Overdue"), tone = Tone.ERROR, icon = Icons.Outlined.Error)
+                item.kind == AttentionKind.DOCUMENT -> OutlinedButton(onClick = onClick, modifier = Modifier.heightIn(min = 36.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp)) { Text(tr("تمدید", "Renew")) }
+                item.kind == AttentionKind.INSTALLMENT -> FilledTonalButton(onClick = onClick, modifier = Modifier.heightIn(min = 36.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp)) { Text(tr("پرداخت", "Pay")) }
+                item.kind == AttentionKind.BACKUP -> FilledTonalButton(onClick = onClick, modifier = Modifier.heightIn(min = 36.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp)) { Text(tr("پشتیبان", "Back up")) }
+                else -> TonePill(tr("به‌زودی", "Soon"), tone = Tone.WARNING)
+            }
+        }
+    }
+}
+
+/* ----------------------------------------------------------------- shortcuts */
+
+@Composable
+private fun Shortcuts(onQuickAdd: () -> Unit, onMaintenance: () -> Unit, onAssistant: () -> Unit, onCalendar: () -> Unit) {
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Shortcut(tr("ثبت سریع", "Quick add"), Icons.Outlined.Bolt, Tone.PRIMARY, ExpressiveShapes.Cookie9,
+            Modifier.weight(1f).fillMaxHeight().testTag("home-quick-add"), onQuickAdd)
+        Shortcut(tr("تعمیرات", "Repairs"), Icons.Outlined.Build, Tone.WARNING, ExpressiveShapes.Clover, Modifier.weight(1f).fillMaxHeight(), onMaintenance)
+        Shortcut(tr("دستیار هوشمند", "Assistant"), Icons.Outlined.AutoAwesome, Tone.SECONDARY, ExpressiveShapes.Sunny,
+            Modifier.weight(1f).fillMaxHeight(), onAssistant)
+        Shortcut(tr("تقویم", "Calendar"), Icons.Outlined.CalendarMonth, Tone.POSITIVE, ExpressiveShapes.Cookie6, Modifier.weight(1f).fillMaxHeight(), onCalendar)
+    }
+}
+
+@Composable
+private fun Shortcut(label: String, icon: ImageVector, tone: Tone, shape: androidx.compose.ui.graphics.Shape, modifier: Modifier, onClick: () -> Unit) {
+    val dark = com.khodroyar.app.ui.theme.LocalDarkTheme.current
+    Surface(onClick = onClick, modifier = modifier, shape = RoundedCornerShape(if (dark) 18.dp else 14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = if (dark) null else androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+        Column(Modifier.heightIn(min = 84.dp).padding(horizontal = 4.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            ShapeIcon(icon, tone = tone, shape = shape, size = 38.dp)
+            Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
         }
     }
 }
@@ -262,7 +416,7 @@ private fun TrendSection(
     )
     val metricLabels = mapOf(TrendMetric.INCOME to tr("درآمد", "Income"), TrendMetric.KM to tr("کیلومتر", "Distance"),
         TrendMetric.HOURS to tr("ساعت", "Hours"), TrendMetric.COUNT to tr("تعداد", "Trips"))
-    SurfaceCard(modifier = Modifier.testTag("home-trend")) {
+    PaperCard(modifier = Modifier.testTag("home-trend")) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(tr("روند عملکرد", "Performance"), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             TextButton(onClick = onOpenReports) { Text(tr("گزارش", "Reports")) }

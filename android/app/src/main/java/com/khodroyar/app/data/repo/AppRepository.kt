@@ -1223,6 +1223,8 @@ class AppRepository(context: Context) {
             language = str("language"),
             userFirstName = str("userFirstName"),
             userLastName = str("userLastName"),
+            vehicleName = str("vehicleName"),
+            vehiclePlate = str("vehiclePlate"),
             vehicleCurrentKm = dbl("vehicleCurrentKm"),
             isRental = bool("isRental"),
             beltCurrentKm = dbl("beltCurrentKm"),

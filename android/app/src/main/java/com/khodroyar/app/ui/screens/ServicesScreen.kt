@@ -18,11 +18,12 @@ import com.khodroyar.app.data.repo.AppRepository
  * tap a service) and in Reports, both of which open the same full-screen form.
  */
 @Composable
-fun ServicesScreen(repository: AppRepository) {
+fun ServicesScreen(repository: AppRepository, onClose: (() -> Unit)? = null) {
     ServiceFormScreen(
         repository = repository,
         initialDate = Jalali.todayString(),
         editing = null,
         onDone = null,
+        onClose = onClose,
     )
 }

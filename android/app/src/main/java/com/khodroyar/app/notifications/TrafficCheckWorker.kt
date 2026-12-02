@@ -65,7 +65,7 @@ class TrafficCheckWorker(context: Context, params: WorkerParameters) : Coroutine
         }
     }
 
-    private companion object {
+    internal companion object {
         fun parseLevels(json: String): Map<String, String> = runCatching {
             val o = JSONObject(json)
             o.keys().asSequence().associateWith { o.getString(it) }

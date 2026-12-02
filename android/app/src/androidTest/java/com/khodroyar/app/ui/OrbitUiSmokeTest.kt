@@ -190,7 +190,8 @@ class OrbitUiSmokeTest {
         compose.onNodeWithTag("report-list").performScrollToNode(hasText("ترکیب مالی بازه"))
         compose.onNodeWithText("ترکیب مالی بازه").assertIsDisplayed()
         shot("06-report-donut")
-        // 6.0.0: settings opens from the top bar; tools have their own tab (the drawer is gone).
+        // 6.0.0 round 4: settings opens from the Tools tab header (board 12) and from the avatar.
+        compose.onNodeWithTag("nav-TOOLS").performClick()
         compose.onNodeWithTag("toolbar-settings").performClick()
         compose.onNodeWithText("ظاهر برنامه").assertIsDisplayed()
         compose.onNodeWithTag("nav-TOOLS").assertIsSelected()

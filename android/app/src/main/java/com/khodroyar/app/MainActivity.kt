@@ -69,7 +69,7 @@ class MainActivity : FragmentActivity() {
             // process death and can be changed independently.
             val palette = AppPalette.fromWire(settings.themeColor)
 
-            CarManagerTheme(darkTheme = darkTheme, palette = palette) {
+            CarManagerTheme(darkTheme = darkTheme, palette = palette, persianDigits = settings.language != AppSettings.LANGUAGE_EN) {
                 // Stable accessibility IDs also let external UI tests exercise the
                 // actual R8 APK without loading/reflection into optimised app code.
                 Box(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
