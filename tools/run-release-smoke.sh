@@ -54,6 +54,45 @@ if adb shell pm path com.farsitel.bazaar | grep -q '^package:'; then
   echo "::error::Refusing to replace an existing Bazaar installation"; exit 1
 fi
 adb install --no-incremental -r "$STORE_APK"
+# ---- 5.9.2: upgrade over the real signed 5.9.1 (versionCode 84) -------------------------
+# Same signing key, data kept (firstInstallTime unchanged), launches without a crash.
+UPGRADE_DIR="${UPGRADE_BASE_DIR:-}"
+BASE_APK=""
+if [ -n "$UPGRADE_DIR" ] && [ -d "$UPGRADE_DIR" ]; then
+  while IFS= read -r candidate; do
+    if "$AAPT" dump badging "$candidate" 2>/dev/null | grep -q "^package: name='com.khodroyar.app' versionCode='84'"; then BASE_APK="$candidate"; break; fi
+  done < <(find "$UPGRADE_DIR" -name '*.apk' -type f | sort)
+fi
+if [ -z "$BASE_APK" ]; then
+  echo "::warning title=Upgrade-over-5.9.1 check skipped::The signed 5.9.1 artifact was not available (expired or not downloaded); only fresh install is verified in this run."
+else
+  BASE_CERT=$("$APKSIGNER" verify --print-certs "$BASE_APK" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+  NEW_CERT=$("$APKSIGNER" verify --print-certs "$APK" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+  test "$BASE_CERT" = "$NEW_CERT" || { echo "::error::5.9.1 and the candidate are signed with different keys; an in-place update would fail"; exit 1; }
+  if adb shell pm path com.khodroyar.app | grep -q '^package:'; then adb uninstall com.khodroyar.app; fi
+  adb install --no-incremental "$BASE_APK"
+  timeout --signal=TERM --kill-after=10s 60s adb shell am start -W -n com.khodroyar.app/.MainActivity > "$EVIDENCE/upgrade-base-launch.txt" 2>&1 || true
+  sleep 6
+  adb shell am force-stop com.khodroyar.app
+  FIRST_BEFORE=$(adb shell dumpsys package com.khodroyar.app | tr -d '\r' | sed -n 's/^ *firstInstallTime=//p' | head -1)
+  adb logcat -c
+  adb install --no-incremental -r "$APK" | tee "$EVIDENCE/upgrade-install.txt"
+  grep -q '^Success' "$EVIDENCE/upgrade-install.txt" || { echo "::error::Installing the candidate over 5.9.1 failed"; exit 1; }
+  DUMP=$(adb shell dumpsys package com.khodroyar.app | tr -d '\r')
+  NEW_CODE=$(sed -n 's/^ *versionCode=\([0-9]*\).*/\1/p' <<< "$DUMP" | head -1)
+  FIRST_AFTER=$(sed -n 's/^ *firstInstallTime=//p' <<< "$DUMP" | head -1)
+  [ "${NEW_CODE:-0}" -gt 84 ] || { echo "::error::versionCode did not increase over 5.9.1 (got $NEW_CODE)"; exit 1; }
+  [ -n "$FIRST_BEFORE" ] && [ "$FIRST_BEFORE" = "$FIRST_AFTER" ] || { echo "::error::Update did not keep the existing installation/data (firstInstallTime $FIRST_BEFORE -> $FIRST_AFTER)"; exit 1; }
+  timeout --signal=TERM --kill-after=10s 60s adb shell am start -W -n com.khodroyar.app/.MainActivity > "$EVIDENCE/upgrade-launch.txt" 2>&1 || true
+  sleep 8
+  if adb logcat -d -b crash | grep -q 'Process: com.khodroyar.app'; then
+    adb logcat -d -b crash > "$EVIDENCE/upgrade-crash.txt"
+    echo "::error::The candidate crashed on first launch after updating from 5.9.1"; exit 1
+  fi
+  adb shell am force-stop com.khodroyar.app
+  printf '{"base_version_code":84,"new_version_code":%s,"same_signer":true,"data_kept":true,"launched_without_crash":true}\n' "$NEW_CODE" > "$EVIDENCE/upgrade-from-5.9.1.json"
+  echo "::notice title=Upgrade over signed 5.9.1::Installed in place over versionCode 84 with the same signer; installation data kept and first launch crash-free."
+fi
 adb install --no-incremental -r "$APK"
 adb install --no-incremental -r -t "$TEST_APK"
 # Fail before running unless Android registers the harness against ITSELF. It

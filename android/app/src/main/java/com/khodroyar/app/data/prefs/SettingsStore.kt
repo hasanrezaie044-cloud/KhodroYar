@@ -165,6 +165,10 @@ class SettingsStore private constructor(context: Context) {
     private val neshanSecret = KeystoreSecretSlot(context, NeshanApiKey.FILE)
 
     private val _state = MutableStateFlow(read())
+
+    /** Re-reads the persisted preferences, exactly as a process start after an app update does. Tests only. */
+    @androidx.annotation.VisibleForTesting
+    internal fun reloadFromDisk() { _state.value = read() }
     val state: StateFlow<AppSettings> = _state.asStateFlow()
 
     val current: AppSettings get() = _state.value

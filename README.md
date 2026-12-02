@@ -1,11 +1,20 @@
 # مدیریت خودرو — Native Android
 
-## Current source: 5.9.1 (versionCode 84), targetSdk/compileSdk 36, Room 8
+## Current source: 5.9.2 (versionCode 85), targetSdk/compileSdk 36, Room 8
+
+5.9.2 is a security and privacy release: encrypted backups (device-Keystore auto-backups in
+app-private storage, password-encrypted manual backups as `.kyb`), a Privacy Mode and per-service
+network switches with a connection dashboard, one HTTPS-only network gate, the Neshan key in
+Android Keystore, outbound-data minimisation for the AI assistant and FastOCR, and Android
+platform hardening. No database migration. See [CHANGELOG.md](CHANGELOG.md) and
+[docs/SECURITY-AUDIT-5.9.2.md](docs/SECURITY-AUDIT-5.9.2.md).
+
+### Earlier: 5.9.1 (versionCode 84)
 
 5.9.1 adds a per-service delivery status (Room 7→8, default "not delivered", included in
 backups), green notebook styling for the fuel/maintenance/purchase books, insurance cards and
 the calendar's square service grid, a collapsible periodic-maintenance section, the purchases
-header scroll fix and two loan-installment edit fixes. See [CHANGELOG.md](CHANGELOG.md).
+header scroll fix and two loan-installment edit fixes.
 
 ### Earlier: 5.6.2 (versionCode 78), incrementally upgraded from 5.6.1 / 5.5.8
 
