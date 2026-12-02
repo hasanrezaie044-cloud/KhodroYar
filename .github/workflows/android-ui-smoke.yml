@@ -297,6 +297,41 @@ jobs:
         run: '"$RUNNER_TEMP/model-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/model-ui-review" 39-ai-fullscreen-320'
       - name: Approved-only manual model settings
         run: '"$RUNNER_TEMP/model-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/model-ui-review" 40-model-management-320'
+  round4-previews:
+    name: 6.0.0 round 4 screen previews
+    needs: ui-smoke
+    if: always() && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: khodroyar-orbit-native-ui
+          path: ${{ runner.temp }}/round4-review
+      - name: Set up bounded preview encoder
+        run: |
+          python3 -m venv "$RUNNER_TEMP/round4-preview-env"
+          "$RUNNER_TEMP/round4-preview-env/bin/pip" --disable-pip-version-check -q install Pillow==12.0.0
+      # Own job and one step per image (≤ 10 notices per step, 50 per job).
+      - name: Round 4 home
+        run: '"$RUNNER_TEMP/round4-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/round4-review" 01-home-light-fa'
+      - name: Round 4 service form
+        run: '"$RUNNER_TEMP/round4-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/round4-review" 03-service-form'
+      - name: Round 4 history list
+        run: '"$RUNNER_TEMP/round4-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/round4-review" 04-calendar'
+      - name: Round 4 reports top
+        run: '"$RUNNER_TEMP/round4-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/round4-review" 05-reports-summary'
+      - name: Round 4 reports cost mix
+        run: '"$RUNNER_TEMP/round4-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/round4-review" 06-report-donut'
+      - name: Round 4 settings index
+        run: '"$RUNNER_TEMP/round4-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/round4-review" 07-settings'
+      - name: Round 4 tools hub
+        run: '"$RUNNER_TEMP/round4-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/round4-review" 08-toolkit'
   release-591-previews:
     name: 5.9.1 screen previews
     needs: ui-smoke
