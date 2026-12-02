@@ -106,7 +106,7 @@ jobs:
           data = json.loads(path.read_text())
           expected = dict(environment='Synthetic Neshan transport; NOT live Neshan', passed=True,
               routes=['shiraz', 'zobahan', 'kharrazi', 'keshvari', 'meysami', 'habibollahi'],
-              requests=12, automatic_and_manual=True, legacy_query_only=True,
+              requests=12, requests_on_open=0, manual_only=True, legacy_query_only=True,
               reply_has_polyline=False, all_six_statuses_displayed=True)
           assert data == expected, 'Native traffic compatibility assertions did not all pass'
           print('::notice title=Legacy Neshan six-route UI integration (NOT live Neshan)::' + json.dumps(data))
