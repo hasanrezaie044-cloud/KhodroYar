@@ -223,6 +223,9 @@ class Release591UiTest {
         runBlocking { db.fuels().insert(FuelEntity("fuel-1", today, "gov", 40.0, 600_000.0, "soren", "t")) }
         var screen by mutableStateOf("fuel")
         render { if (screen == "fuel") FuelScreen(repository) else MaintenanceScreen(repository) }
+        // Round 5: the booklet sits below the consumption hero, trend chart and latest fill-ups.
+        waitForTag("fuel-list")
+        compose.onNodeWithTag("fuel-list").performScrollToNode(hasTestTag("fuel-year-cover"))
         waitForTag("fuel-year-cover")
         val month = Jalali.parse(today)!!.month
         waitForTag("fuel-month-$month")

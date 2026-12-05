@@ -8,10 +8,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -48,26 +53,35 @@ fun FuelScreen(
     val scope = rememberCoroutineScope()
     val toast = LocalToast.current
     var year by remember { mutableStateOf(Jalali.currentYear()) }
-    // Only the latest fill-ups are needed for the spike hint; history is browsed per month.
     val fuels by remember { repository.recentFuels(7) }.collectAsState(initial = emptyList())
-    val cost by repository.fuelCost("$year/").collectAsState(initial = 0.0)
-    val liters by repository.fuelLiters("$year/").collectAsState(initial = 0.0)
-    val yearTotals by repository.serviceTotals("$year/").collectAsState(initial = com.khodroyar.app.data.db.ServiceTotals())
-    val consumption = remember(liters, yearTotals.totalKm) {
-        if (yearTotals.totalKm > 0) liters * 100.0 / yearTotals.totalKm else 0.0
+    val cost by remember(year) { repository.fuelCost("$year/") }.collectAsState(initial = 0.0)
+    val liters by remember(year) { repository.fuelLiters("$year/") }.collectAsState(initial = 0.0)
+    val yearTotals by remember(year) { repository.serviceTotals("$year/") }.collectAsState(initial = com.khodroyar.app.data.db.ServiceTotals())
+    val monthRows by remember(year) { repository.fuelMonths(year) }.collectAsState(initial = emptyList())
+    val allServices by remember { repository.services() }.collectAsState(initial = emptyList())
+    val pages = remember(year, monthRows) { com.khodroyar.app.core.records.MonthBook.pages(year, monthRows) }
+    // Kilometres per month of this year, from the same service records the reports use.
+    val monthKm = remember(allServices, year) {
+        val byMonth = DoubleArray(12)
+        allServices.forEach { s -> if (s.date.startsWith("$year/")) s.date.substring(5, 7).toIntOrNull()?.takeIf { it in 1..12 }?.let { byMonth[it - 1] += s.km } }
+        byMonth.toList()
     }
-    // Recent 2 fill-ups vs previous average for simple spike hint
-    val spikeHint = remember(fuels) {
-        if (fuels.size < 3) null
-        else {
-            val recent = fuels.take(2).map { it.liters }.average()
-            val older = fuels.drop(2).take(5).map { it.liters }.average()
-            if (older > 0 && recent > older * 1.35) recent to older else null
-        }
+    val consumption = if (yearTotals.totalKm > 0) liters * 100.0 / yearTotals.totalKm else 0.0
+    // Monthly L/100 km for the sparkline: months that have both fuel and kilometres.
+    val monthly = remember(pages, monthKm) {
+        pages.mapNotNull { p -> val km = monthKm[p.month - 1]; if (p.liters > 0 && km > 0) p.month to p.liters * 100.0 / km else null }
+    }
+    val activeMonths = pages.count { it.count > 0 }
+    val fillCount = pages.sumOf { it.count }
+    var metric by rememberSaveable { mutableStateOf(0) } // 0 cost, 1 litres, 2 count
+    val currentMonth = Jalali.today().month
+    var selectedMonth by remember(year, pages) {
+        mutableStateOf(if (year == Jalali.currentYear() && pages[currentMonth - 1].count > 0) currentMonth else pages.lastOrNull { it.count > 0 }?.month)
     }
     var showForm by remember { mutableStateOf(quickDate != null) }
     var editingFuel by remember { mutableStateOf<FuelEntity?>(null) }
     var details by remember { mutableStateOf<RecordKey?>(null) }
+    val listState = rememberLazyListState()
 
     if (showForm || editingFuel != null) {
         val existing = editingFuel
@@ -79,67 +93,125 @@ fun FuelScreen(
         return
     }
 
-    Column(Modifier.fillMaxSize()) {
-        // 5.9.0: month-by-month booklet instead of one lifetime list (no per-module search;
-        // the global search still finds fuel records).
-        LazyColumn(
-            Modifier.weight(1f),
-            contentPadding = PaddingValues(horizontal = AppDimens.screenPadding, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(AppDimens.gap),
-        ) {
-            item {
-            Column {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = { year -= 1 }) { Icon(Icons.Outlined.ChevronRight, "سال قبل") }
-                Text("سوخت · سال $year", style = MaterialTheme.typography.titleMedium)
-                IconButton(onClick = { year += 1 }) { Icon(Icons.Outlined.ChevronLeft, "سال بعد") }
+    var yearMenu by remember { mutableStateOf(false) }
+    var moreMenu by remember { mutableStateOf(false) }
+    val yearLabel = tr("انتخاب سال", "Choose year")
+    val moreLabel = tr("گزینه‌های بیشتر", "More options")
+    ToolHeader(
+        subtitle = if (fillCount > 0) "$year  |  ${money(fillCount)} سوخت‌گیری در ${money(activeMonths)} ماه" else "$year",
+    ) {
+        Box {
+            IconButton(onClick = { yearMenu = true }, modifier = Modifier.testTag("fuel-year-menu")) { Icon(Icons.Outlined.CalendarMonth, yearLabel) }
+            DropdownMenu(expanded = yearMenu, onDismissRequest = { yearMenu = false }) {
+                (Jalali.currentYear() downTo Jalali.currentYear() - 4).forEach { y ->
+                    DropdownMenuItem(text = { Text("$y", fontWeight = if (y == year) FontWeight.Bold else FontWeight.Normal) },
+                        leadingIcon = if (y == year) { { Icon(Icons.Outlined.Check, null) } } else null,
+                        onClick = { year = y; yearMenu = false })
+                }
             }
-            Spacer(Modifier.height(AppDimens.gap))
-            MetricPair(
-                first = { m ->
-                    MetricCard("لیتر سال $year", money(liters), Icons.Outlined.WaterDrop, m, compact = true)
-                },
-                second = { m ->
-                    MetricCard(
-                        "هزینه سال $year", amount(cost), Icons.Outlined.LocalGasStation, m,
-                        compact = true, accent = MaterialTheme.colorScheme.secondary,
-                    )
-                },
-            )
-            Spacer(Modifier.height(8.dp))
-            SurfaceCard {
-                Text(tr("مصرف تقریبی", "Approx. consumption"), style = MaterialTheme.typography.titleSmall)
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    if (yearTotals.totalKm > 0)
-                        tr(
-                            "${"%.1f".format(consumption)} لیتر در ۱۰۰ کیلومتر",
-                            "${"%.1f".format(consumption)} L/100km",
-                        )
-                    else
-                        "—",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (spikeHint != null) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        tr(
-                            "توجه: دو سوخت اخیر (${"%.0f".format(spikeHint.first)} لیتر میانگین) بالاتر از قبل است.",
-                            "Note: last two fill-ups average higher than earlier ones.",
-                        ),
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall,
+        }
+        Box {
+            IconButton(onClick = { moreMenu = true }) { Icon(Icons.Outlined.MoreVert, moreLabel) }
+            DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }) {
+                DropdownMenuItem(text = { Text("دفترچهٔ ماه‌به‌ماه") }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.MenuBook, null) },
+                    onClick = { moreMenu = false; scope.launch { listState.animateScrollToItem(4) } })
+                DropdownMenuItem(text = { Text("ثبت سوخت") }, leadingIcon = { Icon(Icons.Outlined.Add, null) },
+                    onClick = { moreMenu = false; showForm = true })
+            }
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(
+            Modifier.fillMaxSize().testTag("fuel-list"),
+            state = listState,
+            contentPadding = PaddingValues(start = AppDimens.screenPadding, end = AppDimens.screenPadding, top = 8.dp, bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            /* -------------------------------------------- hero + two KPI tiles (B-05) */
+            item(key = "fuel-top") {
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val hero = heroColors()
+                    GradientCard(brush = com.khodroyar.app.ui.theme.heroBrush(), contentPadding = 16.dp,
+                        modifier = Modifier.weight(1.05f).fillMaxHeight().testTag("fuel-consumption")) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Outlined.WaterDrop, null, Modifier.size(18.dp), tint = hero.muted)
+                            Text(tr("مصرف میانگین", "Average consumption"), color = hero.muted, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        }
+                        Text(if (consumption > 0) String.format(java.util.Locale.US, "%.1f", consumption) else "—", color = hero.text,
+                            style = MaterialTheme.typography.displaySmall.copy(fontSize = 40.sp, lineHeight = 50.sp), fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(top = 6.dp), maxLines = 1)
+                        Text("لیتر در ۱۰۰ کیلومتر", color = hero.muted, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                        if (monthly.size >= 2) Sparkline(monthly.takeLast(6).map { it.second }, hero.accent, Modifier.fillMaxWidth().height(38.dp).padding(top = 8.dp))
+                        if (monthly.size >= 2) {
+                            val lastV = monthly.last().second; val prev = monthly[monthly.size - 2]
+                            val diff = lastV - prev.second
+                            Surface(shape = RoundedCornerShape(50), color = hero.accent.copy(alpha = 0.14f), contentColor = hero.accent,
+                                modifier = Modifier.padding(top = 8.dp)) {
+                                Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Icon(if (diff <= 0) Icons.Outlined.ArrowDownward else Icons.Outlined.ArrowUpward, null, Modifier.size(14.dp))
+                                    Text("${String.format(java.util.Locale.US, "%.1f", kotlin.math.abs(diff))} ${if (diff <= 0) "کمتر" else "بیشتر"} از ${Jalali.monthName(prev.first)}",
+                                        style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        KpiTile(tr("هزینهٔ سال", "Year cost"), amount(cost), "تومان", Icons.Outlined.Payments,
+                            Modifier.fillMaxWidth().testTag("fuel-year-cost"), tone = Tone.PRIMARY, shape = ExpressiveShapes.Cookie9)
+                        KpiTile(tr("حجم سال", "Year volume"), money(liters),
+                            "لیتر" + if (activeMonths > 0) "  |  میانگین ماه ${amount(cost / activeMonths)}" else "",
+                            Icons.Outlined.LocalGasStation, Modifier.fillMaxWidth().testTag("fuel-year-liters"), tone = Tone.POSITIVE, shape = ExpressiveShapes.Cookie6)
+                    }
+                }
+            }
+
+            /* ------------------------------------------------------ monthly trend */
+            item(key = "fuel-trend") {
+                PaperCard(Modifier.testTag("fuel-trend"), contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(tr("روند ماهانه", "Monthly trend"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        PillTabs(listOf(0, 1, 2), metric, { listOf("هزینه", "لیتر", "دفعات")[it] }, { metric = it })
+                    }
+                    val values = pages.map { p -> when (metric) { 0 -> p.total; 1 -> p.liters; else -> p.count.toDouble() } }
+                    val sel = selectedMonth?.let { pages.getOrNull(it - 1) }
+                    MonthBars(
+                        values = values, selected = selectedMonth, onSelect = { selectedMonth = it },
+                        tooltip = sel?.let { "${Jalali.monthName(it.month)}  |  ${amount(it.total)}  |  ${money(it.liters)} لیتر  |  ${money(it.count)} بار" },
+                        modifier = Modifier.padding(top = 10.dp),
                     )
                 }
             }
+
+            /* ------------------------------------------------------ latest fill-ups */
+            item(key = "fuel-recent-title") {
+                SectionRow(tr("آخرین سوخت‌گیری‌ها", "Latest fill-ups"), action = tr("همه", "All"),
+                    onAction = { scope.launch { listState.animateScrollToItem(4) } })
             }
+            item(key = "fuel-recent") {
+                if (fuels.isEmpty()) EmptyState(tr("هنوز سوختی ثبت نشده است", "No fuel recorded yet"), icon = Icons.Outlined.LocalGasStation)
+                else PaperCard(contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)) {
+                    fuels.take(3).forEachIndexed { index, fuel ->
+                        if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Row(Modifier.fillMaxWidth().clickable { details = RecordKey(RecordKind.FUEL, fuel.id) }.padding(vertical = 10.dp)
+                            .testTag("fuel-recent-${fuel.id}"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            ShapeIcon(Icons.Outlined.LocalGasStation, tone = Tone.POSITIVE, shape = ExpressiveShapes.Cookie6, size = 40.dp)
+                            Column(Modifier.weight(1f)) {
+                                Text("${money(fuel.liters)} لیتر  |  ${FuelType.fromWire(fuel.type).label}", style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(listOf(shortDayLabel(fuel.date), fuel.station, if (fuel.km > 0) "${money(fuel.km)} کم" else "")
+                                    .filter { it.isNotBlank() }.joinToString("  |  "), style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            NegativeAmount(fuel.total)
+                        }
+                    }
+                }
             }
-            item {
+
+            /* --------------------------------- month-by-month booklet (full history) */
+            item(key = "fuel-book") {
                 MonthBookBrowser(
                     kind = RecordKind.FUEL,
                     year = year,
@@ -168,14 +240,7 @@ fun FuelScreen(
                 }
             }
         }
-        Button(
-            onClick = { showForm = true },
-            modifier = Modifier
-                .padding(horizontal = AppDimens.screenPadding, vertical = 10.dp)
-                .fillMaxWidth()
-                .heightIn(min = AppDimens.buttonHeight),
-            shape = FieldShape,
-        ) { Icon(Icons.Outlined.Add, null); Spacer(Modifier.width(8.dp)); Text(tr("ثبت سوخت", "Add Fuel")) }
+        RoundFab(tr("ثبت سوخت", "Add fuel"), Modifier.align(Alignment.BottomEnd).padding(16.dp).testTag("fuel-add")) { showForm = true }
     }
 
     details?.let { key ->

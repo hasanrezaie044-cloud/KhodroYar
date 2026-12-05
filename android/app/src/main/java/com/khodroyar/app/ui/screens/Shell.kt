@@ -210,11 +210,14 @@ fun CarManagerRoot(
         else -> if (settings.language == AppSettings.LANGUAGE_EN) destination.englishTitle else destination.title
     }
 
+    // Round 5: tool screens put their own subtitle and header actions (calendar, history, …) here.
+    val toolHeader = remember { ToolHeaderState() }
     CompositionLocalProvider(
         LocalLayoutDirection provides(if (settings.language == AppSettings.LANGUAGE_EN) LayoutDirection.Ltr else LayoutDirection.Rtl),
         LocalLanguage provides settings.language,
         LocalToast provides toast,
         LocalPrivacyMode provides settings.privacyMode,
+        LocalToolHeader provides toolHeader,
     ) {
             Scaffold(
                 containerColor = MaterialTheme.colorScheme.background,
@@ -308,7 +311,8 @@ fun CarManagerRoot(
                         }
                         else -> SubPageHeader(
                             title = title,
-                            subtitle = if (overlay is Overlay.NotificationCenter) tr("${attention.size} مورد نیاز به توجه", "${attention.size} items need attention") else "",
+                            subtitle = if (overlay is Overlay.NotificationCenter) tr("${attention.size} مورد نیاز به توجه", "${attention.size} items need attention")
+                                else if (tool != null && overlay == null) toolHeader.subtitle else "",
                             privacyMode = settings.privacyMode,
                             onBack = {
                                 when {
@@ -326,6 +330,7 @@ fun CarManagerRoot(
                             if (overlay is Overlay.NotificationCenter) IconButton(onClick = goSettings) {
                                 Icon(Icons.Outlined.Settings, tr("تنظیمات یادآورها", "Reminder settings"), modifier = Modifier.size(22.dp))
                             }
+                            if (tool != null && overlay == null) toolHeader.actions?.invoke(this)
                         }
                     }
                     AnimatedContent(

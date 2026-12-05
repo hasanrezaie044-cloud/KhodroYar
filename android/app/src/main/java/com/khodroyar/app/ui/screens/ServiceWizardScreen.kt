@@ -399,7 +399,7 @@ private fun ServiceWizardBody(
                             Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                 Icon(Icons.Outlined.Timer, null, Modifier.size(16.dp))
-                                Text("ساعت کارکرد: " + (if (hours.asDouble() > 0) "${money(hours.asDouble())} ساعت" else "—"),
+                                Text("ساعت کارکرد: " + (if (hours.asDouble() > 0) "${hours.asDouble().trimNumber()} ساعت" else "—"),
                                     style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1)
                             }
                         }
