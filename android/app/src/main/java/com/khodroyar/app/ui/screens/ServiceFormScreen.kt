@@ -76,6 +76,9 @@ fun ServiceFormScreen(
     onDone: (() -> Unit)? = null,
     /** 1a header ✕: closes the form without saving (tab: back to home; overlay: back to where it came from). */
     onClose: (() -> Unit)? = null,
+    /** Round 5: what the wizard already holds when «همه در یک صفحه» is tapped (never an edit by itself). */
+    seed: ServiceEntity? = null,
+    seedType: ServiceType? = null,
 ) {
     // In tab mode (onDone == null) a successful save clears the form for the next
     // entry; as an overlay it closes instead.
@@ -88,6 +91,8 @@ fun ServiceFormScreen(
             standalone = onDone == null,
             onFinished = { if (onDone != null) onDone() else resetToken++ },
             onClose = onClose,
+            seed = seed,
+            seedType = seedType,
         )
     }
 }
@@ -101,6 +106,8 @@ private fun ServiceFormBody(
     standalone: Boolean,
     onFinished: () -> Unit,
     onClose: (() -> Unit)? = null,
+    seed: ServiceEntity? = null,
+    seedType: ServiceType? = null,
 ) {
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
@@ -113,7 +120,8 @@ private fun ServiceFormBody(
         if (editing != null) null else allServices.firstOrNull()
     }
 
-    var date by remember { mutableStateOf(editing?.date ?: initialDate.ifBlank { Jalali.todayString() }) }
+    val src = seed ?: editing
+    var date by remember { mutableStateOf(src?.date ?: initialDate.ifBlank { Jalali.todayString() }) }
     val availableServiceTypes = remember(settings.isRental) {
         if (settings.isRental) ServiceType.entries.toList()
         else ServiceType.entries.filter { it !in ServiceType.RENTAL_TYPES }
@@ -122,7 +130,7 @@ private fun ServiceFormBody(
     // user's manual choice. An existing record only counts as manual when detection
     // would not reproduce its type (mission, holiday, rental…), so editing never
     // silently rewrites it.
-    var manualType by remember { mutableStateOf<ServiceType?>(null) }
+    var manualType by remember { mutableStateOf<ServiceType?>(if (seed != null) seedType else null) }
     // The user's own holidays arrive from the database a moment after the form opens. An
     // existing record is only classified (auto vs. manual) once they are here, so a saved
     // type is never flipped to "holiday" just because the list had not loaded yet.
@@ -130,7 +138,7 @@ private fun ServiceFormBody(
     LaunchedEffect(Unit) {
         repository.manualHolidays.collect { list -> manualHolidayDates = list.map { it.date }.toSet() }
     }
-    var manualResolved by remember { mutableStateOf(editing == null) }
+    var manualResolved by remember { mutableStateOf(editing == null || seed != null) }
     LaunchedEffect(manualHolidayDates != null) {
         val e = editing
         if (!manualResolved && e != null && manualHolidayDates != null) {
@@ -145,15 +153,15 @@ private fun ServiceFormBody(
     LaunchedEffect(availableServiceTypes) {
         if (manualType != null && manualType !in availableServiceTypes) manualType = null
     }
-    var carType by remember { mutableStateOf(CarType.fromWire(editing?.carType)) }
-    var km by remember { mutableStateOf(editing?.km?.trimNumber() ?: "") }
-    var hours by remember { mutableStateOf(editing?.hours?.trimNumber() ?: "") }
-    var startTime by remember { mutableStateOf(editing?.startTime ?: "") }
-    var endTime by remember { mutableStateOf(editing?.endTime ?: "") }
-    var origin by remember { mutableStateOf(editing?.origin ?: "") }
-    var destination by remember { mutableStateOf(editing?.destination ?: "") }
-    var passengers by remember { mutableStateOf(editing?.passengers ?: "") }
-    var requestNumber by remember { mutableStateOf(editing?.requestNumber?.requestNumberChars() ?: "") }
+    var carType by remember { mutableStateOf(CarType.fromWire(src?.carType)) }
+    var km by remember { mutableStateOf(src?.km?.takeIf { seed == null || it != 0.0 }?.trimNumber() ?: "") }
+    var hours by remember { mutableStateOf(src?.hours?.takeIf { seed == null || it != 0.0 }?.trimNumber() ?: "") }
+    var startTime by remember { mutableStateOf(src?.startTime ?: "") }
+    var endTime by remember { mutableStateOf(src?.endTime ?: "") }
+    var origin by remember { mutableStateOf(src?.origin ?: "") }
+    var destination by remember { mutableStateOf(src?.destination ?: "") }
+    var passengers by remember { mutableStateOf(src?.passengers ?: "") }
+    var requestNumber by remember { mutableStateOf(src?.requestNumber?.requestNumberChars() ?: "") }
     // A holiday date (Thursday, Friday, official or manual) makes it a holiday service.
     val isHolidayDate = remember(date, manualHolidayDates) {
         WorkCalendar.isNonWorkingDay(date, manualHolidayDates.orEmpty())
@@ -167,10 +175,10 @@ private fun ServiceFormBody(
         ?: if (!manualResolved) ServiceType.fromWire(editing?.type) else (detectedType ?: ServiceType.NIGHT)
     // A fixed service never has a request number.
     val effectiveRequest = if (type == ServiceType.FIXED) "" else requestNumber.trim()
-    var tollCount by remember { mutableStateOf(editing?.tollCount?.takeIf { it > 0 }?.toString() ?: "") }
-    var missionFood by remember { mutableStateOf(editing?.missionFood?.trimNumber() ?: "") }
-    var missionToll by remember { mutableStateOf(editing?.missionToll?.trimNumber() ?: "") }
-    var missionFine by remember { mutableStateOf(editing?.missionFine?.trimNumber() ?: "") }
+    var tollCount by remember { mutableStateOf(src?.tollCount?.takeIf { it > 0 }?.toString() ?: "") }
+    var missionFood by remember { mutableStateOf(src?.missionFood?.takeIf { seed == null || it != 0.0 }?.trimNumber() ?: "") }
+    var missionToll by remember { mutableStateOf(src?.missionToll?.takeIf { seed == null || it != 0.0 }?.trimNumber() ?: "") }
+    var missionFine by remember { mutableStateOf(src?.missionFine?.takeIf { seed == null || it != 0.0 }?.trimNumber() ?: "") }
     var confirmDelete by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
 
@@ -178,8 +186,9 @@ private fun ServiceFormBody(
     // every file picked during this visit is tracked: whatever is not the final choice
     // (replaced, removed, or the form abandoned) is deleted instead of piling up.
     val context = LocalContext.current
-    var attachmentPath by remember { mutableStateOf(editing?.attachmentPath ?: "") }
-    val sessionFiles = remember { mutableListOf<String>() }
+    var attachmentPath by remember { mutableStateOf(src?.attachmentPath ?: "") }
+    // A photo handed over from the wizard belongs to this visit: dropped again if the form is abandoned.
+    val sessionFiles = remember { mutableListOf<String>().apply { if (!seed?.attachmentPath.isNullOrBlank() && seed!!.attachmentPath != editing?.attachmentPath) add(seed.attachmentPath) } }
     val savedFlag = remember { booleanArrayOf(false) }
     DisposableEffect(Unit) {
         onDispose { if (!savedFlag[0]) sessionFiles.forEach { Attachments.delete(context, it) } }
@@ -198,7 +207,7 @@ private fun ServiceFormBody(
     val year = com.khodroyar.app.core.text.PersianInput.date(date)?.take(4)?.toInt() ?: Jalali.currentYear()
     val rates = remember(ratesByYear, year) { ratesByYear.forYear(year) }
     LaunchedEffect(rates.defaultCarType) {
-        if (editing == null) carType = rates.defaultCarType
+        if (editing == null && seed == null) carType = rates.defaultCarType
     }
 
     // Hours are intentionally manual for every service. Start/end are kept only

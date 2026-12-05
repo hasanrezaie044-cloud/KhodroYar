@@ -180,7 +180,7 @@ class OrbitUiSmokeTest {
             hasContentDescription("نمودار روند؛ برای جزئیات نقطه‌ای را لمس کنید"))
         shot("18-dashboard-bars")
         compose.onNodeWithTag("nav-SERVICES").performClick()
-        compose.onNodeWithText("سرویس جدید").assertIsDisplayed()
+        compose.onNodeWithText("کِی و چه نوع سرویسی؟").assertIsDisplayed()
         shot("03-service-form")
         compose.onNodeWithTag("nav-CALENDAR").performClick()
         shot("04-calendar")
@@ -408,7 +408,7 @@ class OrbitUiSmokeTest {
         }
         shot("19-home-dark-320-large-text")
         compose.onNodeWithTag("nav-SERVICES").performClick()
-        compose.onNodeWithText("سرویس جدید").assertIsDisplayed()
+        compose.onNodeWithText("کِی و چه نوع سرویسی؟").assertIsDisplayed()
     }
 
     @Test fun homeTimelineMovesRightInPersianForBothChartTypes() {
@@ -431,31 +431,79 @@ class OrbitUiSmokeTest {
         compose.onNode(hasText("2,750,000 تومان") and hasAnyAncestor(hasTestTag("home-bar-chart"))).assertIsDisplayed()
     }
 
-    @Test fun yearlyTotalsAndRecentServicesMoveToReportsWithoutLosingRecords() {
+    @Test fun reportsDropRemovedSectionsAndKeepEveryRecord() {
         render { CarManagerRoot(repository) }
         compose.waitUntil(15_000) { compose.onAllNodesWithText("2,750,000").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithTag("dashboard-list").performScrollToNode(hasTestTag("dashboard-end"))
-        compose.onAllNodesWithTag("report-annual-toggle").assertCountEquals(0)
-        compose.onAllNodesWithText("آخرین سرویس‌ها").assertCountEquals(0)
+        // Round 5: «نیاز به توجه» is gone from home; the bell still opens the notification centre.
+        compose.onAllNodesWithTag("home-attention-card").assertCountEquals(0)
+        compose.onAllNodesWithText("نیاز به توجه").assertCountEquals(0)
         compose.onNodeWithTag("nav-REPORTS").performClick()
         val list = compose.onNodeWithTag("report-list")
-        list.performScrollToNode(hasTestTag("report-annual-toggle"))
-        compose.onNodeWithTag("report-annual-toggle").performClick()
-        list.performScrollToNode(hasTestTag("report-annual-statistics"))
-        compose.waitUntil(15_000) { compose.onAllNodes(hasText("420,000") and hasAnyAncestor(hasTestTag("report-annual-statistics"))).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNode(hasText("42") and hasAnyAncestor(hasTestTag("report-annual-statistics"))).assertIsDisplayed()
-        shot("21-reports-annual-statistics")
-        list.performScrollToNode(hasTestTag("report-annual-toggle"))
-        compose.onNodeWithTag("report-annual-toggle").performClick()
-        list.performScrollToNode(hasTestTag("report-recent-toggle"))
-        compose.onNodeWithTag("report-recent-toggle").performClick()
-        list.performScrollToNode(hasTestTag("report-recent-ui-service-0"))
-        compose.onNodeWithTag("report-recent-ui-service-0").assertIsDisplayed().assertHasClickAction()
-        shot("22-reports-recent-services")
-        compose.onNodeWithTag("report-recent-ui-service-0").performClick()
-        compose.onAllNodesWithText("ویرایش سرویس").onFirst().assertIsDisplayed()
+        list.performScrollToNode(hasTestTag("report-date-fields"))
+        listOf("financial-comparison", "report-by-type", "report-annual-toggle", "report-recent-toggle", "report-summary-table").forEach {
+            compose.onAllNodesWithTag(it).assertCountEquals(0)
+        }
+        listOf("مقایسه خالص", "آخرین سرویس‌ها", "خلاصه بر اساس نوع سرویس", "سوخت و تعمیرات این بازه", "نمایش جزئیات سرویس‌ها", "بر اساس نوع سرویس").forEach {
+            compose.onAllNodesWithText(it, substring = true).assertCountEquals(0)
+        }
+        compose.onAllNodesWithText("آمار سال", substring = true).assertCountEquals(0)
+        list.performScrollToNode(hasTestTag("report-cost-mix"))
+        compose.onNodeWithTag("report-cost-mix").assertIsDisplayed()
         val count = runBlocking { AppDatabase.get(context).services().allOnce().size }
         assertEquals(6, count)
+    }
+
+    @Test fun serviceWizardWalksThreeStepsAndSavesARealService() {
+        render { CarManagerRoot(repository) }
+        compose.onNodeWithTag("nav-SERVICES").performClick()
+        compose.onNodeWithText("کِی و چه نوع سرویسی؟").assertIsDisplayed()
+        compose.onNodeWithText("گام 1 از 3").assertIsDisplayed()
+        compose.onNodeWithContentDescription("افزایش شروع").performClick()
+        compose.onNodeWithContentDescription("افزایش پایان").performClick()
+        compose.onNodeWithContentDescription("ساعت شروع: 07:00").assertExists()
+        compose.onNodeWithContentDescription("ساعت پایان: 17:00").assertExists()
+        compose.onNodeWithTag("wizard-type-mission").performClick()
+        shot("r5-wizard-1")
+        compose.onNodeWithTag("wizard-next").performClick()
+        compose.onNodeWithText("مسیر و کارکرد").assertIsDisplayed()
+        // The fixture's frequent route fills origin, destination, kilometres and tolls in one tap.
+        compose.onNodeWithTag("wizard-route-0").performClick()
+        compose.onNodeWithContentDescription("کیلومتر: 80").assertExists()
+        compose.onNodeWithContentDescription("افزایش کیلومتر").performClick()
+        compose.onNodeWithContentDescription("کیلومتر: 90").assertExists()
+        shot("r5-wizard-2")
+        compose.onNodeWithTag("wizard-next").performClick()
+        compose.onNodeWithText("جزئیات و تأیید").assertIsDisplayed()
+        compose.onNodeWithTag("wizard-mission").assertIsDisplayed()
+        compose.onAllNodesWithText("حذف این سرویس").assertCountEquals(0)
+        shot("r5-wizard-3")
+        val before = runBlocking { AppDatabase.get(context).services().allOnce().size }
+        compose.onNodeWithTag("service-save").performClick()
+        compose.waitUntil(15_000) { runBlocking { AppDatabase.get(context).services().allOnce().size } == before + 1 }
+        val saved = runBlocking { AppDatabase.get(context).services().allOnce() }.first { it.id !in (0..5).map { m -> "ui-service-$m" } }
+        assertEquals("mission", saved.type)
+        assertEquals(90.0, saved.km, 0.0)
+        assertEquals(10.0, saved.hours, 0.0)
+        assertEquals("مبارکه", saved.origin)
+        assertEquals("اصفهان", saved.destination)
+        // Tab mode starts a fresh entry on step 1.
+        compose.waitUntil(15_000) { compose.onAllNodesWithText("کِی و چه نوع سرویسی؟").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun editingAServiceOpensWizardStepThreeWithDelete() {
+        val service = runBlocking { AppDatabase.get(context).services().byId("ui-service-0")!! }
+        render(dark = true) { ServiceEntryScreen(repository, service.date, editing = service, onDone = {}, onClose = {}) }
+        compose.onNodeWithText("جزئیات و تأیید").assertIsDisplayed()
+        compose.onNodeWithText("گام 3 از 3").assertIsDisplayed()
+        compose.onNodeWithTag("service-form-list").performScrollToNode(hasTestTag("service-delete"))
+        compose.onNodeWithText("حذف این سرویس").assertIsDisplayed()
+        shot("r5-wizard-edit-dark")
+        compose.onNodeWithTag("wizard-back").performClick()
+        compose.onNodeWithText("مسیر و کارکرد").assertIsDisplayed()
+        compose.onNodeWithContentDescription("کیلومتر: 80").assertExists()
+        // «همه در یک صفحه» carries the record into the one-page form, still as an edit.
+        compose.onNodeWithTag("wizard-one-page").performClick()
+        compose.onNodeWithText("ویرایش سرویس").assertIsDisplayed()
     }
 
     @Test fun reportTableAndFiltersStayUsableAt320DpWithLargeText() {
@@ -474,13 +522,7 @@ class OrbitUiSmokeTest {
         val fromField = compose.onNodeWithContentDescription("از تاریخ", substring = true).assertIsDisplayed()
         val toField = compose.onNodeWithContentDescription("تا تاریخ", substring = true).assertIsDisplayed()
         assertTrue(fromField.fetchSemanticsNode().boundsInRoot.bottom <= toField.fetchSemanticsNode().boundsInRoot.top)
-        list.performScrollToNode(hasTestTag("report-summary-table"))
-        compose.onNodeWithTag("report-summary-table").assertIsDisplayed()
-        compose.onNode(hasText("نوع سرویس") and hasAnyAncestor(hasTestTag("report-summary-table"))).assertIsDisplayed()
         shot("23-report-table-320-large-text")
-        compose.onNodeWithTag("report-summary-table").performTouchInput { swipeRight() }
-        compose.onNode(hasText("مبلغ (تومان)") and hasAnyAncestor(hasTestTag("report-summary-table"))).assertIsDisplayed()
-        shot("24-report-table-scrolled-amount")
         compose.onNodeWithTag("nav-HOME").performClick()
         compose.onNodeWithTag("nav-HOME").assertIsSelected()
         compose.onNodeWithTag("nav-REPORTS").assertIsNotSelected()
@@ -494,6 +536,8 @@ class OrbitUiSmokeTest {
             Box(Modifier.width(320.dp).fillMaxHeight().testTag("ime-app-window")) { CarManagerRoot(repository) }
         }
         compose.onNodeWithTag("nav-SERVICES").performClick()
+        // Round 5: ＋ opens the wizard; «همه در یک صفحه» is the one-page form with the IME-safe actions.
+        compose.onNodeWithTag("wizard-one-page").performClick()
         val km = compose.onNode(hasText("کیلومتر") and hasSetTextAction())
         km.performScrollTo().performClick()
         km.performTextInput("80")
@@ -792,14 +836,9 @@ class OrbitUiSmokeTest {
 
     @Test fun financialInsightsUseSameRecordedTotalsAndSeparateVehicleRatios() {
         render { CarManagerRoot(repository) }
+        // Round 5: the «مقایسه خالص» card left Reports; the stored totals behind it stay exact.
         compose.onNodeWithTag("nav-REPORTS").performClick()
-        compose.onNodeWithTag("report-list").performScrollToNode(hasTestTag("financial-comparison"))
-        compose.waitUntil(15_000) { compose.onAllNodesWithTag("comparison-details").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithTag("comparison-details").performClick()
-        compose.onNodeWithTag("report-list").performScrollToNode(hasText("خالص خودرو / کیلومتر"))
-        compose.waitUntil(15_000) { compose.onAllNodesWithText("21,000 تومان").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("21,000 تومان").assertIsDisplayed()
-        shot("31-financial-comparison")
+        compose.onAllNodesWithTag("financial-comparison").assertCountEquals(0)
         val today = Jalali.todayString(); val date = Jalali.parse(today)!!
         val current = runBlocking { repository.insights.financial(Jalali.format(date.year,date.month,1), today).first() }
         assertEquals(1_645_000.0, current.net, 0.0)

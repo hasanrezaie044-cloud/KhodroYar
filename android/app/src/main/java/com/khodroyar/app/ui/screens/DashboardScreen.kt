@@ -22,8 +22,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.khodroyar.app.core.analytics.Analytics
 import com.khodroyar.app.core.analytics.AttentionItem
-import com.khodroyar.app.core.analytics.AttentionKind
-import com.khodroyar.app.core.analytics.AttentionLevel
 import com.khodroyar.app.core.analytics.DailyTrends
 import com.khodroyar.app.core.analytics.HomeGoalLine
 import com.khodroyar.app.core.finance.MaintenanceType
@@ -112,9 +110,6 @@ fun DashboardScreen(
                     privacy = settings.privacyMode, onTogglePrivacy = onTogglePrivacy, onSetGoal = onOpenSettings,
                     holidayTitle = holidayTitle,
                 )
-            }
-            if (attention.isNotEmpty()) item(key = "home-attention") {
-                AttentionCard(attention, onOpenAttention, onOpenNotifications)
             }
             item(key = "home-grid") {
                 val costPerKm = com.khodroyar.app.core.analytics.CostPerKm.of(monthFuel, monthMaintenance, monthSummary.totalKm)
@@ -311,57 +306,6 @@ private fun HeroMini(label: String, value: String, icon: ImageVector, modifier: 
             }
             Text(value, color = hero.text, style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp), fontWeight = FontWeight.Bold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-    }
-}
-
-/* ---------------------------------------------------------- needs attention */
-
-/** «نیاز به توجه»: the three most pressing items of the notification centre, with a direct action. */
-@Composable
-private fun AttentionCard(items: List<AttentionItem>, onOpen: (AttentionItem) -> Unit, onAll: () -> Unit) {
-    PaperCard(modifier = Modifier.testTag("home-attention-card"), contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 4.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(tr("نیاز به توجه", "Needs attention"), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            TextButton(onClick = onAll) { Text(tr("همه", "All") + if (items.size > 3) " (${money(items.size)})" else "") }
-        }
-        items.take(3).forEachIndexed { index, item ->
-            if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            HomeAttentionRow(item) { onOpen(item) }
-        }
-    }
-}
-
-@Composable
-private fun HomeAttentionRow(item: AttentionItem, onClick: () -> Unit) {
-    val urgent = item.level == AttentionLevel.URGENT
-    val tone = when {
-        urgent -> Tone.ERROR
-        item.kind == AttentionKind.INSTALLMENT -> Tone.SECONDARY
-        item.kind == AttentionKind.BACKUP -> Tone.PRIMARY
-        else -> Tone.WARNING
-    }
-    Surface(onClick = onClick, color = Color.Transparent, modifier = Modifier.fillMaxWidth().testTag("attention-${item.id}")) {
-        Row(Modifier.heightIn(min = 64.dp).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            ShapeIcon(item.kind.icon, tone = tone, shape = ExpressiveShapes.Cookie6, size = 42.dp)
-            Column(Modifier.weight(1f)) {
-                Text(item.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(item.body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            // Colour is never the only signal: the state or the next action is always written.
-            when {
-                urgent && (item.days ?: 0) < 0 || urgent && item.kind == AttentionKind.MAINTENANCE ->
-                    TonePill(tr("گذشته", "Overdue"), tone = Tone.ERROR, icon = Icons.Outlined.Error)
-                item.kind == AttentionKind.DOCUMENT -> OutlinedButton(onClick = onClick, modifier = Modifier.heightIn(min = 36.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp)) { Text(tr("تمدید", "Renew")) }
-                item.kind == AttentionKind.INSTALLMENT -> FilledTonalButton(onClick = onClick, modifier = Modifier.heightIn(min = 36.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp)) { Text(tr("پرداخت", "Pay")) }
-                item.kind == AttentionKind.BACKUP -> FilledTonalButton(onClick = onClick, modifier = Modifier.heightIn(min = 36.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp)) { Text(tr("پشتیبان", "Back up")) }
-                else -> TonePill(tr("به‌زودی", "Soon"), tone = Tone.WARNING)
-            }
         }
     }
 }

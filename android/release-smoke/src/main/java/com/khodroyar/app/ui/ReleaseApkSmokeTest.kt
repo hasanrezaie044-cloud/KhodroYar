@@ -181,6 +181,9 @@ class ReleaseApkSmokeTest {
                 find(By.descStartsWith("1405/07/05،")).click()
                 find(By.text("انتخاب")).click()
                 find(By.desc("تاریخ سرویس: 1405/07/05"))
+                // 6.0.0 round 5: the real three-step wizard; save lives on step 3.
+                tagged("wizard-next").click(); device.waitForIdle()
+                tagged("wizard-next").click(); device.waitForIdle()
                 tagged("service-save").click()
                 assertTrue("Successful save resets the real form", device.wait(Until.gone(By.desc("تاریخ سرویس: 1405/07/05")), 30000))
             }

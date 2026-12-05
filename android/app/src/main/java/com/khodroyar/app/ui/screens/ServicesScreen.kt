@@ -19,7 +19,7 @@ import com.khodroyar.app.data.repo.AppRepository
  */
 @Composable
 fun ServicesScreen(repository: AppRepository, onClose: (() -> Unit)? = null) {
-    ServiceFormScreen(
+    ServiceEntryScreen(
         repository = repository,
         initialDate = Jalali.todayString(),
         editing = null,

@@ -342,14 +342,14 @@ fun CarManagerRoot(
                                     onFullService = { date -> overlay = Overlay.NewServiceOn(date) },
                                     onDone = { overlay = null })
                             }
-                            is Overlay.EditService -> ServiceFormScreen(
+                            is Overlay.EditService -> ServiceEntryScreen(
                                 repository = repository,
                                 initialDate = target.service.date,
                                 editing = target.service,
                                 onDone = { overlay = null },
                                 onClose = { overlay = null },
                             )
-                            is Overlay.NewServiceOn -> ServiceFormScreen(
+                            is Overlay.NewServiceOn -> ServiceEntryScreen(
                                 repository = repository,
                                 initialDate = target.date,
                                 editing = null,

@@ -80,16 +80,12 @@ fun ReportsScreen(
     var from by remember { mutableStateOf(monthRange.first) }
     var to by remember { mutableStateOf(monthRange.second) }
     var typeFilter by remember { mutableStateOf<ServiceType?>(null) }
-    var showDetails by rememberSaveable { mutableStateOf(false) }
-    var annualExpanded by rememberSaveable { mutableStateOf(false) }
-    var recentExpanded by rememberSaveable { mutableStateOf(false) }
 
     val allServices by remember(from, to) { repository.insights.serviceRecords(from, to) }.collectAsState(initial = emptyList())
     val allFuels by remember(from, to) { repository.insights.fuelRecords(from, to) }.collectAsState(initial = emptyList())
     val allMaintenance by remember(from, to) { repository.insights.maintenanceRecords(from, to) }.collectAsState(initial = emptyList())
     val allPersonalExpenses by remember(from, to) { repository.insights.expenseRecords(from, to) }.collectAsState(initial = emptyList())
     val allPersonalIncomes by remember(from, to) { repository.insights.incomeRecords(from, to) }.collectAsState(initial = emptyList())
-    val recent by remember { repository.insights.latestServices() }.collectAsState(initial = emptyList())
 
     val services = remember(allServices, from, to, typeFilter) {
         allServices
@@ -354,7 +350,7 @@ fun ReportsScreen(
                         }
                     }
                     RangeSegment(null, selectedPreset == "custom", Modifier.width(52.dp).testTag("report-range-custom")) {
-                        scope.launch { listState.animateScrollToItem(customRangeIndex(annualExpanded, recentExpanded, recent.size)) }
+                        scope.launch { listState.animateScrollToItem(CUSTOM_RANGE_INDEX) }
                     }
                 }
                 if (filterOpen || typeFilter != null) {
@@ -365,47 +361,6 @@ fun ReportsScreen(
                             FilterChip(selected = typeFilter == opt, onClick = { typeFilter = opt },
                                 label = { Text(opt?.label ?: "همه", maxLines = 1, overflow = TextOverflow.Ellipsis) })
                         }
-                    }
-                }
-            }
-        }
-
-        item(key = "comparison") { FinancialComparisonSection(repository, from, to, today) }
-
-        /* --------------------------------------------- by service type (share of km) */
-        item(key = "by-type") {
-            PaperCard(Modifier.testTag("report-by-type")) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(tr("بر اساس نوع سرویس", "By service type"), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    Text(tr("سهم کیلومتر", "Share of km"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                if (summary.rows.isEmpty()) {
-                    Spacer(Modifier.height(10.dp))
-                    Text(tr("برای این بازه گزارشی نیست", "No report for this range"), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                } else {
-                    val shareColors = listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary, appAccents.chart.getOrElse(4) { MaterialTheme.colorScheme.tertiary },
-                        MaterialTheme.colorScheme.tertiary, MaterialTheme.colorScheme.error)
-                    val kmTotal = summary.totals.totalKm.takeIf { it > 0 }
-                    summary.rows.forEachIndexed { index, row ->
-                        Spacer(Modifier.height(12.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(row.label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                            Spacer(Modifier.weight(1f))
-                            Text(typeLine(row.count, row.totalKm, row.totalHours), style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        val fraction = kmTotal?.let { (row.totalKm / it).toFloat().coerceIn(0f, 1f) }
-                            ?: (row.count.toFloat() / summary.totals.count.coerceAtLeast(1))
-                        ShareBar(fraction, shareColors[index % shareColors.size])
-                    }
-                    HorizontalDivider(Modifier.padding(top = 12.dp, bottom = 10.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(tr("جمع کل", "Total"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.weight(1f))
-                        Text(typeLine(summary.totals.count, summary.totals.totalKm, summary.totals.totalHours),
-                            style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1)
                     }
                 }
             }
@@ -483,24 +438,6 @@ fun ReportsScreen(
                     icon = Icons.Outlined.DocumentScanner, onClick = onWorkReport)
             }
         }
-        item(key = "annual-toggle") {
-            CollapsibleSectionTitle("آمار سال ${ymd.year}", icon = Icons.Outlined.CalendarToday,
-                expanded = annualExpanded, onToggle = { annualExpanded = !annualExpanded },
-                englishTitle = "Annual statistics · ${ymd.year}", modifier = Modifier.testTag("report-annual-toggle"))
-        }
-        if (annualExpanded) item(key = "annual") { AnnualReportStatistics(repository, ymd.year) }
-        item(key = "recent-toggle") {
-            CollapsibleSectionTitle(tr("آخرین سرویس‌ها", "Recent services"), icon = Icons.Outlined.History,
-                expanded = recentExpanded, onToggle = { recentExpanded = !recentExpanded },
-                modifier = Modifier.testTag("report-recent-toggle"))
-        }
-        if (recentExpanded) {
-            if (recent.isEmpty()) item(key = "recent-empty") { EmptyState(tr("سرویسی ثبت نشده", "No services yet"), icon = Icons.Outlined.Route) }
-            else items(recent, key = { "recent-${it.id}" }) { service ->
-                ServiceRow(service, onClick = { onOpenService(service) }, modifier = Modifier.testTag("report-recent-${service.id}"))
-            }
-        }
-
         /* --------------------------------------------- custom range (calendar segment) */
         item(key = "custom-range") {
             FormSection(tr("بازهٔ دلخواه", "Custom range"), Icons.Outlined.DateRange) {
@@ -520,76 +457,11 @@ fun ReportsScreen(
             }
         }
 
-        /* ----------------------------------------- summary table by service type */
-        item(key = "table-title") { SectionTitle("خلاصه بر اساس نوع سرویس", "${summary.rows.size} نوع", Icons.Outlined.TableChart) }
-        if (summary.rows.isEmpty()) {
-            item(key = "table-empty") { EmptyState("برای این بازه گزارشی نیست", icon = Icons.Outlined.Assessment) }
-        } else {
-            item(key = "table") {
-                SurfaceCard(contentPadding = 10.dp) {
-                    DataTable(
-                        modifier = Modifier.testTag("report-summary-table"),
-                        columns = listOf(
-                            TableColumn("نوع سرویس", 92.dp, numeric = false),
-                            TableColumn("کیلومتر", 76.dp),
-                            TableColumn("ساعت", 62.dp),
-                            TableColumn("تعداد", 56.dp),
-                            TableColumn("عوارضی", 62.dp),
-                            TableColumn("مبلغ (تومان)", 112.dp),
-                        ),
-                        rows = summary.rows.map { row ->
-                            listOf(
-                                row.label,
-                                money(row.totalKm),
-                                Analytics.formatHours(row.totalHours),
-                                row.count.toString(),
-                                row.tollCount.toString(),
-                                amount(row.totalAmount),
-                            )
-                        },
-                        totalsRow = listOf(
-                            "جمع کل",
-                            money(summary.totals.totalKm),
-                            Analytics.formatHours(summary.totals.totalHours),
-                            summary.totals.count.toString(),
-                            summary.totals.tollCount.toString(),
-                            amount(summary.totals.totalAmount),
-                        ),
-                    )
-                }
-            }
-        }
-
-        /* -------------------------------------------------- fuel & maintenance */
-        item(key = "fuel-maint-title") { SectionTitle("سوخت و تعمیرات این بازه", icon = Icons.Outlined.Receipt) }
-        item(key = "fuel-maint") {
-            SurfaceCard {
-                InfoRow(
-                    "سوخت (${fuels.size} رکورد)",
-                    "${money(fuels.sumOf { it.liters })} لیتر · ${amount(fuels.sumOf { it.total })}",
-                )
-                InfoRow("تعمیرات (${maintenance.size} رکورد)", amount(maintenance.sumOf { it.cost }))
-            }
-        }
-
-        /* --------------------------------------- service detail, collapsed by default */
-        item(key = "details-toggle") {
-            ActionRow(
-                title = if (showDetails) "بستن جزئیات سرویس‌ها" else "نمایش جزئیات سرویس‌ها",
-                subtitle = "${services.size} رکورد در این بازه",
-                icon = if (showDetails) Icons.Outlined.UnfoldLess else Icons.Outlined.UnfoldMore,
-                onClick = { showDetails = !showDetails },
-            )
-        }
-        if (showDetails) {
-            items(services, key = { it.id }) { ServiceRow(it, detailed = true, onClick = { onOpenService(it) }) }
-        }
     }
 }
 
-/** Index of the «بازهٔ دلخواه» item: range, comparison, by-type, cost-mix, exports, work report, annual toggle (+annual), recent toggle (+recent). */
-private fun customRangeIndex(annual: Boolean, recentOpen: Boolean, recentCount: Int): Int =
-    8 + (if (annual) 1 else 0) + (if (recentOpen) recentCount.coerceAtLeast(1) else 0)
+/** Index of the «بازهٔ دلخواه» item: range, cost-mix, exports, work report, custom range. */
+private const val CUSTOM_RANGE_INDEX = 4
 
 /** «۱ تا ۱۱ آذر ۱۴۰۵» when the range sits inside one month, else the plain dates. */
 @Composable
@@ -601,18 +473,6 @@ private fun rangeSubtitle(from: String, to: String): String {
         a.year == b.year -> tr("${a.day} ${Jalali.monthName(a.month)} تا ${b.day} ${Jalali.monthName(b.month)} ${a.year}",
             "${a.day} ${Jalali.monthName(a.month)} – ${b.day} ${Jalali.monthName(b.month)} ${a.year}")
         else -> "$from تا $to"
-    }
-}
-
-@Composable
-private fun typeLine(count: Int, km: Double, hours: Double): String =
-    tr("${money(count)} سرویس  |  ${money(km)} کم  |  ${Analytics.formatHours(hours)} ساعت",
-        "$count trips  |  ${money(km)} km  |  ${Analytics.formatHours(hours)} h")
-
-@Composable
-private fun ShareBar(fraction: Float, color: Color) {
-    Box(Modifier.fillMaxWidth().height(8.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(50))) {
-        if (fraction > 0f) Box(Modifier.fillMaxHeight().fillMaxWidth(fraction.coerceAtLeast(0.03f)).background(color, RoundedCornerShape(50)))
     }
 }
 
