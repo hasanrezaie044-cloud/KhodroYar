@@ -144,12 +144,16 @@ class Release591UiTest {
     // ------------------------------------------------------------------ finance scroll
 
     private fun purchasesHeaderScrollsWithTheList(shotName: String?) {
-        compose.onNodeWithText("خرید شخصی").performClick()
+        compose.onNode(hasText("خرید شخصی") and isSelectable()).performClick()
         waitForTag("purchases-list")
         val month = Jalali.parse(today)!!.month
-        waitForTag("purchases-month-$month")
+        // Round 5 (B-08): the year total, category donut and latest purchases sit above the month booklet.
+        val title = "جمع خریدهای ${Jalali.parse(today)!!.year}"
+        waitForTag("purchases-header")
         assertTrue("header starts on screen", visibleInside("purchases-header", "purchases-list"))
-        assertEquals("exactly one purchases title", 1, displayedTextCount("خریدهای شخصی", "purchases-list"))
+        assertEquals("exactly one purchases title", 1, displayedTextCount(title, "purchases-list"))
+        compose.onNodeWithTag("purchases-list").performScrollToNode(hasTestTag("purchases-month-$month"))
+        waitForTag("purchases-month-$month")
         compose.onNodeWithTag("purchases-month-$month").performClick()
         waitForTag("purchase-row-p-1")
         // Scroll DOWN with real swipes: the year row and the title must leave the screen.
@@ -157,16 +161,18 @@ class Release591UiTest {
         compose.waitForIdle()
         assertFalse("title must not stay frozen", visibleInside("purchases-header", "purchases-list"))
         assertFalse("year row must not stay frozen", visibleInside("purchases-year-row", "purchases-list"))
-        assertEquals("no duplicated/overlaid title", 0, displayedTextCount("خریدهای شخصی", "purchases-list"))
+        assertEquals("no duplicated/overlaid title", 0, displayedTextCount(title, "purchases-list"))
         if (shotName != null) shot("$shotName-scrolled")
         // Scroll UP again: the header comes back exactly once, above the booklet.
         repeat(12) { compose.onNodeWithTag("purchases-list").performTouchInput { swipeDown() } }
         compose.waitForIdle()
         assertTrue("header returns at the top", visibleInside("purchases-header", "purchases-list"))
-        assertEquals(1, displayedTextCount("خریدهای شخصی", "purchases-list"))
+        assertEquals(1, displayedTextCount(title, "purchases-list"))
         val header = compose.onNodeWithTag("purchases-header").fetchSemanticsNode().boundsInRoot
-        val summary = compose.onNodeWithTag("monthbook-summary").fetchSemanticsNode().boundsInRoot
-        assertTrue("header sits above, not over, the month content", header.bottom <= summary.top + 1f)
+        // The month summary may be scrolled out (and disposed) below the round-5 cards; when present it sits below.
+        compose.onAllNodesWithTag("monthbook-summary").fetchSemanticsNodes().forEach { node ->
+            assertTrue("header sits above, not over, the month content", header.bottom <= node.boundsInRoot.top + 1f)
+        }
         if (shotName != null) shot("$shotName-top")
         // Data and totals are untouched: all 28 rows of this month are still listed.
         assertEquals(28, runBlocking { db.personalExpenses().allOnce().size })

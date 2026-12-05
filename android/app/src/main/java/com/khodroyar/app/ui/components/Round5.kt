@@ -9,6 +9,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.ChevronLeft
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.draw.clip
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -311,4 +317,71 @@ fun shortDayLabel(date: String, time: String = ""): String {
         else -> Jalali.parse(date)?.let { "${it.day} ${Jalali.monthName(it.month)}" } ?: date
     }
     return if (time.isNotBlank()) "$day $time" else day
+}
+
+/** «‹ آذر ۱۴۰۵ ›» month pill. In RTL the start (right) chevron goes forward in time, as on the boards. */
+@Composable
+fun MonthPill(label: String, onPrevious: () -> Unit, onNext: () -> Unit, modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(modifier, shape = RoundedCornerShape(50), color = scheme.surfaceContainer) {
+        Row(Modifier.padding(5.dp), verticalAlignment = Alignment.CenterVertically) {
+            Surface(onClick = onNext, shape = CircleShape, color = scheme.surfaceContainerLowest, modifier = Modifier.size(36.dp)) {
+                Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.ChevronLeft, tr("ماه بعد", "Next month"), Modifier.size(20.dp)) }
+            }
+            Text(label, Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
+            Surface(onClick = onPrevious, shape = CircleShape, color = scheme.surfaceContainerLowest, modifier = Modifier.size(36.dp)) {
+                Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.ChevronRight, tr("ماه قبل", "Previous month"), Modifier.size(20.dp)) }
+            }
+        }
+    }
+}
+
+/** Round-5 segmented tabs: a pill track with the selected tab as a raised white pill (مالی). */
+@Composable
+fun <T> PillSegmented(options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit, modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(50), color = scheme.surfaceContainer) {
+        Row(Modifier.selectableGroup().padding(5.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            options.forEach { option ->
+                val on = option == selected
+                Surface(
+                    modifier = Modifier.weight(1f).heightIn(min = 46.dp).clip(RoundedCornerShape(50))
+                        .selectable(selected = on, role = Role.Tab, onClick = { onSelect(option) }),
+                    shape = RoundedCornerShape(50),
+                    color = if (on) scheme.surfaceContainerLowest else Color.Transparent,
+                    shadowElevation = if (on) 1.dp else 0.dp,
+                ) {
+                    Box(Modifier.padding(horizontal = 4.dp, vertical = 10.dp), contentAlignment = Alignment.Center) {
+                        Text(label(option), style = MaterialTheme.typography.labelLarge, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
+                            color = if (on) scheme.primary else scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Two-line «label / value» tile without an icon (جمع اصل وام‌ها، جمع سود). */
+@Composable
+fun ValueTile(label: String, value: String, modifier: Modifier = Modifier) {
+    PaperCard(modifier, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)) {
+        Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+            overflow = TextOverflow.Ellipsis)
+        Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 4.dp))
+    }
+}
+
+/** Mint advice card with a sparkle (نکتهٔ مالی). */
+@Composable
+fun TipCard(text: androidx.compose.ui.text.AnnotatedString, modifier: Modifier = Modifier) {
+    val pair = toneColors(Tone.POSITIVE)
+    Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), color = pair.container, contentColor = pair.content) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(24.dp))
+            Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        }
+    }
 }

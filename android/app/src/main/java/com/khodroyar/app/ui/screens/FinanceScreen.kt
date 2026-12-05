@@ -12,8 +12,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.automirrored.outlined.TrendingDown
+import androidx.compose.material.icons.automirrored.outlined.TrendingUp
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.sp
+import com.khodroyar.app.ui.theme.LocalDarkTheme
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -71,7 +81,7 @@ fun FinanceScreen(
 
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.padding(horizontal = AppDimens.screenPadding, vertical = 8.dp)) {
-            SegmentedSelector(
+            PillSegmented(
                 options = FinanceTab.entries.toList(),
                 selected = tab,
                 label = { it.label },
@@ -103,17 +113,14 @@ private fun FinanceOverview(
     onPrevious: () -> Unit,
     onNext: () -> Unit,
 ) {
-    val totals by repository.serviceTotals(prefix).collectAsState(initial = ServiceTotals())
-    val fuelCost by repository.fuelCost(prefix).collectAsState(initial = 0.0)
-    val maintenanceCost by repository.maintenanceCost(prefix).collectAsState(initial = 0.0)
-    val purchases by repository.personalExpenseTotal(prefix).collectAsState(initial = 0.0)
-    val personalIncome by repository.personalIncomeTotal(prefix).collectAsState(initial = 0.0)
-    val expenseRows by repository.personalExpenses(prefix).collectAsState(initial = emptyList())
+    val totals by remember(prefix) { repository.serviceTotals(prefix) }.collectAsState(initial = ServiceTotals())
+    val monthServices by remember(prefix) { repository.services(prefix) }.collectAsState(initial = emptyList())
+    val fuelCost by remember(prefix) { repository.fuelCost(prefix) }.collectAsState(initial = 0.0)
+    val maintenanceCost by remember(prefix) { repository.maintenanceCost(prefix) }.collectAsState(initial = 0.0)
+    val purchases by remember(prefix) { repository.personalExpenseTotal(prefix) }.collectAsState(initial = 0.0)
+    val personalIncome by remember(prefix) { repository.personalIncomeTotal(prefix) }.collectAsState(initial = 0.0)
     val loans by repository.loans().collectAsState(initial = emptyList())
-    val byCategory = remember(expenseRows) {
-        expenseRows.groupBy { it.category }.mapValues { (_, rows) -> rows.sumOf { it.amount } }
-            .entries.sortedByDescending { it.value }
-    }
+    val installmentRows by repository.allLoanInstallments().collectAsState(initial = emptyList())
 
     // Installments whose due date falls inside the displayed month.
     val installmentsDue = remember(loans, prefix) {
@@ -121,75 +128,145 @@ private fun FinanceOverview(
             repository.loanSummary(loan).schedule.filter { it.dueDate.startsWith(prefix) }.sumOf { it.amount }
         }
     }
+    val today = remember { Jalali.todayString() }
+    // The next unpaid installment from today on (for the tip card).
+    val next = remember(installmentRows, loans, today) {
+        installmentRows.filter { it.paidDate.isBlank() && it.dueDate >= today }.minByOrNull { it.dueDate }
+            ?.let { row -> Triple(loans.firstOrNull { it.id == row.loanId }?.title?.ifBlank { "وام" } ?: "وام", row.dueDate, row.amount) }
+    }
 
     val income = totals.totalIncome + personalIncome
     val expenses = fuelCost + maintenanceCost + purchases + installmentsDue
     val profit = income - expenses
-    val chartColors = appAccents.chart
-    var selectedPurchase by remember(prefix) { mutableStateOf<String?>(null) }
+    val workDays = remember(monthServices) { monthServices.map { it.date }.distinct().size }
+    val chart = appAccents.chart
+    val parts = listOf(
+        ChartPart("اقساط وام", installmentsDue.toDouble(), chart[1 % chart.size]),
+        ChartPart("خرید شخصی", purchases, chart[2 % chart.size]),
+        ChartPart("سوخت", fuelCost, chart[0]),
+        ChartPart("تعمیرات", maintenanceCost, MaterialTheme.colorScheme.outline),
+    )
+    val monthName = Jalali.monthName(month)
 
     LazyColumn(
-        contentPadding = PaddingValues(
-            start = AppDimens.screenPadding,
-            end = AppDimens.screenPadding,
-            top = AppDimens.gutter,
-            bottom = 32.dp,
-        ),
-        verticalArrangement = Arrangement.spacedBy(AppDimens.gutter),
+        Modifier.fillMaxSize().testTag("finance-overview"),
+        contentPadding = PaddingValues(start = AppDimens.screenPadding, end = AppDimens.screenPadding, top = 4.dp, bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
-            SurfaceCard {
-                MonthNavigator(year, month, onPrevious, onNext, trailing = "${totals.count} سرویس")
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                MonthPill("$monthName $year", onPrevious, onNext)
+                Spacer(Modifier.weight(1f))
+                Text("${money(totals.count)} سرویس  |  ${money(workDays)} روز", style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             }
         }
         item {
-            GradientCard(brush = heroBrush()) {
+            val hero = heroColors()
+            val salmon = if (LocalDarkTheme.current) Color(0xFFFFB4A8) else Color(0xFFF7B2A6)
+            GradientCard(brush = heroBrush(), contentPadding = 20.dp, modifier = Modifier.testTag("finance-balance")) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(tr("تراز این ماه", "This month's balance"), Modifier.weight(1f), color = Color(0xFFB9CFD0),
-                        style = MaterialTheme.typography.labelLarge)
-                    Icon(if (profit >= 0) Icons.Outlined.TrendingUp else Icons.Outlined.TrendingDown, null,
-                        tint = if (profit >= 0) Color(0xFF99E3C7) else Color(0xFFFFB4AB))
+                    Text(tr("تراز این ماه", "This month's balance"), Modifier.weight(1f), color = hero.muted, style = MaterialTheme.typography.titleSmall)
+                    val positive = profit >= 0
+                    Surface(shape = RoundedCornerShape(50), color = (if (positive) hero.accent else salmon).copy(alpha = 0.16f),
+                        contentColor = if (positive) hero.accent else salmon) {
+                        Row(Modifier.padding(horizontal = 12.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(if (positive) "مثبت" else "منفی", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                            Icon(if (positive) Icons.AutoMirrored.Outlined.TrendingUp else Icons.AutoMirrored.Outlined.TrendingDown, null, Modifier.size(16.dp))
+                        }
+                    }
                 }
-                Spacer(Modifier.height(12.dp))
-                Text(amount(profit), color = Color.White, style = MaterialTheme.typography.displaySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(tr("تومان · پس از کسر هزینه و اقساط", "Toman · after expenses and installments"),
-                    color = Color(0xFFB9CFD0), style = MaterialTheme.typography.labelSmall)
-                HorizontalDivider(Modifier.padding(vertical = 18.dp), color = Color.White.copy(alpha = 0.13f))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    HeroStat(tr("درآمد", "Income"), amount(income), Modifier.weight(1f), Icons.Outlined.TrendingUp)
-                    HeroStat(tr("هزینه", "Expenses"), amount(expenses), Modifier.weight(1f), Icons.Outlined.TrendingDown)
-                }
+                Text(amount(profit), color = hero.text, style = MaterialTheme.typography.displaySmall.copy(fontSize = 40.sp, lineHeight = 52.sp),
+                    fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+                Text("تومان  |  درآمد منهای هزینه و اقساط", color = hero.muted, style = MaterialTheme.typography.labelMedium)
+                Spacer(Modifier.height(16.dp))
+                val top = maxOf(income, expenses).takeIf { it > 0 } ?: 1.0
+                HeroBarLine(tr("درآمد", "Income"), income, (income / top).toFloat(), hero.accent, hero.track, hero.muted, hero.text)
+                Spacer(Modifier.height(10.dp))
+                HeroBarLine(tr("هزینه", "Expenses"), expenses, (expenses / top).toFloat(), salmon, hero.track, hero.muted, hero.text)
             }
         }
         item {
-            SurfaceCard {
-                MoneyLine("درآمد سرویس‌ها", totals.totalIncome.toDouble())
-                MoneyLine("درآمد شخصی", personalIncome)
-                HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                MoneyLine("سوخت", fuelCost)
-                MoneyLine("تعمیرات", maintenanceCost)
-                MoneyLine("خریدهای شخصی", purchases)
-                MoneyLine("اقساط این ماه", installmentsDue.toDouble())
+            PaperCard(Modifier.testTag("finance-expense-split"), contentPadding = PaddingValues(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(tr("هزینه‌ها از کجا آمد؟", "Where did expenses go?"), style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text(amount(expenses), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                }
+                Spacer(Modifier.height(14.dp))
+                StackedBar(parts, height = 14.dp)
+                Spacer(Modifier.height(10.dp))
+                parts.forEach { part ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(12.dp).background(part.color, RoundedCornerShape(3.dp)))
+                        Spacer(Modifier.width(10.dp))
+                        Text(part.label, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (part.value <= 0) "بدون هزینه" else percentLabel(part.value / expenses), style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, modifier = Modifier.weight(1f))
+                        Text(amount(part.value), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                }
             }
         }
-        if (byCategory.isNotEmpty()) {
+        val topPart = parts.maxByOrNull { it.value }?.takeIf { it.value > 0 && expenses > 0 }
+        if (topPart != null || next != null) {
             item {
-                SurfaceCard {
-                    Text(tr("تفکیک خریدهای شخصی", "Personal purchases by category"), style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(8.dp))
-                    InteractiveDonutChart(
-                        slices = byCategory.mapIndexed { index, entry ->
-                            val label = try { PurchaseCategory.fromWire(entry.key).label } catch (_: Exception) { entry.key.ifBlank { "—" } }
-                            DonutSlice(entry.key, label, entry.value, chartColors[index % chartColors.size])
-                        },
-                        selectedId = selectedPurchase,
-                        onSelect = { selectedPurchase = it.ifBlank { null } },
-                        centerTitle = tr("خریدهای شخصی", "Personal purchases"),
-                    )
+                val tip = buildAnnotatedString {
+                    if (topPart != null) append("${topPart.label} ${percentLabel(topPart.value / expenses, decimals = 0)} هزینهٔ $monthName است. ")
+                    if (next != null) {
+                        append("قسط بعدی: ")
+                        withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(next.first) }
+                        val d = Jalali.parse(next.second)
+                        append("، ${d?.let { "${it.day} ${Jalali.monthName(it.month)}" } ?: next.second}، ${amount(next.third.toDouble())} تومان.")
+                    }
                 }
+                TipCard(tip, Modifier.testTag("finance-tip"))
             }
         }
     }
+}
+
+@Composable
+private fun HeroBarLine(label: String, value: Double, fraction: Float, color: Color, track: Color, muted: Color, text: Color) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.width(56.dp), color = muted, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+        Box(Modifier.weight(1f).height(14.dp).background(track, RoundedCornerShape(50))) {
+            if (fraction > 0f) Box(Modifier.fillMaxWidth(fraction.coerceIn(0.03f, 1f)).fillMaxHeight().background(color, RoundedCornerShape(50)))
+        }
+        Spacer(Modifier.width(14.dp))
+        Text(amount(value), color = text, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
+    }
+}
+
+/** Month total in millions for the donut centre («۳۸٫۴۵»); below a million the plain amount. */
+@Composable
+private fun compactMillions(value: Double): String {
+    if (LocalPrivacyMode.current) return "••••"
+    return if (value >= 1_000_000) String.format(java.util.Locale.US, "%.2f", value / 1_000_000).trimEnd('0').trimEnd('.').replace('.', '٫')
+    else money(value)
+}
+
+private fun purchaseIcon(category: PurchaseCategory) = when (category) {
+    PurchaseCategory.HOME -> Icons.Outlined.Weekend
+    PurchaseCategory.FOOD -> Icons.Outlined.LocalGroceryStore
+    PurchaseCategory.CLOTHING -> Icons.Outlined.Checkroom
+    PurchaseCategory.HEALTH -> Icons.Outlined.MedicalServices
+    PurchaseCategory.CIGARETTE -> Icons.Outlined.SmokingRooms
+    PurchaseCategory.COFFEE -> Icons.Outlined.LocalCafe
+    PurchaseCategory.RESTAURANT -> Icons.Outlined.Restaurant
+    PurchaseCategory.TRANSPORT -> Icons.Outlined.DirectionsBus
+    PurchaseCategory.ENTERTAINMENT -> Icons.Outlined.Celebration
+    PurchaseCategory.EDUCATION -> Icons.Outlined.School
+    PurchaseCategory.BILLS -> Icons.Outlined.Receipt
+    PurchaseCategory.OTHER -> Icons.Outlined.ShoppingBag
+}
+
+/** «۵۷٫۷٪» style share label (Latin digits are remapped by the font). */
+private fun percentLabel(fraction: Double, decimals: Int = 1): String {
+    val v = (fraction * 100).coerceIn(0.0, 100.0)
+    return if (decimals == 0) "${kotlin.math.round(v).toInt()}٪" else String.format(java.util.Locale.US, "%.${decimals}f", v).replace('.', '٫') + "٪"
 }
 
 @Composable
@@ -215,6 +292,9 @@ private data class LoanPortfolio(
     val nextAmount: Long,
     val nextDate: String,
     val overdueCount: Int,
+    val nextLoanId: String = "",
+    val nextNumber: Int = 0,
+    val activeLoans: Int = 0,
 )
 
 @Composable
@@ -248,6 +328,9 @@ private fun LoansSection(repository: AppRepository) {
         var nextTitle = ""
         var nextAmount = 0L
         var nextDate = ""
+        var nextLoanId = ""
+        var nextNumber = 0
+        var active = 0
         for (loan in loans) {
             val generated = repository.loanSummary(loan).schedule
             val rows = installmentRows.filter { it.loanId == loan.id }.ifEmpty {
@@ -258,6 +341,7 @@ private fun LoansSection(repository: AppRepository) {
             }
             val open = rows.filter { it.paidDate.isBlank() }
             val paidRows = rows.filter { it.paidDate.isNotBlank() }
+            if (open.isNotEmpty()) active += 1
             principal += loan.totalAmount
             total += rows.sumOf { it.amount }
             paid += paidRows.sumOf { it.amount }
@@ -271,6 +355,8 @@ private fun LoansSection(repository: AppRepository) {
                 nextDate = next.dueDate
                 nextAmount = next.amount
                 nextTitle = loan.title.ifBlank { "وام" }
+                nextLoanId = loan.id
+                nextNumber = next.number
             }
         }
         LoanPortfolio(
@@ -288,6 +374,9 @@ private fun LoansSection(repository: AppRepository) {
             nextAmount = nextAmount,
             nextDate = nextDate,
             overdueCount = overdue,
+            nextLoanId = nextLoanId,
+            nextNumber = nextNumber,
+            activeLoans = active,
         )
     }
 
@@ -300,16 +389,32 @@ private fun LoansSection(repository: AppRepository) {
         return
     }
 
-    Column(Modifier.fillMaxSize()) {
+    var sortByNext by rememberSaveable { mutableStateOf(true) }
+    val paidToast = tr("قسط پرداخت‌شده ثبت شد", "Installment marked as paid")
+    // Next open due date and remaining amount per loan, from the stored schedule (generated one for legacy loans).
+    val loanOrder = remember(loans, installmentRows) {
+        loans.associate { loan ->
+            val rows = installmentRows.filter { it.loanId == loan.id }
+            val open = if (rows.isNotEmpty()) rows.filter { it.paidDate.isBlank() }.map { it.dueDate to it.amount }
+                else repository.loanSummary(loan).schedule.filter { !it.paid }.map { it.dueDate to it.amount }
+            loan.id to ((open.minOfOrNull { it.first } ?: "9999/99/99") to open.sumOf { it.second })
+        }
+    }
+    val sortedLoans = remember(loans, loanOrder, sortByNext) {
+        if (sortByNext) loans.sortedBy { loanOrder[it.id]?.first ?: "9999/99/99" }
+        else loans.sortedByDescending { loanOrder[it.id]?.second ?: 0L }
+    }
+
+    Box(Modifier.fillMaxSize()) {
         LazyColumn(
-            Modifier.weight(1f),
+            Modifier.fillMaxSize().testTag("loans-list-scroll"),
             contentPadding = PaddingValues(
                 start = AppDimens.screenPadding,
                 end = AppDimens.screenPadding,
-                top = AppDimens.gutter,
-                bottom = AppDimens.gutter,
+                top = 4.dp,
+                bottom = 96.dp,
             ),
-            verticalArrangement = Arrangement.spacedBy(AppDimens.gutter),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (loans.isEmpty()) {
                 item {
@@ -320,104 +425,53 @@ private fun LoansSection(repository: AppRepository) {
                     )
                 }
             } else {
-                /* ------------------------------------- level 1: headline money */
-                item {
-                    GradientCard(brush = heroBrush()) {
-                        Text(
-                            "مانده کل بدهی",
-                            color = Color.White.copy(alpha = 0.8f),
-                            style = MaterialTheme.typography.labelMedium,
-                        )
-                        Text(
-                            "${amount(portfolio.remainingAmount)} تومان",
-                            color = Color.White,
-                            style = MaterialTheme.typography.displayMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        MetricPair(
-                            first = { m ->
-                                MetricCard(
-                                    "پرداخت‌شده", amount(portfolio.paidAmount),
-                                    Icons.Outlined.CheckCircle, m, compact = true,
-                                )
-                            },
-                            second = { m ->
-                                MetricCard(
-                                    "کل با سود", amount(portfolio.totalWithInterest),
-                                    Icons.Outlined.AccountBalance, m, compact = true,
-                                )
-                            },
-                        )
-                        Spacer(Modifier.height(AppDimens.gap))
-                        MetricPair(
-                            first = { m ->
-                                MetricCard(
-                                    "قابل پرداخت این ماه", amount(portfolio.dueThisMonthAmount),
-                                    Icons.Outlined.EventAvailable, m, compact = true,
-                                )
-                            },
-                            second = { m ->
-                                MetricCard(
-                                    "اقساط این ماه", portfolio.dueThisMonthCount.toString(),
-                                    Icons.Outlined.Receipt, m, compact = true,
-                                )
-                            },
-                        )
+                /* ------------------------------------- B-07: this month's installments */
+                item(key = "loans-hero") {
+                    LoansHero(portfolio, today, monthPrefix) {
+                        if (portfolio.nextLoanId.isNotEmpty()) scope.launch {
+                            repository.toggleInstallment(portfolio.nextLoanId, portfolio.nextNumber)
+                            toast.show(paidToast)
+                        }
+                    }
+                }
+                item(key = "loans-kpis") {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ValueTile(tr("جمع اصل وام‌ها", "Total principal"), amount(portfolio.principalTotal), Modifier.weight(1f))
+                        ValueTile(tr("جمع سود", "Total interest"), amount((portfolio.totalWithInterest - portfolio.principalTotal).coerceAtLeast(0.0)), Modifier.weight(1f))
                     }
                 }
 
-                /* --------------------------------- level 2: secondary figures */
-                item { SectionTitle("آمار وام‌ها", icon = Icons.Outlined.Insights) }
-                item {
-                    SurfaceCard {
-                        InfoRow("تعداد وام‌ها", portfolio.loanCount.toString())
-                        InfoRow("جمع اصل وام‌ها", "${amount(portfolio.principalTotal)} تومان")
-                        InfoRow(
-                            "جمع سود",
-                            "${amount(portfolio.totalWithInterest - portfolio.principalTotal)} تومان",
-                        )
-                        HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                        InfoRow("کل اقساط", portfolio.installmentTotal.toString())
-                        InfoRow("اقساط پرداخت‌شده", portfolio.paidInstallments.toString())
-                        InfoRow("اقساط باقی‌مانده", portfolio.remainingInstallments.toString())
-                        if (portfolio.overdueCount > 0) {
-                            InfoRow(
-                                "اقساط سررسیدگذشته",
-                                portfolio.overdueCount.toString(),
-                                emphasis = true,
-                                valueColor = MaterialTheme.colorScheme.error,
-                            )
+                /* --------------------------------- active loans with progress rings */
+                item(key = "loans-list-title") {
+                    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(tr("وام‌های فعال", "Active loans"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f))
+                        TextButton(onClick = { sortByNext = !sortByNext }, modifier = Modifier.testTag("loans-sort")) {
+                            Text(if (sortByNext) "مرتب‌سازی: قسط بعد" else "مرتب‌سازی: مانده", fontWeight = FontWeight.SemiBold)
                         }
-                        if (portfolio.nextDate.isNotEmpty()) {
-                            HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                            InfoRow(
-                                "قسط بعدی",
-                                "${portfolio.nextTitle} · ${portfolio.nextDate}",
+                    }
+                }
+                item(key = "loans-list") {
+                    val ringColors = appAccents.chart
+                    PaperCard(contentPadding = PaddingValues(horizontal = 14.dp, vertical = 2.dp)) {
+                        sortedLoans.forEachIndexed { index, loan ->
+                            if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            key(loan.id) {
+                            val savedInstallments by remember(loan.id) { repository.loanInstallments(loan.id) }.collectAsState(initial = emptyList())
+                            LoanCard(
+                                loan = loan,
+                                repository = repository,
+                                summary = repository.loanSummary(loan),
+                                installments = savedInstallments,
+                                ringColor = ringColors[index % ringColors.size],
+                                onToggle = { number -> scope.launch { repository.toggleInstallment(loan.id, number) } },
+                                onEditInstallment = { installmentEditing = it },
+                                onDetails = { details = RecordKey(RecordKind.LOAN, loan.id) },
+                                onInstallmentDetails = { details = RecordKey(RecordKind.INSTALLMENT, it.id) },
+                                onEdit = { editing = loan; showForm = true },
+                                onDelete = { pendingDelete = loan },
                             )
-                            InfoRow(
-                                "مبلغ قسط بعدی",
-                                "${amount(portfolio.nextAmount)} تومان",
-                                emphasis = true,
-                                valueColor = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                        if (portfolio.installmentTotal > 0) {
-                            Spacer(Modifier.height(10.dp))
-                            val progress =
-                                portfolio.paidInstallments.toFloat() / portfolio.installmentTotal.toFloat()
-                            LinearProgressIndicator(
-                                progress = { progress },
-                                modifier = Modifier.fillMaxWidth().height(8.dp),
-                                strokeCap = androidx.compose.ui.graphics.StrokeCap.Round,
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                "${(progress * 100).toInt()}٪ از اقساط پرداخت شده",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.bodySmall,
-                            )
+                            }
                         }
                     }
                 }
@@ -430,33 +484,9 @@ private fun LoansSection(repository: AppRepository) {
                 item { SectionTitle("نمودار وام و اقساط", "به تفکیک ماه", Icons.Outlined.ShowChart) }
                 item { LoanMonthlyChart(repository, loans) }
 
-                /* --------------------------------- level 3: per-loan details */
-                item { SectionTitle("جزئیات وام‌ها", "${loans.size} وام · نواری", Icons.Outlined.ListAlt) }
-                items(loans, key = { it.id }) { loan ->
-                    val savedInstallments by repository.loanInstallments(loan.id).collectAsState(initial = emptyList())
-                    LoanCard(
-                        loan = loan,
-                        repository = repository,
-                        summary = repository.loanSummary(loan),
-                        installments = savedInstallments,
-                        onToggle = { index -> scope.launch { repository.toggleInstallment(loan.id, index) } },
-                        onEditInstallment = { installmentEditing = it },
-                        onDetails = { details = RecordKey(RecordKind.LOAN, loan.id) },
-                        onInstallmentDetails = { details = RecordKey(RecordKind.INSTALLMENT, it.id) },
-                        onEdit = { editing = loan; showForm = true },
-                        onDelete = { pendingDelete = loan },
-                    )
-                }
             }
         }
-        Button(
-            onClick = { editing = null; showForm = true },
-            modifier = Modifier
-                .padding(horizontal = AppDimens.screenPadding, vertical = 10.dp)
-                .fillMaxWidth()
-                .heightIn(min = AppDimens.buttonHeight),
-            shape = FieldShape,
-        ) { Icon(Icons.Outlined.Add, null); Spacer(Modifier.width(8.dp)); Text(tr("ثبت وام", "Add Loan")) }
+        RoundFab(tr("وام جدید", "New loan"), Modifier.align(Alignment.BottomEnd).padding(16.dp).testTag("loan-add")) { editing = null; showForm = true }
     }
 
     pendingDelete?.let { loan ->
@@ -508,6 +538,65 @@ private fun LoansSection(repository: AppRepository) {
     }
 }
 
+/** B-07 hero: this month's installments, active loans, wavy paid progress and the next-installment box. */
+@Composable
+private fun LoansHero(portfolio: LoanPortfolio, today: String, monthPrefix: String, onPaid: () -> Unit) {
+    val hero = heroColors()
+    val monthName = Jalali.parse("$monthPrefix/01")?.let { Jalali.monthName(it.month) } ?: ""
+    GradientCard(brush = heroBrush(), contentPadding = 20.dp, modifier = Modifier.testTag("loans-hero")) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("جمع اقساط $monthName", Modifier.weight(1f), color = hero.muted, style = MaterialTheme.typography.titleSmall)
+            Surface(shape = RoundedCornerShape(50), color = hero.tile.copy(alpha = 0.16f), contentColor = hero.text) {
+                Text("${money(portfolio.activeLoans)} وام فعال", Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                    style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1)
+            }
+        }
+        Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(amount(portfolio.dueThisMonthAmount), color = hero.text, fontWeight = FontWeight.Bold, maxLines = 1,
+                style = MaterialTheme.typography.displaySmall.copy(fontSize = 40.sp, lineHeight = 52.sp), modifier = Modifier.weight(1f, fill = false))
+            Text("تومان", color = hero.muted, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(bottom = 10.dp))
+        }
+        val progress = if (portfolio.installmentTotal > 0) portfolio.paidInstallments.toFloat() / portfolio.installmentTotal else 0f
+        WavyProgress(progress, Modifier.fillMaxWidth().padding(top = 14.dp), color = hero.accent, track = hero.track,
+            contentDescription = "${portfolio.paidInstallments} از ${portfolio.installmentTotal} قسط پرداخت شده")
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+            Text("${money(portfolio.paidInstallments)} از ${money(portfolio.installmentTotal)} قسط پرداخت شده  |  ${(progress * 100).toInt()}٪",
+                Modifier.weight(1f), color = hero.muted, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("${money(portfolio.remainingInstallments)} قسط مانده", color = hero.muted, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+        }
+        if (portfolio.nextDate.isNotEmpty()) {
+            Surface(Modifier.fillMaxWidth().padding(top = 16.dp), shape = RoundedCornerShape(20.dp), color = Color.White.copy(alpha = 0.08f)) {
+                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ShapeIcon(Icons.Outlined.Event, tone = Tone.WARNING, shape = ExpressiveShapes.Cookie9, size = 44.dp)
+                    Column(Modifier.weight(1f)) {
+                        val days = Jalali.daysBetween(today, portfolio.nextDate)
+                        val whenText = when {
+                            days < 0 -> "${money(-days)} روز گذشته"
+                            days == 0 -> "امروز"
+                            else -> "${money(days)} روز دیگر"
+                        }
+                        Text("قسط بعدی  |  $whenText", color = if (days < 0) Color(0xFFFFB4A8) else hero.muted,
+                            style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                        val d = Jalali.parse(portfolio.nextDate)
+                        Text("${portfolio.nextTitle}  |  ${d?.let { "${it.day} ${Jalali.monthName(it.month)}" } ?: portfolio.nextDate}",
+                            color = hero.text, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
+                        Text("${amount(portfolio.nextAmount)} تومان", color = hero.text, style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                    Button(onClick = onPaid, shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.buttonColors(containerColor = hero.accent, contentColor = Color(0xFF06302A)),
+                        contentPadding = PaddingValues(horizontal = 16.dp), modifier = Modifier.heightIn(min = 44.dp).testTag("loan-next-paid")) {
+                        Text("پرداخت شد", fontWeight = FontWeight.Bold, maxLines = 1)
+                        Spacer(Modifier.width(6.dp))
+                        Icon(Icons.Outlined.Check, null, Modifier.size(18.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
 /**
  * One loan, as a collapsed strip.
  *
@@ -522,6 +611,7 @@ private fun LoanCard(
     repository: AppRepository,
     summary: LoanCalculator.Summary,
     installments: List<com.khodroyar.app.data.db.LoanInstallmentEntity>,
+    ringColor: Color,
     onToggle: (Int) -> Unit,
     onEditInstallment: (com.khodroyar.app.data.db.LoanInstallmentEntity) -> Unit,
     onDetails: () -> Unit,
@@ -544,11 +634,35 @@ private fun LoanCard(
     val progress = if (scheduleRows.isEmpty()) 0f else paidRows.size.toFloat() / scheduleRows.size.toFloat()
     val next = openRows.minByOrNull { it.dueDate }
 
-    Collapsible(
-        title = loan.title.ifBlank { "وام" },
-        summary = "مانده ${amount(remainingAmount)} تومان · " +
-            "${paidRows.size} از ${scheduleRows.size} قسط",
+    var open by rememberSaveable(loan.id) { mutableStateOf(false) }
+    // B-07 row: progress ring, title + term, remaining and installment count, next due date. Tapping opens the
+    // full breakdown, schedule and actions underneath (nothing from the old loan card was dropped).
+    Row(
+        Modifier.fillMaxWidth().clickable(onClickLabel = if (open) "بستن" else "جزئیات وام") { open = !open }
+            .padding(vertical = 12.dp).testTag("loan-row-${loan.id}"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        ProgressRing(progress, size = 52.dp, stroke = 5.dp, color = ringColor) {
+            Text("${(progress * 100).toInt()}٪", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+        }
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(loan.title.ifBlank { "وام" }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                Text("${money(scheduleRows.size)} ماهه", style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            }
+            Text("مانده ${amount(remainingAmount.toDouble())}  |  قسط ${money(paidRows.size)} از ${money(scheduleRows.size)}",
+                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                overflow = TextOverflow.Ellipsis)
+        }
+        if (next != null) Column(horizontalAlignment = Alignment.Start) {
+            Text("قسط بعد", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            Text(shortDayLabel(next.dueDate), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
+        } else TonePill("تسویه", tone = Tone.POSITIVE)
+    }
+    if (open) Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
         Text(
             "${loan.date} · اصل ${amount(loan.totalAmount)} · سود ${loan.interestPercent.trimNumber()}٪",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -823,8 +937,17 @@ private fun PurchasesSection(
     val scope = rememberCoroutineScope()
     val toast = LocalToast.current
     var selectedYear by remember { mutableStateOf(year) }
+    var selectedMonth by remember { mutableStateOf(Jalali.today().month) }
     val yearPrefix = "$selectedYear/"
-    val total by repository.personalExpenseTotal(yearPrefix).collectAsState(initial = 0.0)
+    val total by remember(yearPrefix) { repository.personalExpenseTotal(yearPrefix) }.collectAsState(initial = 0.0)
+    val monthPrefix = "$selectedYear/${selectedMonth.toString().padStart(2, '0')}"
+    val prevYear = if (selectedMonth == 1) selectedYear - 1 else selectedYear
+    val prevMonth = if (selectedMonth == 1) 12 else selectedMonth - 1
+    val prevPrefix = "$prevYear/${prevMonth.toString().padStart(2, '0')}"
+    val monthExpenses by remember(monthPrefix) { repository.personalExpenses(monthPrefix) }.collectAsState(initial = emptyList())
+    val prevExpenses by remember(prevPrefix) { repository.personalExpenses(prevPrefix) }.collectAsState(initial = emptyList())
+    val yearMonths by remember(selectedYear) { repository.expenseMonths(selectedYear) }.collectAsState(initial = emptyList())
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     var showForm by remember { mutableStateOf(quickDate != null) }
     var editing by remember { mutableStateOf<com.khodroyar.app.data.db.PersonalExpenseEntity?>(null) }
     var details by remember { mutableStateOf<RecordKey?>(null) }
@@ -864,18 +987,130 @@ private fun PurchasesSection(
         return
     }
 
-    Column(Modifier.fillMaxSize()) {
-        // 5.9.1: the section title and the year switcher are the first items of the one
-        // scrolling list. They used to sit above it in a fixed Column, so they stayed frozen
-        // on screen while the booklet scrolled beneath them.
+    val chart = appAccents.chart
+    val legendColors = listOf(1, 0, 2, 5, 4, 3).map { chart[it % chart.size] }
+    val monthName = Jalali.monthName(selectedMonth)
+    val byCategory = remember(monthExpenses) {
+        monthExpenses.groupBy { PurchaseCategory.fromWire(it.category) }.mapValues { (_, rows) -> rows.sumOf { it.amount } }
+            .entries.sortedByDescending { it.value }
+    }
+    val monthTotal = byCategory.sumOf { it.value }
+    val growth = remember(monthExpenses, prevExpenses) {
+        val before = prevExpenses.groupBy { PurchaseCategory.fromWire(it.category) }.mapValues { (_, rows) -> rows.sumOf { it.amount } }
+        monthExpenses.groupBy { PurchaseCategory.fromWire(it.category) }.mapValues { (_, rows) -> rows.sumOf { it.amount } }
+            .map { (cat, now) -> cat to now - (before[cat] ?: 0.0) }.maxByOrNull { it.second }?.takeIf { it.second > 0 }
+    }
+    val yearCount = yearMonths.sumOf { it.count }
+    // Index of the month booklet in the list below (header, donut, [growth], title, [latest], booklet).
+    val bookIndex = 3 + (if (growth != null) 1 else 0) + (if (monthExpenses.isNotEmpty()) 1 else 0)
+    val activeMonths = yearMonths.count { it.count > 0 }
+
+    Box(Modifier.fillMaxSize()) {
+        // 5.9.1: the section header is the first item of the one scrolling list, so it never stays frozen
+        // on screen while the booklet scrolls beneath it.
         LazyColumn(
-            Modifier.weight(1f).testTag("purchases-list"),
-            contentPadding = PaddingValues(horizontal = AppDimens.screenPadding, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(AppDimens.gap),
+            Modifier.fillMaxSize().testTag("purchases-list"),
+            state = listState,
+            contentPadding = PaddingValues(start = AppDimens.screenPadding, end = AppDimens.screenPadding, top = 4.dp, bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            /* ----------------------------------------------- B-08: year total + month pill */
             item(key = "purchases-header") {
-                LedgerYearHeader("خریدهای شخصی", "سال $selectedYear · ${amount(total)} تومان", selectedYear,
-                    onYear = { selectedYear = it }, tag = "purchases")
+                Column(Modifier.fillMaxWidth().testTag("purchases-header")) {
+                    Text("جمع خریدهای $selectedYear", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(amount(total), style = MaterialTheme.typography.displaySmall.copy(fontSize = 36.sp, lineHeight = 48.sp),
+                            fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
+                        Text("تومان", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 8.dp))
+                    }
+                    Row(Modifier.fillMaxWidth().testTag("purchases-year-row"), verticalAlignment = Alignment.CenterVertically) {
+                        Text(buildString {
+                            append("${money(yearCount)} خرید")
+                            if (activeMonths > 0) append("  |  میانگین ماه فعال ${amount(total / activeMonths)}")
+                        }, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.width(8.dp))
+                        MonthPill(monthName,
+                            onPrevious = { if (selectedMonth == 1) { selectedMonth = 12; selectedYear -= 1 } else selectedMonth -= 1 },
+                            onNext = { if (selectedMonth == 12) { selectedMonth = 1; selectedYear += 1 } else selectedMonth += 1 })
+                    }
+                }
+            }
+            /* ------------------------------------------------- category donut of the month */
+            item(key = "purchases-donut") {
+                PaperCard(Modifier.testTag("purchases-donut"), contentPadding = PaddingValues(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        val parts = byCategory.mapIndexed { i, e -> ChartPart(e.key.label, e.value, legendColors[i % legendColors.size]) }
+                        Donut(parts, Modifier.size(132.dp), stroke = 18.dp) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(monthName, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(compactMillions(monthTotal), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1)
+                                Text(if (monthTotal >= 1_000_000) "میلیون" else "تومان", style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (parts.isEmpty()) Text(tr("در این ماه خریدی ثبت نشده است.", "No purchases this month."),
+                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            parts.take(5).forEach { part ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(Modifier.size(10.dp).background(part.color, RoundedCornerShape(50)))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(part.label, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(percentLabel(part.value / monthTotal), style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            /* ------------------------------------------------- biggest growth vs last month */
+            growth?.let { (category, delta) ->
+                item(key = "purchases-growth") {
+                    Surface(onClick = { scope.launch { listState.animateScrollToItem(bookIndex) } }, shape = RoundedCornerShape(22.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth().testTag("purchases-growth")) {
+                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            ShapeIcon(Icons.AutoMirrored.Outlined.TrendingUp, tone = Tone.WARNING, shape = ExpressiveShapes.Cookie9, size = 44.dp)
+                            Column(Modifier.weight(1f)) {
+                                Text("بیشترین رشد نسبت به ${Jalali.monthName(prevMonth)}", style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${category.label}  +${amount(delta)} تومان", style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Icon(Icons.Outlined.ChevronLeft, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+            /* ------------------------------------------------- this month's latest purchases */
+            item(key = "purchases-month-title") {
+                SectionRow("خریدهای $monthName", action = if (monthExpenses.isNotEmpty()) "همه (${money(monthExpenses.size)})" else null,
+                    onAction = { scope.launch { listState.animateScrollToItem(bookIndex) } })
+            }
+            if (monthExpenses.isNotEmpty()) item(key = "purchases-latest") {
+                val tones = listOf(Tone.POSITIVE, Tone.PRIMARY, Tone.POSITIVE, Tone.WARNING, Tone.SECONDARY)
+                PaperCard(contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)) {
+                    monthExpenses.sortedWith(compareByDescending<com.khodroyar.app.data.db.PersonalExpenseEntity> { it.date }.thenByDescending { it.timestamp })
+                        .take(3).forEachIndexed { index, expense ->
+                            if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            val category = PurchaseCategory.fromWire(expense.category)
+                            Row(Modifier.fillMaxWidth().clickable { details = RecordKey(RecordKind.EXPENSE, expense.id) }.padding(vertical = 10.dp)
+                                .testTag("purchase-latest-${expense.id}"), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                ShapeIcon(purchaseIcon(category), tone = tones[category.ordinal % tones.size], shape = ExpressiveShapes.Cookie9, size = 42.dp)
+                                Column(Modifier.weight(1f)) {
+                                    Text(expense.title.ifBlank { category.label }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("${category.label}  |  ${shortDayLabel(expense.date)}", style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                NegativeAmount(expense.amount)
+                            }
+                        }
+                }
             }
             // 5.9.0: month booklet; per-module search removed (global search still covers purchases).
             item(key = "purchases-book") {
@@ -907,14 +1142,7 @@ private fun PurchasesSection(
                 }
             }
         }
-        Button(
-            onClick = { showForm = true },
-            modifier = Modifier
-                .padding(horizontal = AppDimens.screenPadding, vertical = 10.dp)
-                .fillMaxWidth()
-                .heightIn(min = AppDimens.buttonHeight),
-            shape = FieldShape,
-        ) { Icon(Icons.Outlined.Add, null); Spacer(Modifier.width(8.dp)); Text(tr("ثبت خرید شخصی", "Add Personal Purchase")) }
+        RoundFab(tr("ثبت خرید", "Add purchase"), Modifier.align(Alignment.BottomEnd).padding(16.dp).testTag("purchase-add")) { showForm = true }
     }
     details?.let { key ->
         val goneText = tr("این رکورد دیگر وجود ندارد", "This record no longer exists")

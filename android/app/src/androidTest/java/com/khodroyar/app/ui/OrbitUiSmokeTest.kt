@@ -612,7 +612,7 @@ class OrbitUiSmokeTest {
         shot("37-traffic-legacy-response-six-routes")
         compose.onNodeWithTag("traffic-refresh").performScrollTo().performClick()
         compose.waitUntil(30_000) {
-            requests.size == 12 && compose.onAllNodesWithText("بروزرسانی").fetchSemanticsNodes().size == 1
+            requests.size == 12 && compose.onAllNodesWithText("به‌روزرسانی").fetchSemanticsNodes().size == 1
         }
         compose.onNodeWithTag("traffic-refresh").assertIsEnabled()
         compose.onNodeWithTag("traffic-error").assertDoesNotExist()

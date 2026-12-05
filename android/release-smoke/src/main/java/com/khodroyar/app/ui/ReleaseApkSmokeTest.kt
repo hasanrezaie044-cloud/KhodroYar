@@ -51,13 +51,16 @@ class ReleaseApkSmokeTest {
         fun find(selector: BySelector, timeout: Long = 30000): UiObject2 = device.wait(Until.findObject(selector), timeout)
             ?: throw AssertionError("UI element not found: $selector; stages=$stages")
         fun tagged(value: String, timeout: Long = 30000) = find(By.res(value), timeout)
+        fun safeScroll(list: UiObject2, direction: Direction, percent: Float): Boolean =
+            try { list.scroll(direction, percent) } catch (_: androidx.test.uiautomator.StaleObjectException) { device.waitForIdle(); true }
         fun scrollTo(selector: BySelector, container: String): UiObject2 {
             var scan = Direction.DOWN
             var turned = false
             repeat(48) {
                 val list = tagged(container)
-                val viewport = list.visibleBounds
-                val bounds = device.findObject(selector)?.visibleBounds
+                // A recomposition (e.g. a form reset after save) can replace the nodes between lookups; retry.
+                val viewport = try { list.visibleBounds } catch (_: androidx.test.uiautomator.StaleObjectException) { device.waitForIdle(); return@repeat }
+                val bounds = try { device.findObject(selector)?.visibleBounds } catch (_: androidx.test.uiautomator.StaleObjectException) { device.waitForIdle(); return@repeat }
                 // Accessibility exposes a card as soon as even its title peeks
                 // into the viewport. Its count/controls can still be clipped.
                 // Bring the actual target away from BOTH clipping edges before
@@ -66,8 +69,8 @@ class ReleaseApkSmokeTest {
                 if (bounds != null && bounds.width() > 0 && bounds.height() > 0) {
                     if (bounds.top > viewport.top + 6 && bounds.bottom < viewport.bottom - 6)
                         return find(selector)
-                    list.scroll(if (bounds.bottom >= viewport.bottom - 6) Direction.DOWN else Direction.UP, .25f)
-                } else if (!list.scroll(scan, .4f)) {
+                    safeScroll(list, if (bounds.bottom >= viewport.bottom - 6) Direction.DOWN else Direction.UP, .25f)
+                } else if (!safeScroll(list, scan, .4f)) {
                     if (turned) throw AssertionError("Cannot find $selector in $container; stages=$stages")
                     scan = Direction.UP; turned = true
                 }
@@ -185,7 +188,10 @@ class ReleaseApkSmokeTest {
                 tagged("wizard-next").click(); device.waitForIdle()
                 tagged("wizard-next").click(); device.waitForIdle()
                 tagged("service-save").click()
-                assertTrue("Successful save resets the real form", device.wait(Until.gone(By.desc("تاریخ سرویس: 1405/07/05")), 30000))
+                // Step 3 has no date row, so wait for the save itself: the wizard leaves step 3 and starts again at step 1.
+                assertTrue("Successful save resets the real wizard", device.wait(Until.gone(By.res("service-save")), 30000))
+                assertTrue("Wizard is back on step 1", device.wait(Until.hasObject(By.res("wizard-date-today")), 30000))
+                device.waitForIdle()
             }
             stage("three actual synthetic app services registered through the signed app's real form for 1405/07/05")
             tagged("nav-REPORTS").click()

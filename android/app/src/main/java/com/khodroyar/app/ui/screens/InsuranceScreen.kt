@@ -2,6 +2,9 @@ package com.khodroyar.app.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
@@ -39,14 +42,12 @@ import com.khodroyar.app.ui.theme.AppDimens
 import kotlinx.coroutines.launch
 
 /**
- * Insurance & documents.
+ * Insurance & documents (6.0.0 round 5, board B-09).
  *
- * Brought up to the same shape as the other tools screens (Fuel/Maintenance): a metric
- * row up top, a full-screen form instead of an AlertDialog, delete now asks for
- * confirmation first (it didn't before), and fields go through the shared
- * JalaliDateField/MoneyField/SwitchRow components instead of bare TextFields/Checkbox.
- * No field or DAO call was removed — insert-as-upsert (Room's REPLACE conflict
- * strategy) is unchanged, so editing still saves through the same `insert()` call.
+ * Header subtitle «N مدرک | M مورد نزدیک انقضا», the most urgent document as a ring card with «ثبت تمدید» and
+ * «یادآوری», every other document as a card with its remaining-time bar, a «۱۲ ماه آینده» expiry timeline,
+ * dashed «مدارک پیشنهادی» for missing common documents and the «ثبت مدرک» FAB. Every card body opens the
+ * existing details page (there is no separate details button); the form and DAO calls are unchanged.
  */
 @Composable
 fun InsuranceScreen(repository: AppRepository) {
@@ -55,73 +56,81 @@ fun InsuranceScreen(repository: AppRepository) {
     val insurance by repository.insurance.observeAll().collectAsState(initial = emptyList())
     var showForm by remember { mutableStateOf(false) }
     var editingId by remember { mutableStateOf<String?>(null) }
+    var newType by remember { mutableStateOf<String?>(null) }
     var details by remember { mutableStateOf<RecordKey?>(null) }
 
     if (showForm) {
-        InsuranceForm(repository, editingId) { showForm = false; editingId = null }
+        InsuranceForm(repository, editingId, initialType = newType) { showForm = false; editingId = null; newType = null }
         return
     }
 
     val today = remember { Jalali.todayString() }
-    val soonCutoff = remember(today) { Jalali.addMonths(today, 1) }
-    val expiredCount = remember(insurance, today) {
-        insurance.count { it.expiryDate.isNotBlank() && it.expiryDate < today }
+    // Most urgent first: expired, then soonest expiry, undated last.
+    val sorted = remember(insurance, today) {
+        insurance.sortedWith(compareBy<InsuranceEntity> { if (it.expiryDate.isBlank()) 1 else 0 }.thenBy { it.expiryDate })
     }
-    val soonCount = remember(insurance, today, soonCutoff) {
-        insurance.count { it.expiryDate.isNotBlank() && it.expiryDate in today..soonCutoff }
+    val urgentCount = remember(sorted, today) {
+        sorted.count { DocumentStatus.of(it.expiryDate, today).kind.let { k -> k == DocumentStatus.Kind.SOON || k == DocumentStatus.Kind.EXPIRED } }
+    }
+    val featured = remember(sorted, today) {
+        sorted.firstOrNull { DocumentStatus.of(it.expiryDate, today).kind.let { k -> k == DocumentStatus.Kind.SOON || k == DocumentStatus.Kind.EXPIRED } }
+    }
+    val others = remember(sorted, featured) { sorted.filter { it.id != featured?.id } }
+    val suggestions = remember(insurance) {
+        listOf(
+            Triple("معاینهٔ فنی", "معاینه فنی", Icons.Outlined.FactCheck),
+            Triple("کارت خودرو", "کارت خودرو", Icons.Outlined.Badge),
+            Triple("گواهینامه", "گواهینامه", Icons.Outlined.ContactPage),
+        ).filter { (_, type, _) -> insurance.none { type.substringBefore(' ') in it.type } }
     }
 
-    Column(Modifier.fillMaxSize()) {
-        Column(Modifier.padding(horizontal = AppDimens.screenPadding, vertical = 8.dp)) {
-            MetricPair(
-                first = { m ->
-                    MetricCard("تعداد رکورد", insurance.size.toString(), Icons.Outlined.Description, m, compact = true)
-                },
-                second = { m ->
-                    MetricCard(
-                        if (expiredCount > 0) "منقضی‌شده" else "نزدیک به انقضا (۳۰ روز)",
-                        (if (expiredCount > 0) expiredCount else soonCount).toString(),
-                        if (expiredCount > 0) Icons.Outlined.ErrorOutline else Icons.Outlined.NotificationsActive,
-                        m, compact = true,
-                    )
-                },
-            )
-        }
-        if (insurance.isEmpty()) {
-            EmptyState(
-                "بیمه یا مدرکی ثبت نشده",
-                "",
-                Icons.Outlined.Shield,
-                Modifier.weight(1f),
-            )
-        } else {
-            // 5.9.0: booklet covers, most urgent first (expired, then soonest expiry, undated last).
-            val sorted = remember(insurance, today) {
-                insurance.sortedWith(compareBy<InsuranceEntity> { if (it.expiryDate.isBlank()) 1 else 0 }.thenBy { it.expiryDate })
+    ToolHeader(subtitle = "${money(insurance.size)} مدرک  |  ${money(urgentCount)} مورد نزدیک انقضا")
+
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(
+            Modifier.fillMaxSize().testTag("insurance-booklets"),
+            contentPadding = PaddingValues(start = AppDimens.screenPadding, end = AppDimens.screenPadding, top = 8.dp, bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (insurance.isEmpty()) item(key = "empty") {
+                EmptyState("بیمه یا مدرکی ثبت نشده", "", Icons.Outlined.Shield)
             }
-            val columns = if (LocalConfiguration.current.screenWidthDp < 340) 1 else 2
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(columns),
-                modifier = Modifier.weight(1f).testTag("insurance-booklets"),
-                contentPadding = PaddingValues(AppDimens.screenPadding),
-                horizontalArrangement = Arrangement.spacedBy(AppDimens.gap),
-                verticalArrangement = Arrangement.spacedBy(AppDimens.gap),
-            ) {
-                gridItems(sorted, key = { it.id }) { item ->
-                    DocumentBookletCover(item, today) { details = RecordKey(RecordKind.INSURANCE, item.id) }
+            featured?.let { doc ->
+                item(key = "featured-${doc.id}") {
+                    val reminderOn = tr("یادآوری روشن شد", "Reminder on")
+                    val reminderOff = tr("یادآوری خاموش شد", "Reminder off")
+                    FeaturedDocumentCard(doc, today,
+                        onOpen = { details = RecordKey(RecordKind.INSURANCE, doc.id) },
+                        onRenew = { editingId = doc.id; showForm = true },
+                        onReminder = {
+                            scope.launch {
+                                repository.insurance.insert(doc.copy(reminder = !doc.reminder))
+                                toast.show(if (!doc.reminder) reminderOn else reminderOff)
+                            }
+                        })
+                }
+            }
+            items(others, key = { it.id }) { doc ->
+                DocumentCard(doc, today) { details = RecordKey(RecordKind.INSURANCE, doc.id) }
+            }
+            if (sorted.any { it.expiryDate.isNotBlank() }) item(key = "timeline") { ExpiryTimeline(sorted, today) }
+            if (suggestions.isNotEmpty()) {
+                item(key = "suggest-title") {
+                    Text("مدارک پیشنهادی", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(top = 4.dp, start = 4.dp))
+                }
+                item(key = "suggest") {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        suggestions.forEach { (label, type, icon) ->
+                            SuggestedDocument(label, icon, Modifier.weight(1f)) { editingId = null; newType = type; showForm = true }
+                        }
+                        repeat(3 - suggestions.size) { Spacer(Modifier.weight(1f)) }
+                    }
                 }
             }
         }
-        SurfaceCard(modifier = Modifier.padding(horizontal = AppDimens.screenPadding, vertical = 10.dp)) {
-            Button(
-                onClick = { editingId = null; showForm = true },
-                modifier = Modifier.fillMaxWidth().heightIn(min = AppDimens.buttonHeight),
-                shape = FieldShape,
-            ) {
-                Icon(Icons.Outlined.Add, null)
-                Spacer(Modifier.width(8.dp))
-                Text(tr("ثبت بیمه یا مدرک جدید", "Add Insurance / Document"))
-            }
+        RoundFab(tr("ثبت مدرک", "Add document"), Modifier.align(Alignment.BottomEnd).padding(16.dp).testTag("insurance-add")) {
+            editingId = null; newType = null; showForm = true
         }
     }
 
@@ -135,73 +144,219 @@ fun InsuranceScreen(repository: AppRepository) {
     }
 }
 
-/**
- * A document as a green notebook / passport cover (5.9.1): the shared green cover with its
- * stitched spine, category, emblem, title, issuer and an expiry band. The whole cover is the
- * tap target and opens the existing details page; there is no separate details button.
- * Expired documents keep a strong error border and an error-coloured expiry band.
- */
+private fun dayMonthYear(date: String): String = Jalali.parse(date)?.let { "${it.day} ${Jalali.monthName(it.month)} ${it.year}" } ?: date
+
+/** Most urgent document: status pill, title, expiry with weekday, a days-left ring, «ثبت تمدید» and «یادآوری». */
 @Composable
-private fun DocumentBookletCover(item: InsuranceEntity, today: String, onOpen: () -> Unit) {
+private fun FeaturedDocumentCard(item: InsuranceEntity, today: String, onOpen: () -> Unit, onRenew: () -> Unit, onReminder: () -> Unit) {
     val status = remember(item.expiryDate, today) { DocumentStatus.of(item.expiryDate, today) }
-    val category = remember(item.type) { DocumentCategory.of(item.type) }
     val expired = status.kind == DocumentStatus.Kind.EXPIRED
-    val warning = status.tone == com.khodroyar.app.core.records.DetailTone.WARNING
-    val bandColor = when {
-        expired -> MaterialTheme.colorScheme.errorContainer
-        warning -> MaterialTheme.colorScheme.tertiaryContainer
-        else -> Color.White.copy(alpha = 0.12f)
-    }
-    val bandInk = when {
-        expired -> MaterialTheme.colorScheme.onErrorContainer
-        warning -> MaterialTheme.colorScheme.onTertiaryContainer
-        else -> NotebookInk.primary
-    }
+    val days = status.daysLeft ?: 0
+    val accents = com.khodroyar.app.ui.theme.appAccents
+    val warn = toneColors(Tone.WARNING)
+    val ringColor = if (expired) MaterialTheme.colorScheme.error else accents.chart[2 % accents.chart.size]
     val openLabel = tr("باز کردن مدرک", "Open document")
-    val description = "${item.type}، ${category.label}، ${status.label}"
-    val shape = RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = 18.dp, bottomEnd = 18.dp)
-    NotebookCover(
-        shape = shape,
-        border = if (expired) BorderStroke(2.dp, MaterialTheme.colorScheme.error) else null,
-        spine = 10.dp,
+    Surface(
         onClick = onOpen,
-        onClickLabel = openLabel,
-        contentPadding = PaddingValues(12.dp),
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("insurance-booklet-${item.id}")
-            .semantics(mergeDescendants = true) { contentDescription = description },
+        modifier = Modifier.fillMaxWidth().testTag("insurance-booklet-${item.id}")
+            .semantics { contentDescription = "${item.type}، ${status.label}، $openLabel" },
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, if (expired) MaterialTheme.colorScheme.error else warn.content.copy(alpha = 0.45f)),
     ) {
-        Text(category.label, style = MaterialTheme.typography.labelSmall, color = NotebookInk.accent, maxLines = 1)
-        Spacer(Modifier.height(8.dp))
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Surface(shape = CircleShape, color = NotebookInk.accent.copy(alpha = 0.14f), border = BorderStroke(1.dp, NotebookInk.accent.copy(alpha = 0.6f))) {
-                Icon(if (category == DocumentCategory.INSURANCE) Icons.Outlined.Shield else Icons.Outlined.Description, null,
-                    Modifier.padding(10.dp).size(24.dp), tint = NotebookInk.accent)
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
+                    Surface(shape = RoundedCornerShape(50), color = if (expired) MaterialTheme.colorScheme.errorContainer else warn.container,
+                        contentColor = if (expired) MaterialTheme.colorScheme.onErrorContainer else warn.content) {
+                        Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Icon(if (expired) Icons.Outlined.ErrorOutline else Icons.Outlined.Schedule, null, Modifier.size(16.dp))
+                            Text(if (expired) "منقضی شده" else "نزدیک انقضا", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
+                                modifier = Modifier.testTag("insurance-status-${item.id}"))
+                        }
+                    }
+                    Text(item.type.ifBlank { "مدرک" }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 2,
+                        overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
+                    val d = Jalali.parse(item.expiryDate)
+                    Text("انقضا: ${d?.let { "${Jalali.weekdayName(it.year, it.month, it.day)} ${dayMonthYear(item.expiryDate)}" } ?: item.expiryDate}",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                }
+                Spacer(Modifier.width(12.dp))
+                val fraction = if (expired) 1f else (1f - days / 365f).coerceIn(0.05f, 1f)
+                ProgressRing(fraction, size = 112.dp, stroke = 10.dp, color = ringColor) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(money(kotlin.math.abs(days)), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text(if (expired) "روز گذشته" else "روز مانده", style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
             }
-        }
-        Spacer(Modifier.height(8.dp))
-        Text(item.type.ifBlank { "مدرک" }, style = MaterialTheme.typography.titleSmall, color = NotebookInk.primary, maxLines = 2,
-            overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold)
-        if (item.company.isNotBlank()) Text(item.company, style = MaterialTheme.typography.bodySmall, color = NotebookInk.secondary,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Spacer(Modifier.height(10.dp))
-        // Expiry band: the most prominent line on the cover; its colour carries the status.
-        Surface(shape = RoundedCornerShape(10.dp), color = bandColor) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)) {
-                Text(if (item.expiryDate.isBlank()) "بدون تاریخ انقضا" else "انقضا ${item.expiryDate}",
-                    style = MaterialTheme.typography.labelLarge, color = bandInk, fontWeight = FontWeight.Bold, maxLines = 1)
-                Text(status.label, style = MaterialTheme.typography.labelSmall, color = bandInk.copy(alpha = 0.85f), maxLines = 1,
-                    modifier = Modifier.testTag("insurance-status-${item.id}"))
+            Spacer(Modifier.height(16.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(onClick = onRenew, modifier = Modifier.weight(1.75f).heightIn(min = 52.dp).testTag("insurance-renew-${item.id}"),
+                    shape = RoundedCornerShape(50)) {
+                    Icon(Icons.Outlined.Autorenew, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp))
+                    Text("ثبت تمدید", fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+                FilledTonalButton(onClick = onReminder, modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("insurance-reminder-${item.id}"),
+                    shape = RoundedCornerShape(50), contentPadding = PaddingValues(horizontal = 10.dp)) {
+                    Icon(if (item.reminder) Icons.Outlined.NotificationsActive else Icons.Outlined.NotificationsOff, null, Modifier.size(20.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("یادآوری", fontWeight = FontWeight.Bold, maxLines = 1)
+                }
             }
         }
     }
 }
 
+/** A document card: shape icon, title, issuer, status pill and the remaining-time bar. The whole card opens details. */
 @Composable
-private fun InsuranceForm(repository: AppRepository, editingId: String?, onClose: () -> Unit) {
+private fun DocumentCard(item: InsuranceEntity, today: String, onOpen: () -> Unit) {
+    val status = remember(item.expiryDate, today) { DocumentStatus.of(item.expiryDate, today) }
+    val category = remember(item.type) { DocumentCategory.of(item.type) }
+    val tone = when (status.kind) {
+        DocumentStatus.Kind.EXPIRED -> Tone.ERROR
+        DocumentStatus.Kind.SOON -> Tone.WARNING
+        DocumentStatus.Kind.VALID -> Tone.POSITIVE
+        DocumentStatus.Kind.NO_DATE -> Tone.NEUTRAL
+    }
+    val pill = when (status.kind) {
+        DocumentStatus.Kind.EXPIRED -> "منقضی شده"
+        DocumentStatus.Kind.SOON -> "نزدیک انقضا"
+        DocumentStatus.Kind.VALID -> "معتبر"
+        DocumentStatus.Kind.NO_DATE -> "بدون تاریخ"
+    }
+    val openLabel = tr("باز کردن مدرک", "Open document")
+    PaperCard(
+        Modifier.testTag("insurance-booklet-${item.id}").semantics { contentDescription = "${item.type}، ${status.label}، $openLabel" },
+        contentPadding = PaddingValues(16.dp),
+        onClick = onOpen,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ShapeIcon(when (category) {
+                DocumentCategory.INSURANCE -> Icons.Outlined.VerifiedUser
+                DocumentCategory.INSPECTION -> Icons.Outlined.FactCheck
+                DocumentCategory.LICENSE -> Icons.Outlined.Badge
+                DocumentCategory.OWNERSHIP -> Icons.Outlined.Description
+                DocumentCategory.OTHER -> Icons.Outlined.Description
+            }, tone = tone, shape = ExpressiveShapes.Cookie9, size = 48.dp)
+            Column(Modifier.weight(1f)) {
+                Text(item.type.ifBlank { "مدرک" }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+                val sub = listOf(item.company, item.policyNumber).filter { it.isNotBlank() }.joinToString("  |  ")
+                if (sub.isNotBlank()) Text(sub, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            val pair = toneColors(tone)
+            Surface(shape = RoundedCornerShape(50), color = pair.container, contentColor = pair.content) {
+                Text(pill, Modifier.padding(horizontal = 10.dp, vertical = 4.dp).testTag("insurance-status-${item.id}"),
+                    style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+            }
+        }
+        if (item.expiryDate.isNotBlank()) {
+            val days = status.daysLeft ?: 0
+            val remaining = (days / 365f).coerceIn(0f, 1f)
+            Spacer(Modifier.height(14.dp))
+            Box(Modifier.fillMaxWidth().height(8.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(50))) {
+                if (remaining > 0f) Box(Modifier.fillMaxWidth(remaining.coerceAtLeast(0.03f)).fillMaxHeight()
+                    .background(toneColors(tone).content, RoundedCornerShape(50)))
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                Text(if (days >= 0) "${money(days)} روز مانده" else "${money(-days)} روز گذشته", Modifier.weight(1f),
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                Text("تا ${dayMonthYear(item.expiryDate)}", style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            }
+        }
+    }
+}
+
+/** «۱۲ ماه آینده»: expiries in the next year on a month axis (current month at the start edge). */
+@Composable
+private fun ExpiryTimeline(docs: List<InsuranceEntity>, today: String) {
+    val now = remember(today) { Jalali.parse(today) }
+    val upcoming = remember(docs, today) {
+        docs.mapNotNull { doc ->
+            val days = if (doc.expiryDate.isBlank()) null else Jalali.daysBetween(today, doc.expiryDate)
+            if (days == null || days < 0 || days > 365) null else doc to days
+        }
+    }
+    PaperCard(Modifier.testTag("insurance-timeline"), contentPadding = PaddingValues(16.dp)) {
+        Text("۱۲ ماه آینده", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(10.dp))
+        Box(Modifier.fillMaxWidth().height(64.dp)) {
+            Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 7.dp).fillMaxWidth().height(4.dp)
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(50)))
+            var lastBias = -2f
+            var lifted = false
+            upcoming.sortedBy { it.second }.forEach { (doc, days) ->
+                val bias = (days / 365f * 2f - 1f).coerceIn(-0.95f, 0.95f)
+                lifted = if (bias - lastBias < 0.3f) !lifted else false
+                lastBias = bias
+                val tone = if (days <= DocumentStatus.SOON_DAYS) Tone.WARNING else Tone.POSITIVE
+                val pair = toneColors(tone)
+                Column(Modifier.align(androidx.compose.ui.BiasAlignment(bias, 1f)), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Surface(shape = RoundedCornerShape(10.dp), color = pair.container, contentColor = pair.content,
+                        modifier = Modifier.padding(bottom = if (lifted) 22.dp else 4.dp)) {
+                        Text(shortDocName(doc.type), Modifier.padding(horizontal = 8.dp, vertical = 3.dp), style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                    Box(Modifier.size(18.dp).background(MaterialTheme.colorScheme.surfaceContainerLowest, CircleShape).padding(3.dp)
+                        .background(pair.content, CircleShape))
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(Modifier.fillMaxWidth()) {
+            val start = now?.month ?: 1
+            (0 until 12).forEach { i ->
+                val m = (start - 1 + i) % 12 + 1
+                Text(ShortMonths[m - 1], Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            }
+        }
+    }
+}
+
+private fun shortDocName(type: String): String = when {
+    "بدنه" in type -> "بدنه"
+    "ثالث" in type -> "ثالث"
+    "معاینه" in type -> "معاینه"
+    else -> type.trim().split(' ').firstOrNull().orEmpty().take(10).ifBlank { "مدرک" }
+}
+
+/** Dashed «افزودن» card for a common document that is not recorded yet; opens the normal form with the type filled. */
+@Composable
+private fun SuggestedDocument(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, modifier: Modifier, onAdd: () -> Unit) {
+    val outline = MaterialTheme.colorScheme.outline
+    Column(
+        modifier.clip(RoundedCornerShape(20.dp)).clickable(onClick = onAdd)
+            .drawBehind {
+                drawRoundRect(outline.copy(alpha = 0.6f), cornerRadius = androidx.compose.ui.geometry.CornerRadius(20.dp.toPx()),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.2.dp.toPx(),
+                        pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(8.dp.toPx(), 5.dp.toPx()))))
+            }
+            .padding(vertical = 16.dp, horizontal = 6.dp).testTag("insurance-suggest-$label"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(24.dp))
+        Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("افزودن", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+            Icon(Icons.Outlined.Add, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun InsuranceForm(repository: AppRepository, editingId: String?, initialType: String? = null, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     val toast = LocalToast.current
 
-    var type by remember { mutableStateOf("بیمه شخص ثالث") }
+    var type by remember { mutableStateOf(initialType ?: "بیمه شخص ثالث") }
     var expiryDate by remember { mutableStateOf("") }
     var costText by remember { mutableStateOf("") }
     var company by remember { mutableStateOf("") }

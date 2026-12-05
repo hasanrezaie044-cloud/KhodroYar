@@ -10,6 +10,16 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import com.khodroyar.app.ui.theme.LocalDarkTheme
 import com.khodroyar.app.core.jalali.Jalali
 import com.khodroyar.app.core.rates.CarType
 import com.khodroyar.app.core.rates.Rates
@@ -130,138 +140,155 @@ fun RatesScreen(repository: AppRepository) {
         timeBonusServiceTypes = bonusTypes.toList().ifEmpty { Rates.DEFAULT.timeBonusServiceTypes },
     )
 
+    val soon = tr("به‌زودی", "Coming soon")
+    ToolHeader(subtitle = "موتور محاسبهٔ درآمد  |  ${if (inherits) "ارث‌بری از سال قبل" else "نرخ اختصاصی"}") {
+        IconButton(onClick = { toast.show(soon) }, modifier = Modifier.testTag("rates-history")) {
+            Icon(Icons.Outlined.History, tr("تاریخچهٔ نرخ‌ها", "Rate history"))
+        }
+    }
+    var moreOpen by rememberSaveable { mutableStateOf(false) }
+
     LazyColumn(
-        contentPadding = PaddingValues(
-            start = AppDimens.screenPadding,
-            end = AppDimens.screenPadding,
-            top = AppDimens.gutter,
-            bottom = 32.dp,
-        ),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        Modifier.fillMaxSize().testTag("rates-list"),
+        contentPadding = PaddingValues(start = AppDimens.screenPadding, end = AppDimens.screenPadding, top = 8.dp, bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        item {
-            ScreenHeader(
-                "نرخ‌ها و موتور محاسبه",
-                if (inherits) "سال $year · ارث‌بری از سال قبل"
-                else "سال $year · نرخ اختصاصی",
-            )
+        item(key = "years") {
+            val years = remember(ownYears, currentYear) {
+                (ownYears + listOf(currentYear - 2, currentYear - 1, currentYear, currentYear + 1)).distinct().sorted()
+            }
+            YearPills(years, year) {
+                if (dirty) toast.show("تغییرات ذخیره‌نشده رها شد")
+                dirty = false
+                year = it
+            }
         }
-        item {
-            Column {
-                Text(tr("سال مالی", "Fiscal year"), style = MaterialTheme.typography.labelLarge)
-                Spacer(Modifier.height(6.dp))
-                val years = remember(ownYears, currentYear) {
-                    (ownYears + listOf(currentYear - 2, currentYear - 1, currentYear, currentYear + 1))
-                        .distinct().sorted()
+
+        item(key = "km-title") { RateGroupTitle("نرخ کیلومتر") }
+        item(key = "km-night") {
+            RateRow("کیلومتر شب", "تومان به ازای هر کیلومتر", nightKm, Icons.Outlined.DarkMode, Tone.PRIMARY, RowPos.FIRST) { nightKm = it; dirty = true }
+        }
+        item(key = "km-holiday") {
+            RateRow("کیلومتر تعطیل", "تومان به ازای هر کیلومتر", holidayKm, Icons.Outlined.BeachAccess, Tone.WARNING, RowPos.MIDDLE) { holidayKm = it; dirty = true }
+        }
+        item(key = "km-fixed") {
+            RateRow("کیلومتر ثابت / درخواستی", "تومان به ازای هر کیلومتر", fixedRequestKm, Icons.Outlined.Route, Tone.POSITIVE, RowPos.LAST) { fixedRequestKm = it; dirty = true }
+        }
+
+        item(key = "hour-title") { RateGroupTitle("ساعت و عوارضی") }
+        item(key = "hour") {
+            RateRow("نرخ هر ساعت", "تومان", hourRate, Icons.Outlined.Schedule, Tone.PRIMARY, RowPos.FIRST) { hourRate = it; dirty = true }
+        }
+        item(key = "hour-holiday") {
+            RateRow("هر ساعت روزهای تعطیل", "تومان", holidayHourRate, Icons.Outlined.EventBusy, Tone.WARNING, RowPos.MIDDLE) { holidayHourRate = it; dirty = true }
+        }
+        item(key = "toll") {
+            RateRow("نرخ هر عوارضی", "تومان", toll, Icons.Outlined.Toll, Tone.POSITIVE, RowPos.LAST) { toll = it; dirty = true }
+        }
+
+        /* «حقوق ثابت، مرخصی و سوخت | ۳ نرخ دیگر»: opens the remaining rates and engine settings in place. */
+        item(key = "more") {
+            LineCard(radius = 22.dp, onClick = { moreOpen = !moreOpen }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp).testTag("rates-more")) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ShapeIcon(Icons.Outlined.AccountBalanceWallet, tone = Tone.POSITIVE, shape = ExpressiveShapes.Cookie9, size = 44.dp)
+                    Column(Modifier.weight(1f)) {
+                        Text("حقوق ثابت، مرخصی و سوخت", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
+                        Text("۳ نرخ دیگر", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Icon(if (moreOpen) Icons.Outlined.ExpandLess else Icons.Outlined.ChevronLeft, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                ChipRow(years, year, { it.toString() }) {
-                    if (dirty) toast.show("تغییرات ذخیره‌نشده رها شد")
-                    dirty = false
-                    year = it
+            }
+        }
+        if (moreOpen) {
+            item(key = "more-salary") {
+                SurfaceCard(modifier = Modifier.padding(top = 6.dp)) {
+                    MoneyField("نرخ حقوق ثابت", dailySalary, { dailySalary = it; dirty = true }, suffix = "تومان")
+                    Spacer(Modifier.height(10.dp))
+                    MoneyField("نرخ مرخصی", leaveAmount, { leaveAmount = it; dirty = true }, suffix = "تومان")
+                    Spacer(Modifier.height(10.dp))
+                    MoneyField("سوخت دولتی", fuelGov, { fuelGov = it; dirty = true }, suffix = "تومان به ازای هر لیتر")
+                    Spacer(Modifier.height(10.dp))
+                    MoneyField("سوخت نیمه‌آزاد", fuelSemi, { fuelSemi = it; dirty = true }, suffix = "تومان به ازای هر لیتر")
+                    Spacer(Modifier.height(10.dp))
+                    MoneyField("سوخت آزاد", fuelFree, { fuelFree = it; dirty = true }, suffix = "تومان به ازای هر لیتر")
                 }
             }
-        }
-
-        item { SectionTitle("نرخ کیلومتر", icon = Icons.Outlined.Speed) }
-        item {
-            SurfaceCard {
-                MoneyField("کیلومتر شب", nightKm, { nightKm = it; dirty = true }, suffix = "تومان به ازای هر کیلومتر")
-                Spacer(Modifier.height(10.dp))
-                MoneyField("کیلومتر تعطیل", holidayKm, { holidayKm = it; dirty = true }, suffix = "تومان به ازای هر کیلومتر")
-                Spacer(Modifier.height(10.dp))
-                MoneyField("کیلومتر ثابت / درخواستی", fixedRequestKm, { fixedRequestKm = it; dirty = true }, suffix = "تومان به ازای هر کیلومتر")
-            }
-        }
-
-        item { SectionTitle("ساعت و عوارضی", icon = Icons.Outlined.Schedule) }
-        item {
-            SurfaceCard {
-                MoneyField("نرخ هر ساعت", hourRate, { hourRate = it; dirty = true })
-                Spacer(Modifier.height(10.dp))
-                MoneyField("نرخ هر ساعت روزهای تعطیل", holidayHourRate, { holidayHourRate = it; dirty = true }, suffix = "تومان")
-                Spacer(Modifier.height(10.dp))
-                MoneyField("نرخ هر عوارضی", toll, { toll = it; dirty = true })
-            }
-        }
-
-        item { SectionTitle("نرخ سوخت", icon = Icons.Outlined.LocalGasStation) }
-        item {
-            SurfaceCard {
-                MoneyField("سوخت دولتی", fuelGov, { fuelGov = it; dirty = true }, suffix = "تومان به ازای هر لیتر")
-                Spacer(Modifier.height(10.dp))
-                MoneyField("سوخت نیمه‌آزاد", fuelSemi, { fuelSemi = it; dirty = true }, suffix = "تومان به ازای هر لیتر")
-                Spacer(Modifier.height(10.dp))
-                MoneyField("سوخت آزاد", fuelFree, { fuelFree = it; dirty = true }, suffix = "تومان به ازای هر لیتر")
-            }
-        }
-
-        item { SectionTitle("افزایش شب و سحر", icon = Icons.Outlined.NightsStay) }
-        item {
-            SurfaceCard {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    NumberField("درصد شب", nightPercent, { nightPercent = it; dirty = true }, Modifier.weight(1f), suffix = "درصد")
-                    NumberField("درصد سحر", saharPercent, { saharPercent = it; dirty = true }, Modifier.weight(1f), suffix = "درصد")
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TimeField("شروع شب", nightStart, { nightStart = it; dirty = true }, Modifier.weight(1f))
-                    TimeField("شروع سحر", saharStart, { saharStart = it; dirty = true }, Modifier.weight(1f))
-                }
-                Spacer(Modifier.height(10.dp))
-                TimeField("پایان سحر", saharEnd, { saharEnd = it; dirty = true })
-            }
-        }
-
-        item { SectionTitle("سرویس‌های مشمول افزایش زمانی", icon = Icons.Outlined.Bolt) }
-        item {
-            SurfaceCard {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    ServiceType.entries.forEach { type ->
-                        FilterChip(
-                            selected = bonusTypes.contains(type),
-                            onClick = {
-                                bonusTypes = if (bonusTypes.contains(type)) bonusTypes - type else bonusTypes + type
-                                dirty = true
-                            },
-                            label = { Text(type.label) },
-                        )
+            item(key = "more-night") {
+                SurfaceCard(modifier = Modifier.padding(top = 6.dp)) {
+                    Text("افزایش شب و سحر", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        NumberField("درصد شب", nightPercent, { nightPercent = it; dirty = true }, Modifier.weight(1f), suffix = "درصد")
+                        NumberField("درصد سحر", saharPercent, { saharPercent = it; dirty = true }, Modifier.weight(1f), suffix = "درصد")
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        TimeField("شروع شب", nightStart, { nightStart = it; dirty = true }, Modifier.weight(1f))
+                        TimeField("شروع سحر", saharStart, { saharStart = it; dirty = true }, Modifier.weight(1f))
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    TimeField("پایان سحر", saharEnd, { saharEnd = it; dirty = true })
+                    Spacer(Modifier.height(12.dp))
+                    Text("سرویس‌های مشمول افزایش زمانی", style = MaterialTheme.typography.labelLarge)
+                    Spacer(Modifier.height(6.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ServiceType.entries.forEach { type ->
+                            FilterChip(
+                                selected = bonusTypes.contains(type),
+                                onClick = {
+                                    bonusTypes = if (bonusTypes.contains(type)) bonusTypes - type else bonusTypes + type
+                                    dirty = true
+                                },
+                                label = { Text(type.label) },
+                            )
+                        }
                     }
                 }
             }
-        }
-
-        item { SectionTitle("خودرو و دوره‌های نگهداری", icon = Icons.Outlined.DirectionsCar) }
-        item {
-            SurfaceCard {
-                SegmentedSelector(CarType.entries.toList(), carType, { it.label }, { carType = it; dirty = true })
-                Spacer(Modifier.height(10.dp))
-                MoneyField("دوره تعویض روغن", oilInterval, { oilInterval = it; dirty = true }, suffix = "کیلومتر")
-                Spacer(Modifier.height(10.dp))
-                MoneyField("دوره تسمه تایم", beltInterval, { beltInterval = it; dirty = true }, suffix = "کیلومتر")
-                Spacer(Modifier.height(10.dp))
-                MoneyField("دوره شمع", sparkInterval, { sparkInterval = it; dirty = true }, suffix = "کیلومتر")
-                Spacer(Modifier.height(10.dp))
-                MoneyField("دوره لنت ترمز", brakeInterval, { brakeInterval = it; dirty = true }, suffix = "کیلومتر")
-                Spacer(Modifier.height(10.dp))
-                MoneyField("دوره فیلتر بنزین", filterInterval, { filterInterval = it; dirty = true }, suffix = "کیلومتر")
+            item(key = "more-car") {
+                SurfaceCard(modifier = Modifier.padding(top = 6.dp)) {
+                    Text("خودرو و دوره‌های نگهداری", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(10.dp))
+                    SegmentedSelector(CarType.entries.toList(), carType, { it.label }, { carType = it; dirty = true })
+                    Spacer(Modifier.height(10.dp))
+                    MoneyField("دوره تعویض روغن", oilInterval, { oilInterval = it; dirty = true }, suffix = "کیلومتر")
+                    Spacer(Modifier.height(10.dp))
+                    MoneyField("دوره تسمه تایم", beltInterval, { beltInterval = it; dirty = true }, suffix = "کیلومتر")
+                    Spacer(Modifier.height(10.dp))
+                    MoneyField("دوره شمع", sparkInterval, { sparkInterval = it; dirty = true }, suffix = "کیلومتر")
+                    Spacer(Modifier.height(10.dp))
+                    MoneyField("دوره لنت ترمز", brakeInterval, { brakeInterval = it; dirty = true }, suffix = "کیلومتر")
+                    Spacer(Modifier.height(10.dp))
+                    MoneyField("دوره فیلتر بنزین", filterInterval, { filterInterval = it; dirty = true }, suffix = "کیلومتر")
+                }
             }
         }
 
-        item { SectionTitle("نرخ حقوق ثابت و مرخصی", icon = Icons.Outlined.Payments) }
-        item {
-            SurfaceCard {
-                Spacer(Modifier.height(10.dp))
-                MoneyField("نرخ حقوق ثابت", dailySalary, { dailySalary = it; dirty = true }, suffix = "تومان")
-                Spacer(Modifier.height(10.dp))
-                MoneyField("نرخ مرخصی", leaveAmount, { leaveAmount = it; dirty = true }, suffix = "تومان")
+        /* «پیش‌نمایش محاسبه»: a live example with the rates on screen. */
+        item(key = "preview") {
+            val sample = 160 * nightKm.asDouble() + 2 * toll.asDouble()
+            Surface(Modifier.fillMaxWidth().padding(top = 10.dp).testTag("rates-preview"), shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (LocalDarkTheme.current) 0.35f else 0.55f)) {
+                Column(Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Outlined.Calculate, null, tint = MaterialTheme.colorScheme.primary)
+                        Text("پیش‌نمایش محاسبه", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    }
+                    Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("۱۶۰ کم شب + ۲ عوارضی", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                        Text(amount(sample), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                    Text("تغییر نرخ فقط سرویس‌های $year را بازمحاسبه می‌کند و قبل از اعمال تأیید می‌گیرد.",
+                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 10.dp))
+                }
             }
         }
 
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item(key = "actions") {
+            Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(
                     onClick = {
                         scope.launch {
@@ -271,7 +298,7 @@ fun RatesScreen(repository: AppRepository) {
                         }
                     },
                     modifier = Modifier.fillMaxWidth().heightIn(min = AppDimens.buttonHeight),
-                    shape = FieldShape,
+                    shape = RoundedCornerShape(50),
                 ) { Icon(Icons.Outlined.Save, null); Spacer(Modifier.width(8.dp)); Text("ذخیره نرخ‌های سال $year") }
 
                 OutlinedButton(
@@ -282,9 +309,8 @@ fun RatesScreen(repository: AppRepository) {
                         }
                     },
                     modifier = Modifier.fillMaxWidth().heightIn(min = AppDimens.buttonHeight),
-                    shape = FieldShape,
+                    shape = RoundedCornerShape(50),
                 ) { Icon(Icons.Outlined.Calculate, null); Spacer(Modifier.width(8.dp)); Text(tr("ذخیره و محاسبه مجدد", "Save & recalculate")) }
-
             }
         }
     }
@@ -305,5 +331,73 @@ fun RatesScreen(repository: AppRepository) {
             },
             onDismiss = { confirmRecalculate = false },
         )
+    }
+}
+
+private enum class RowPos { FIRST, MIDDLE, LAST }
+
+@Composable
+private fun RateGroupTitle(text: String) {
+    Text(text, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(top = 14.dp, bottom = 6.dp, start = 4.dp))
+}
+
+/** Four year pills sharing the width (1403 … 1406); scrolls when more years have their own rates. */
+@Composable
+private fun YearPills(years: List<Int>, selected: Int, onSelect: (Int) -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    @Composable
+    fun pill(y: Int, modifier: Modifier) {
+        val on = y == selected
+        Surface(onClick = { onSelect(y) }, modifier = modifier.heightIn(min = 48.dp).testTag("rates-year-$y"), shape = RoundedCornerShape(50),
+            color = if (on) scheme.primary else scheme.surfaceContainer, contentColor = if (on) scheme.onPrimary else scheme.onSurface) {
+            Row(Modifier.padding(horizontal = 14.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                if (on) { Icon(Icons.Outlined.Check, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)) }
+                Text("$y", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
+            }
+        }
+    }
+    if (years.size <= 4) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        years.forEach { pill(it, Modifier.weight(1f)) }
+    } else Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        years.forEach { pill(it, Modifier.widthIn(min = 84.dp)) }
+    }
+}
+
+/** One rate as a row (icon, label, unit, value, pencil). Tapping turns the value into the money field in place. */
+@Composable
+private fun RateRow(label: String, unit: String, value: String, icon: androidx.compose.ui.graphics.vector.ImageVector, tone: Tone, pos: RowPos,
+                    onValue: (String) -> Unit) {
+    var editing by rememberSaveable(label) { mutableStateOf(false) }
+    val big = 22.dp; val small = 6.dp
+    val shape = when (pos) {
+        RowPos.FIRST -> RoundedCornerShape(topStart = big, topEnd = big, bottomStart = small, bottomEnd = small)
+        RowPos.MIDDLE -> RoundedCornerShape(small)
+        RowPos.LAST -> RoundedCornerShape(topStart = small, topEnd = small, bottomStart = big, bottomEnd = big)
+    }
+    val scheme = MaterialTheme.colorScheme
+    val editLabel = tr("ویرایش $label", "Edit $label")
+    Surface(
+        onClick = { editing = !editing },
+        modifier = Modifier.fillMaxWidth().testTag("rate-$label"),
+        shape = shape,
+        color = scheme.surfaceContainerLowest,
+        border = if (LocalDarkTheme.current) null else BorderStroke(1.dp, scheme.outlineVariant),
+    ) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                ShapeIcon(icon, tone = tone, shape = ExpressiveShapes.Cookie9, size = 44.dp)
+                Column(Modifier.weight(1f)) {
+                    Text(label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(unit, style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (!editing) Text(money(value.asDouble()), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1)
+                Icon(if (editing) Icons.Outlined.Check else Icons.Outlined.Edit, editLabel, tint = scheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
+            }
+            if (editing) {
+                Spacer(Modifier.height(10.dp))
+                MoneyField(label, value, onValue, suffix = unit, imeAction = androidx.compose.ui.text.input.ImeAction.Done)
+            }
+        }
     }
 }

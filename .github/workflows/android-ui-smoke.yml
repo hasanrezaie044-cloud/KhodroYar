@@ -332,6 +332,74 @@ jobs:
         run: '"$RUNNER_TEMP/round4-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/round4-review" 07-settings'
       - name: Round 4 tools hub
         run: '"$RUNNER_TEMP/round4-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/round4-review" 08-toolkit'
+  round5-previews-light:
+    name: 6.0.0 round 5 screen previews (light)
+    needs: ui-smoke
+    if: always() && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: khodroyar-orbit-native-ui
+          path: ${{ runner.temp }}/round5-review
+      - name: Set up bounded preview encoder
+        run: |
+          python3 -m venv "$RUNNER_TEMP/round5-preview-env"
+          "$RUNNER_TEMP/round5-preview-env/bin/pip" --disable-pip-version-check -q install Pillow==12.0.0
+      - name: Round 5 fuel (light)
+        run: '"$RUNNER_TEMP/round5-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/round5-review" r5-fuel-light'
+      - name: Round 5 finance (light)
+        run: '"$RUNNER_TEMP/round5-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/round5-review" r5-finance-light'
+      - name: Round 5 loans (light)
+        run: '"$RUNNER_TEMP/round5-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/round5-review" r5-loans-light'
+      - name: Round 5 purchases (light)
+        run: '"$RUNNER_TEMP/round5-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/round5-review" r5-purchases-light'
+      - name: Round 5 insurance (light)
+        run: '"$RUNNER_TEMP/round5-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/round5-review" r5-insurance-light'
+      - name: Round 5 rates (light)
+        run: '"$RUNNER_TEMP/round5-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/round5-review" r5-rates-light'
+      - name: Round 5 traffic (light)
+        run: '"$RUNNER_TEMP/round5-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/round5-review" r5-traffic-light'
+  round5-previews-dark:
+    name: 6.0.0 round 5 screen previews (dark)
+    needs: ui-smoke
+    if: always() && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: khodroyar-orbit-native-ui
+          path: ${{ runner.temp }}/round5-review
+      - name: Set up bounded preview encoder
+        run: |
+          python3 -m venv "$RUNNER_TEMP/round5-preview-env"
+          "$RUNNER_TEMP/round5-preview-env/bin/pip" --disable-pip-version-check -q install Pillow==12.0.0
+      - name: Round 5 fuel (dark)
+        run: '"$RUNNER_TEMP/round5-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/round5-review" r5-fuel-dark'
+      - name: Round 5 finance (dark)
+        run: '"$RUNNER_TEMP/round5-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/round5-review" r5-finance-dark'
+      - name: Round 5 loans (dark)
+        run: '"$RUNNER_TEMP/round5-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/round5-review" r5-loans-dark'
+      - name: Round 5 purchases (dark)
+        run: '"$RUNNER_TEMP/round5-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/round5-review" r5-purchases-dark'
+      - name: Round 5 insurance (dark)
+        run: '"$RUNNER_TEMP/round5-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/round5-review" r5-insurance-dark'
+      - name: Round 5 rates (dark)
+        run: '"$RUNNER_TEMP/round5-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/round5-review" r5-rates-dark'
+      - name: Round 5 traffic (dark)
+        run: '"$RUNNER_TEMP/round5-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/round5-review" r5-traffic-dark'
   release-591-previews:
     name: 5.9.1 screen previews
     needs: ui-smoke

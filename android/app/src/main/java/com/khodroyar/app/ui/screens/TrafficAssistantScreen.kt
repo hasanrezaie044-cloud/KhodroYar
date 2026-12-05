@@ -11,10 +11,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.DirectionsCar
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.foundation.clickable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -104,78 +102,110 @@ fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository
         }
     }
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).testTag("traffic-list").padding(AppDimens.screenPadding),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Text("اصفهان و مسیرهای مبارکه", style = MaterialTheme.typography.titleMedium)
-        Text("وضعیت، برآورد زمان مسیر در جهت مشخص‌شده است؛ نه ترافیک تک‌تک نقاط.", style = MaterialTheme.typography.bodySmall)
-        Text("فقط با دکمهٔ «بروزرسانی» (یا تازه‌سازی خودکاری که خودتان روشن کنید) مختصات ثابت ابتدا و انتهای مسیرها به api.neshan.org فرستاده می‌شود؛ موقعیت و GPS شما هرگز خوانده یا ارسال نمی‌شود.",
-            modifier = Modifier.testTag("traffic-privacy-note"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        neshanBlock?.let {
-            Text(it.messageFa + " برای استفاده، آن را از «تنظیمات › اتصالات اینترنت و حریم خصوصی» روشن کنید.",
-                modifier = Modifier.testTag("traffic-network-blocked"), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+    val hasKey = settings.neshanApiKey.isNotBlank()
+    var keyPanel by remember { mutableStateOf(!hasKey) }
+    var moreMenu by remember { mutableStateOf(false) }
+    val soon = tr("به‌زودی", "Coming soon")
+    val toast = LocalToast.current
+    val openZobahan = {
+        val c = CORRIDORS[1]
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW,
+                Uri.parse("https://neshan.org/maps/routing/car/origin/${c.originLat},${c.originLng}/destination/${c.destLat},${c.destLng}")))
         }
-        Collapsible(title = "اتصال به نشان", summary = if (settings.neshanApiKey.isBlank()) "کلید تنظیم نشده" else "کلید ذخیره شده",
-            initiallyExpanded = settings.neshanApiKey.isBlank()) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("کلید API نشان", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                if (settings.neshanApiKey.isNotBlank()) Text(
-                    "کلید از قبل با Android Keystore رمزنگاری و ذخیره شده است و دوباره نمایش داده نمی‌شود. برای تعویض، کلید جدید را وارد کنید.",
-                    modifier = Modifier.testTag("traffic-key-saved"), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
-                OutlinedTextField(
-                    value = apiKeyDraft,
-                    onValueChange = { apiKeyDraft = it; keySavedMsg = null },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    shape = FieldShape,
-                    colors = fieldColors(),
-                    label = { Text("Api-Key") },
-                    visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
-                    trailingIcon = {
-                        IconButton(onClick = { showKey = !showKey }) {
-                            Icon(if (showKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, if (showKey) "پنهان کردن کلید" else "نمایش کلید")
-                        }
-                    },
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(onClick = {
-                        val store = SettingsStore.get(context)
-                        keySavedMsg = when {
-                            NeshanApiKey.normalize(apiKeyDraft) == null -> "کلید معتبر نیست (بدون فاصله، حداقل ۸ نویسه)."
-                            store.saveNeshanKey(apiKeyDraft) -> "کلید رمزنگاری و ذخیره شد"
-                            else -> "ذخیرهٔ امن کلید ممکن نشد؛ کلید ذخیره نشد."
-                        }
-                        apiKeyDraft = ""
-                        TrafficCheckScheduler.sync(context)
-                    }, enabled = apiKeyDraft.isNotBlank(), modifier = Modifier.testTag("traffic-key-save")) { Text("ذخیره کلید") }
-                    if (settings.neshanApiKey.isNotBlank()) OutlinedButton(onClick = {
-                        val store = SettingsStore.get(context)
-                        keySavedMsg = if (store.clearNeshanKey()) "کلید حذف شد" else "حذف کلید انجام نشد"
-                        statuses = emptyMap(); autoRefresh = false
-                        if (settings.trafficNotifyEnabled) repository.updateSettings { it.copy(trafficNotifyEnabled = false) }
-                        TrafficCheckScheduler.sync(context)
-                    }, modifier = Modifier.testTag("traffic-key-clear")) { Text("حذف کلید") }
-                }
-                TextButton(onClick = {
+        Unit
+    }
+    ToolHeader(subtitle = "مسیرهای ثابت شما  |  داده از نشان") {
+        Box {
+            IconButton(onClick = { moreMenu = true }) { Icon(Icons.Outlined.MoreVert, tr("گزینه‌های بیشتر", "More options")) }
+            DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }) {
+                DropdownMenuItem(text = { Text("دریافت کلید از platform.neshan.org") }, onClick = {
+                    moreMenu = false
                     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://platform.neshan.org/"))) }
-                }) { Text("دریافت کلید از platform.neshan.org") }
-                keySavedMsg?.let {
-                    Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
-                }
+                })
+                DropdownMenuItem(text = { Text("باز کردن مسیر ذوب‌آهن در نشان") }, onClick = { moreMenu = false; openZobahan() })
             }
         }
+    }
 
-
-        Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
+    Box(Modifier.fillMaxSize()) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).testTag("traffic-list")
+            .padding(start = AppDimens.screenPadding, end = AppDimens.screenPadding, top = 8.dp, bottom = 96.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        /* ------------------------------------------- connection, notification, interval, refresh (B-11) */
+        PaperCard(Modifier.testTag("traffic-connection"), contentPadding = PaddingValues(16.dp)) {
+            // Tapping the key icon, title or key state opens the key panel. The «آخرین بررسی» text stays its own node.
+            val togglePanel = Modifier.clickable(onClickLabel = "کلید API نشان") { keyPanel = !keyPanel }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                ShapeIcon(Icons.Outlined.Key, Modifier.clip(CircleShape).then(togglePanel), tone = Tone.POSITIVE, shape = ExpressiveShapes.Cookie9, size = 46.dp)
                 Column(Modifier.weight(1f)) {
-                    Text("اعلان خودکار ترافیک", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text("اتصال به نشان", togglePanel, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(if (hasKey) "کلید ذخیره شده" else "کلید تنظیم نشده", togglePanel, style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        lastUpdated?.let {
+                            Box(Modifier.width(2.dp).height(12.dp).background(MaterialTheme.colorScheme.outlineVariant))
+                            Text("آخرین بررسی $it", modifier = Modifier.testTag("traffic-last-updated"), style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        }
+                    }
+                }
+                val connected = hasKey && neshanBlock == null
+                TonePill(if (connected) "متصل" else "متصل نیست", tone = if (connected) Tone.POSITIVE else Tone.NEUTRAL,
+                    icon = if (connected) Icons.Outlined.CheckCircle else null)
+            }
+            if (keyPanel) {
+                Column(Modifier.padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("کلید API نشان", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    if (hasKey) Text(
+                        "کلید از قبل با Android Keystore رمزنگاری و ذخیره شده است و دوباره نمایش داده نمی‌شود. برای تعویض، کلید جدید را وارد کنید.",
+                        modifier = Modifier.testTag("traffic-key-saved"), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(
+                        value = apiKeyDraft,
+                        onValueChange = { apiKeyDraft = it; keySavedMsg = null },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        shape = FieldShape,
+                        colors = fieldColors(),
+                        label = { Text("Api-Key") },
+                        visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+                        trailingIcon = {
+                            IconButton(onClick = { showKey = !showKey }) {
+                                Icon(if (showKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, if (showKey) "پنهان کردن کلید" else "نمایش کلید")
+                            }
+                        },
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(onClick = {
+                            val store = SettingsStore.get(context)
+                            keySavedMsg = when {
+                                NeshanApiKey.normalize(apiKeyDraft) == null -> "کلید معتبر نیست (بدون فاصله، حداقل ۸ نویسه)."
+                                store.saveNeshanKey(apiKeyDraft) -> "کلید رمزنگاری و ذخیره شد"
+                                else -> "ذخیرهٔ امن کلید ممکن نشد؛ کلید ذخیره نشد."
+                            }
+                            apiKeyDraft = ""
+                            TrafficCheckScheduler.sync(context)
+                        }, enabled = apiKeyDraft.isNotBlank(), modifier = Modifier.testTag("traffic-key-save")) { Text("ذخیره کلید") }
+                        if (hasKey) OutlinedButton(onClick = {
+                            val store = SettingsStore.get(context)
+                            keySavedMsg = if (store.clearNeshanKey()) "کلید حذف شد" else "حذف کلید انجام نشد"
+                            statuses = emptyMap(); autoRefresh = false
+                            if (settings.trafficNotifyEnabled) repository.updateSettings { it.copy(trafficNotifyEnabled = false) }
+                            TrafficCheckScheduler.sync(context)
+                        }, modifier = Modifier.testTag("traffic-key-clear")) { Text("حذف کلید") }
+                    }
+                    keySavedMsg?.let { Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium) }
+                }
+            }
+            HorizontalDivider(Modifier.padding(vertical = 14.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                ShapeIcon(Icons.Outlined.NotificationsActive, tone = Tone.PRIMARY, shape = ExpressiveShapes.Cookie9, size = 46.dp)
+                Column(Modifier.weight(1f)) {
+                    Text("اعلان خودکار ترافیک", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("وقتی وضعیت مسیرها تغییر کند", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Switch(
                     checked = settings.trafficNotifyEnabled,
@@ -183,88 +213,135 @@ fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository
                         repository.updateSettings { it.copy(trafficNotifyEnabled = on) }
                         TrafficCheckScheduler.sync(context)
                     },
-                    enabled = settings.neshanApiKey.isNotBlank(),
+                    enabled = hasKey,
+                    thumbContent = if (settings.trafficNotifyEnabled) { { Icon(Icons.Outlined.Check, null, Modifier.size(16.dp)) } } else null,
+                    modifier = Modifier.testTag("traffic-notify"),
                 )
             }
-        }
-
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Button(
-                onClick = { refresh() },
-                enabled = !loading && settings.neshanApiKey.isNotBlank() && neshanBlock == null,
-                modifier = Modifier.weight(1f).testTag("traffic-refresh"),
-            ) {
-                if (loading) {
-                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                    Spacer(Modifier.width(8.dp))
-                } else {
-                    Icon(Icons.Outlined.Refresh, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
+            Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                // The background check runs every 15 minutes (fixed); this also turns the on-screen auto refresh on/off.
+                OutlinedButton(
+                    onClick = { autoRefresh = !autoRefresh; if (autoRefresh) refresh() },
+                    enabled = hasKey && neshanBlock == null,
+                    shape = RoundedCornerShape(50),
+                    colors = if (autoRefresh) ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.secondaryContainer) else ButtonDefaults.outlinedButtonColors(),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("traffic-auto"),
+                ) {
+                    Icon(Icons.Outlined.Timer, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp))
+                    Text("هر ۱۵ دقیقه", fontWeight = FontWeight.Bold, maxLines = 1)
+                    if (autoRefresh) { Spacer(Modifier.width(6.dp)); Icon(Icons.Outlined.Check, null, Modifier.size(16.dp)) }
                 }
-                Text(if (loading) "در حال بررسی…" else "بروزرسانی")
+                FilledTonalButton(
+                    onClick = { refresh() },
+                    enabled = !loading && hasKey && neshanBlock == null,
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("traffic-refresh"),
+                ) {
+                    if (loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    else Icon(Icons.Outlined.Refresh, null, Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (loading) "در حال بررسی…" else "به‌روزرسانی", fontWeight = FontWeight.Bold, maxLines = 1)
+                }
             }
-            FilterChip(
-                selected = autoRefresh,
-                onClick = { autoRefresh = !autoRefresh; if (autoRefresh) refresh() },
-                enabled = settings.neshanApiKey.isNotBlank() && neshanBlock == null,
-                label = { Text("خودکار ۱۵ دقیقه") },
-            )
         }
-
-        lastUpdated?.let {
-            Text("آخرین بروزرسانی: $it", modifier = Modifier.testTag("traffic-last-updated"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        neshanBlock?.let {
+            Text(it.messageFa + " برای استفاده، آن را از «تنظیمات › اتصالات اینترنت و حریم خصوصی» روشن کنید.",
+                modifier = Modifier.testTag("traffic-network-blocked"), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
         error?.let {
             Text(it, modifier = Modifier.testTag("traffic-error"), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
         }
 
+        /* ------------------------------------------------------------------- route cards */
         CORRIDORS.forEach { c ->
             Box(Modifier.testTag("traffic-route-${c.id}")) {
-                RouteStatusCard(title = c.title, coverage = c.coverageFa, status = statuses[c.id], loading = loading && statuses[c.id] == null)
+                RouteStatusCard(title = c.title, coverage = c.coverageFa, status = statuses[c.id], loading = loading && statuses[c.id] == null,
+                    canCheck = !loading && hasKey && neshanBlock == null, onCheck = { refresh() })
             }
         }
 
-        Text("مختصات مسیرهای جدید: © مشارکت‌کنندگان OpenStreetMap · ODbL", style = MaterialTheme.typography.labelSmall)
-        OutlinedButton(
-            onClick = {
-                val c = CORRIDORS[1]
-                val uri = Uri.parse(
-                    "https://neshan.org/maps/routing/car/origin/${c.originLat},${c.originLng}/destination/${c.destLat},${c.destLng}"
-                )
-                context.startActivity(Intent(Intent.ACTION_VIEW, uri))
-            },
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text("باز کردن مسیر ذوب‌آهن در نشان")
+        /* ------------------------------------------------------------------- privacy */
+        Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Icon(Icons.Outlined.Shield, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+                Text("فقط با «به‌روزرسانی» یا «بررسی» (یا تازه‌سازی خودکاری که خودتان روشن کنید) مختصات ثابت ابتدا و انتهای مسیرها به api.neshan.org ارسال می‌شود. موقعیت و GPS شما هرگز خوانده یا ارسال نمی‌شود.",
+                    modifier = Modifier.weight(1f).testTag("traffic-privacy-note"), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
+        Text("وضعیت، برآورد زمان کل مسیر در جهت مشخص‌شده است؛ نه ترافیک تک‌تک نقاط. مختصات مسیرهای جدید: © مشارکت‌کنندگان OpenStreetMap · ODbL",
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp))
+    }
+        RoundFab(tr("مسیر جدید", "New route"), Modifier.align(Alignment.BottomEnd).padding(16.dp).testTag("traffic-new-route"),
+            icon = Icons.Outlined.AddRoad) { toast.show(soon) }
     }
 }
 
+/** Splits «اتوبان اصفهان–شیراز (مبارکه ← اصفهان)» into the name and its direction. */
+private fun splitTitle(title: String): Pair<String, String> {
+    val open = title.indexOf('(')
+    return if (open > 0 && title.endsWith(")")) title.substring(0, open).trim() to title.substring(open + 1, title.length - 1).trim()
+    else title to ""
+}
+
 @Composable
-private fun RouteStatusCard(title: String, coverage: String, status: RouteStatus?, loading: Boolean) {
+private fun RouteStatusCard(title: String, coverage: String, status: RouteStatus?, loading: Boolean, canCheck: Boolean, onCheck: () -> Unit) {
+    val warning = toneColors(Tone.WARNING).content
     val color = when (status?.level) {
         TrafficLevel.SMOOTH -> appAccents.positive
-        TrafficLevel.MODERATE -> MaterialTheme.colorScheme.tertiary
+        TrafficLevel.MODERATE -> warning
         TrafficLevel.HEAVY -> MaterialTheme.colorScheme.error
         null -> MaterialTheme.colorScheme.onSurfaceVariant
     }
-    SurfaceCard {
+    val tone = when (status?.level) {
+        TrafficLevel.SMOOTH -> Tone.POSITIVE
+        TrafficLevel.MODERATE -> Tone.WARNING
+        TrafficLevel.HEAVY -> Tone.ERROR
+        null -> Tone.NEUTRAL
+    }
+    val (name, direction) = remember(title) { splitTitle(title) }
+    val subtitle = direction.ifBlank { coverage }
+    val minutes = remember(status) { status?.detail?.let { Regex("(\\d+)\\s*دقیقه").find(it)?.groupValues?.get(1) } }
+    PaperCard(contentPadding = PaddingValues(16.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            IconBadge(Icons.Outlined.DirectionsCar, tint = color)
-            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-        }
-        if (coverage.isNotBlank()) Text(coverage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(12.dp))
-        when {
-            loading -> LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            status != null -> {
-                StatusPill(status.labelFa, color = color)
-                status.detail?.let {
-                    Spacer(Modifier.height(8.dp))
-                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            ShapeIcon(Icons.Outlined.Route, tone = tone, shape = ExpressiveShapes.Clover, size = 48.dp)
+            Column(Modifier.weight(1f)) {
+                Text(name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 2)
+                if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2)
+            }
+            when {
+                loading -> CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                status != null -> Column(horizontalAlignment = Alignment.End) {
+                    if (minutes != null) Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(minutes, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                        Text("دقیقه", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 4.dp))
+                    }
+                    TonePill(status.labelFa, tone = tone)
+                }
+                else -> OutlinedButton(onClick = onCheck, enabled = canCheck, shape = RoundedCornerShape(50),
+                    contentPadding = PaddingValues(horizontal = 16.dp)) {
+                    Icon(Icons.Outlined.Refresh, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("بررسی", fontWeight = FontWeight.Bold)
                 }
             }
-            else -> Text("هنوز بررسی نشده", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+        }
+        if (status != null) {
+            Spacer(Modifier.height(14.dp))
+            // One bar for the whole corridor: Neshan's direction reply has no per-segment traffic, so none is drawn.
+            Box(Modifier.fillMaxWidth().height(10.dp).background(color, RoundedCornerShape(50)))
+            val ends = direction.split('←').map { it.trim() }.filter { it.isNotBlank() }
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                Text(ends.getOrNull(0).orEmpty(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                Text(status.detail.orEmpty().substringAfter("·").trim(), Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                Text(ends.getOrNull(1).orEmpty(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            }
+        } else if (!loading) {
+            Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Outlined.HourglassEmpty, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                Text("هنوز بررسی نشده", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            }
         }
     }
 }
