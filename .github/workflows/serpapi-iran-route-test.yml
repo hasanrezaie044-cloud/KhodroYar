@@ -1,6 +1,11 @@
 name: Temporary SerpApi Iran Route Test
 
 on:
+  push:
+    branches:
+      - arena/c66aaad2-khodroyar-v4-1-0-jdk25-phase1
+    paths:
+      - .github/workflows/serpapi-iran-route-test.yml
   workflow_dispatch:
 
 permissions:
