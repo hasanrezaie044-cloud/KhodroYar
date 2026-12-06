@@ -1,0 +1,50 @@
+name: Temporary SerpApi Iran Traffic Probe
+
+on:
+  push:
+    branches:
+      - test/serpapi-traffic-probe-20261206
+    paths:
+      - .github/workflows/serpapi-traffic-probe.yml
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Query Google Maps driving directions for Mobarakeh to Isfahan
+        env:
+          SERPAPI_API_KEY: ${{ secrets.SERPAPI_API_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${SERPAPI_API_KEY:-}" ]]; then
+            echo "RESULT: SERPAPI_API_KEY secret is missing or unavailable to this workflow."
+            exit 1
+          fi
+          response="$(curl --silent --show-error --fail-with-body --get 'https://serpapi.com/search.json' \
+            --data-urlencode 'engine=google_maps_directions' \
+            --data-urlencode 'start_addr=Mobarakeh, Isfahan Province, Iran' \
+            --data-urlencode 'end_addr=Isfahan, Isfahan Province, Iran' \
+            --data-urlencode 'hl=en' \
+            --data-urlencode "api_key=${SERPAPI_API_KEY}")"
+          printf '%s' "$response" | jq -c '{
+            status: .search_metadata.status,
+            error: .error,
+            directions: [
+              (.directions // [])[]
+              | select((.travel_mode // "") == "Driving")
+              | {
+                  via,
+                  distance,
+                  formatted_distance,
+                  duration,
+                  formatted_duration,
+                  typical_duration_range,
+                  extensions
+                }
+            ]
+          }'
