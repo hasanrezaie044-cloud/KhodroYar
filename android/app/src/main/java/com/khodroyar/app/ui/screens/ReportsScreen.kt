@@ -403,7 +403,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.serviceItems(
                 Triple(Icons.Outlined.Tag, "تعداد", money(r.total.count)),
                 Triple(Icons.Outlined.Timer, "ساعت", hoursText(r.total.hours)),
                 Triple(Icons.Outlined.Route, "کیلومتر", money(r.total.km)),
-                Triple(Icons.Outlined.Receipt, "جانبی*", amountPlain(r.total.extras)),
+                Triple(Icons.Outlined.Receipt, "جانبی", amountPlain(r.total.extras)),
             ))
         }
     }
@@ -430,10 +430,6 @@ private fun androidx.compose.foundation.lazy.LazyListScope.serviceItems(
         item(key = "type-${g.wire}") {
             TypeRow(g, r.total.income) { state.detail = g.wire }
         }
-    }
-    item(key = "services-note") {
-        InfoNote("* «جانبی» = عوارضی و هزینه‌های مأموریتِ ثبت‌شده در خود سرویس؛ این مبلغ داخل درآمد است و جداگانه جمع نمی‌شود. " +
-            "سوخت و تعمیرات به نوع سرویس وصل نیستند و در «هزینه» آمده‌اند.", Icons.Outlined.Info)
     }
     item(key = "services-export") { ExportButtons(caption, onPdf, onExcel) }
 }
@@ -542,15 +538,6 @@ private fun TypeDetail(
                         KpiTile("کیلومتر", money(g?.km ?: 0.0), "کم", Icons.Outlined.Route, Modifier.weight(1f).fillMaxHeight(), tone = Tone.POSITIVE)
                     }
                 }
-            }
-            item(key = "note") {
-                val extras = g?.extras ?: 0.0
-                val parts = buildList {
-                    if ((g?.tollAmount ?: 0.0) > 0) add("عوارضی")
-                    if ((g?.missionAmount ?: 0.0) > 0) add("مأموریت")
-                }.joinToString("، ")
-                InfoNote("هزینهٔ جانبی داخل درآمد: ${amountPlain(extras)} تومان${if (parts.isNotEmpty()) " ($parts)" else ""}. " +
-                    "هزینهٔ سوخت و تعمیرات به نوع سرویس وصل نیست.", Icons.Outlined.Receipt)
             }
             item(key = "records-title") {
                 Row(Modifier.fillMaxWidth().padding(top = 4.dp, start = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -693,8 +680,6 @@ private fun androidx.compose.foundation.lazy.LazyListScope.expenseItems(
         HeroCard("جمع هزینه‌ها", r.total, Modifier.testTag("report-expense-hero")) {
             Spacer(Modifier.height(12.dp))
             StackedBar(r.groups.map { grp -> ChartPart(grp.label, grp.amount, chart[categoryIndex(grp.key) % chart.size]) }, height = 10.dp)
-            Spacer(Modifier.height(8.dp))
-            Text("درآمد در این صفحه نیست؛ هر تراکنش فقط یک بار شمرده می‌شود.", color = heroColors().muted, style = MaterialTheme.typography.labelMedium)
         }
     }
     item(key = "expense-groups") {
@@ -726,14 +711,6 @@ private fun androidx.compose.foundation.lazy.LazyListScope.expenseItems(
                 HorizontalDivider(color = scheme.outlineVariant)
                 TotalRow("جمع", amount(r.total))
             }
-        }
-    }
-    item(key = "expense-note") {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            InfoNote("سوخت، تعمیرات و خرید در دیتابیس به نوع سرویس وصل نیستند؛ بنابراین برای آن‌ها «نوع سرویس» نمایش داده نمی‌شود و هیچ تقسیم تخمینی انجام نمی‌شود. " +
-                "اقساط وام فقط وقتی پرداخت شده باشند حساب می‌شوند.", Icons.Outlined.LinkOff)
-            if (r.serviceLinkedTotal > 0) InfoNote("عوارضی و هزینهٔ مأموریتِ ثبت‌شده در سرویس‌ها (${amountPlain(r.serviceLinkedTotal)} تومان) داخل درآمد سرویس است و اینجا جمع نمی‌شود.",
-                Icons.Outlined.Receipt)
         }
     }
     recordItems("expense", r.lines, positive = false, onOpenService = {})
@@ -893,10 +870,7 @@ private fun ExportSheet(
                 FormatCard("Excel (XLSX)", "برای محاسبه", Icons.Outlined.GridOn, Tone.POSITIVE, !pdf, Modifier.weight(1f).fillMaxHeight().testTag("report-export-xlsx")) { pdf = false }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("جزئیات تک‌تک رکوردها", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    Text("جمع هر نوع و جمع کل همیشه هست", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
-                }
+                Text("جزئیات تک‌تک رکوردها", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Switch(checked = details, onCheckedChange = { details = it }, modifier = Modifier.testTag("report-export-details"))
             }
             val summary = when (kind) {
@@ -905,7 +879,7 @@ private fun ExportSheet(
                 ReportKind.EXPENSE -> "شامل ${money(expense.lines.size)} رکورد هزینه، ${money(expense.total)} تومان"
                 ReportKind.FULL -> "شامل ${money(services.total.count)} سرویس، درآمد ${money(income.total)} و هزینه ${money(expense.total)} تومان (جدا از هم)"
             }
-            InfoNote("$summary — دقیقاً همان عددهای صفحه.", Icons.Outlined.Verified, Modifier.testTag("report-export-summary"))
+            InfoNote(summary, Icons.Outlined.Verified, Modifier.testTag("report-export-summary"))
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { onSave(pdf, build) }, modifier = Modifier.weight(1f).heightIn(min = AppDimens.buttonHeight).testTag("report-export-save"),
                     shape = RoundedCornerShape(50)) {
@@ -999,10 +973,6 @@ private fun HeroCard(title: String, total: Double, modifier: Modifier = Modifier
     GradientCard(brush = heroBrush(), contentPadding = 18.dp, modifier = modifier) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f), color = hero.muted, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Surface(shape = RoundedCornerShape(50), color = hero.accent.copy(alpha = 0.16f), contentColor = hero.accent) {
-                Text("از دیتابیس، همین بازه", Modifier.padding(horizontal = 10.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold, maxLines = 1)
-            }
         }
         Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.Bottom) {
             Text(amount(total), color = hero.text, style = MaterialTheme.typography.displaySmall.copy(fontSize = 36.sp, lineHeight = 46.sp),

@@ -53,12 +53,6 @@ fun NotificationCenterScreen(items: List<AttentionItem>, onOpen: (AttentionItem)
             item { SectionLabel(tr("به‌زودی", "Coming up"), soon.size) }
             items(soon, key = { it.id }) { AttentionRow(it) { onOpen(it) } }
         }
-        if (items.isNotEmpty()) item {
-            Text(tr("این فهرست روی همین گوشی و بدون اینترنت ساخته می‌شود. اعلان‌های گوشی از «تنظیمات › یادآورها» تنظیم می‌شوند.",
-                "Built on this phone, offline. Phone notifications are configured in Settings › Reminders."),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 8.dp))
-        }
     }
 }
 

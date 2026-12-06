@@ -55,6 +55,10 @@ data class AppSettings(
     /** When true, rental profile: Daily Salary & Leave rates + related service types. */
     val isRental: Boolean = false,
     val privacyMode: Boolean = false,
+    /** Board 26: text size multiplier on top of the system font scale (0.85–1.30, step 0.05). */
+    val textScale: Float = 1f,
+    /** Board 26: short, spring-free animations. */
+    val reduceMotion: Boolean = false,
     val monthlyIncomeGoal: Double = 0.0,
     // reminder switches — each independently switchable
     val remindDailySummary: Boolean = false,
@@ -218,6 +222,8 @@ class SettingsStore private constructor(context: Context) {
         filterNextKm = prefs.getFloat(K_FILTER_NEXT, 0f).toDouble(),
         isRental = prefs.getBoolean(K_RENTAL, false),
         privacyMode = prefs.getBoolean(K_PRIVACY, false),
+        textScale = prefs.getFloat(K_TEXT_SCALE, 1f).let { if (it.isFinite()) it.coerceIn(0.85f, 1.3f) else 1f },
+        reduceMotion = prefs.getBoolean(K_REDUCE_MOTION, false),
         monthlyIncomeGoal = prefs.getFloat(K_GOAL, 0f).toDouble(),
         remindDailySummary = prefs.getBoolean(K_R_DAILY, false),
         remindWeeklySummary = prefs.getBoolean(K_R_WEEKLY, false),
@@ -280,6 +286,8 @@ class SettingsStore private constructor(context: Context) {
             .putFloat(K_FILTER_NEXT, s.filterNextKm.toFloat())
             .putBoolean(K_RENTAL, s.isRental)
             .putBoolean(K_PRIVACY, s.privacyMode)
+            .putFloat(K_TEXT_SCALE, s.textScale)
+            .putBoolean(K_REDUCE_MOTION, s.reduceMotion)
             .putFloat(K_GOAL, s.monthlyIncomeGoal.toFloat())
             .putBoolean(K_R_DAILY, s.remindDailySummary)
             .putBoolean(K_R_WEEKLY, s.remindWeeklySummary)
@@ -442,6 +450,8 @@ class SettingsStore private constructor(context: Context) {
             "\"filterCurrentKm\":" + s.filterCurrentKm + "," +
             "\"filterNextKm\":" + s.filterNextKm + "," +
             "\"privacyMode\":" + b(s.privacyMode) + "," +
+            "\"textScale\":" + s.textScale + "," +
+            "\"reduceMotion\":" + b(s.reduceMotion) + "," +
             "\"monthlyIncomeGoal\":" + s.monthlyIncomeGoal + "," +
             "\"remindDailySummary\":" + b(s.remindDailySummary) + "," +
             "\"remindWeeklySummary\":" + b(s.remindWeeklySummary) + "," +
@@ -480,6 +490,7 @@ class SettingsStore private constructor(context: Context) {
         userFirstName: String? = null, userLastName: String? = null,
         vehicleName: String? = null, vehiclePlate: String? = null,
         oilCurrentKm: Double?, oilNextKm: Double?, privacyMode: Boolean?,
+        textScale: Double? = null, reduceMotion: Boolean? = null,
         monthlyIncomeGoal: Double?,
         vehicleCurrentKm: Double? = null, isRental: Boolean? = null,
         beltCurrentKm: Double? = null, beltNextKm: Double? = null,
@@ -525,6 +536,8 @@ class SettingsStore private constructor(context: Context) {
             trafficNotifyEnabled = trafficNotifyEnabled ?: c.trafficNotifyEnabled,
             trafficLastLevels = trafficLastLevels ?: c.trafficLastLevels,
             privacyMode = privacyMode ?: c.privacyMode,
+            textScale = textScale?.toFloat()?.takeIf { it.isFinite() }?.coerceIn(0.85f, 1.3f) ?: c.textScale,
+            reduceMotion = reduceMotion ?: c.reduceMotion,
             monthlyIncomeGoal = monthlyIncomeGoal ?: c.monthlyIncomeGoal,
             remindDailySummary = remindDailySummary ?: c.remindDailySummary,
             remindWeeklySummary = remindWeeklySummary ?: c.remindWeeklySummary,
@@ -578,6 +591,8 @@ class SettingsStore private constructor(context: Context) {
         private const val K_FILTER_NEXT = "filterNextKm"
         private const val K_RENTAL = "isRental"
         private const val K_PRIVACY = "privacyMode"
+        private const val K_TEXT_SCALE = "textScale"
+        private const val K_REDUCE_MOTION = "reduceMotion"
         private const val K_GOAL = "monthlyIncomeGoal"
         private const val K_R_DAILY = "remindDailySummary"
         private const val K_R_WEEKLY = "remindWeeklySummary"

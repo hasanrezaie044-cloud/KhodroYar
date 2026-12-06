@@ -46,6 +46,9 @@ interface ServiceDao {
     /** Delivery status of exactly one service, addressed by its primary key. Returns rows changed. */
     @Query("UPDATE services SET delivered = :delivered WHERE id = :id")
     suspend fun setDelivered(id: String, delivered: Boolean): Int
+    /** Board 29: every service linked to one person (exact id within the comma-separated list). */
+    @Query("SELECT * FROM services WHERE ',' || personnelIds || ',' LIKE '%,' || :personnelId || ',%' ORDER BY date DESC, startTime DESC")
+    fun observeForPersonnel(personnelId: String): Flow<List<ServiceEntity>>
     @Query("SELECT * FROM services WHERE id LIKE :prefix || '%' LIMIT 2")
     suspend fun byIdPrefix(prefix: String): List<ServiceEntity>
 
@@ -291,6 +294,8 @@ interface RecordAttachmentDao {
     @Query("SELECT * FROM record_attachments WHERE recordType = :type AND recordId = :recordId ORDER BY addedAt")
     fun observeForRecord(type: String, recordId: String): Flow<List<RecordAttachmentEntity>>
     @Query("SELECT * FROM record_attachments ORDER BY addedAt") suspend fun allOnce(): List<RecordAttachmentEntity>
+    /** Board 18 «رسید»: which records of one kind have at least one attachment. */
+    @Query("SELECT DISTINCT recordId FROM record_attachments WHERE recordType = :type") fun observeRecordIds(type: String): Flow<List<String>>
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insert(item: RecordAttachmentEntity)
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertAll(items: List<RecordAttachmentEntity>)
     @Query("DELETE FROM record_attachments WHERE id = :id") suspend fun deleteById(id: String)

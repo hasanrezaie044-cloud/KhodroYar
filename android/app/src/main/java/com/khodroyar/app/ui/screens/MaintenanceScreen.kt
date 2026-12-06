@@ -126,74 +126,109 @@ fun MaintenanceScreen(
         return
     }
 
-    Column(Modifier.fillMaxSize()) {
+    // Board 18 data: the selected year's monthly costs, record count, and which records carry a receipt.
+    val monthRows by remember(selectedYear) { repository.maintenanceMonths(selectedYear) }.collectAsState(initial = emptyList())
+    val monthValues = remember(monthRows) {
+        (1..12).map { m -> monthRows.firstOrNull { it.month.takeLast(2).toIntOrNull() == m }?.total ?: 0.0 }
+    }
+    val yearCount = monthRows.sumOf { it.count }
+    val activeMonths = monthValues.count { it > 0 }
+    var chartMonth by remember(selectedYear) { mutableStateOf<Int?>(null) }
+    val withReceipt by remember { repository.recordsWithAttachments(RecordKind.MAINTENANCE.attachmentType ?: "maintenance") }
+        .collectAsState(initial = emptyList())
+    val years = remember(records, year, selectedYear) {
+        (records.mapNotNull { Jalali.parse(it.date)?.year } + year + selectedYear).distinct().sortedDescending()
+    }
+    val recent = remember(records) { records.sortedWith(compareByDescending<MaintenanceEntity> { it.date }.thenByDescending { it.timestamp }).take(5) }
+
+    Box(Modifier.fillMaxSize()) {
         LazyColumn(
-            Modifier.weight(1f).testTag("maintenance-list"),
+            Modifier.fillMaxSize().testTag("maintenance-list"),
             contentPadding = PaddingValues(
                 start = AppDimens.screenPadding,
                 end = AppDimens.screenPadding,
-                top = 8.dp,
-                bottom = 12.dp,
+                top = 4.dp,
+                bottom = 96.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(AppDimens.gap),
         ) {
-            item {
-                MetricPair(
-                    first = { m ->
-                        MetricCard(
-                            "کیلومتر فعلی خودرو",
-                            money(settings.vehicleCurrentKm),
-                            Icons.Outlined.Speed,
-                            m,
-                            compact = true,
-                            onClick = { editingVehicleKm = true },
-                        )
-                    },
-                    second = { m -> MetricCard("هزینه سال $selectedYear", amount(yearCost), Icons.Outlined.Build, m, compact = true) },
-                )
-            }
-            item {
-                val overdueCount = trackedItems.count { it.second.isOverdue }
-                val summary = when {
-                    overdueCount > 0 -> "$overdueCount مورد از موعد گذشته"
-                    else -> "${trackedItems.size} مورد"
+            /* ------------------------------------------- vehicle  |  odometer  |  records */
+            item(key = "maintenance-vehicle") {
+                val vehicle = settings.vehicleName.ifBlank { rates.defaultCarType.label }
+                Row(Modifier.fillMaxWidth().clickable { editingVehicleKm = true }.padding(horizontal = 4.dp, vertical = 2.dp)
+                    .testTag("maintenance-vehicle-km"), verticalAlignment = Alignment.CenterVertically) {
+                    Text(listOf(vehicle, "${money(settings.vehicleCurrentKm)} کیلومتر", "${money(yearCount)} رکورد در $selectedYear")
+                        .joinToString("  |  "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Icon(Icons.Outlined.Edit, tr("ویرایش کیلومتر فعلی", "Edit odometer"), Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+            }
+            /* ------------------------------------------------------ periodic services */
+            item(key = "maintenance-periodic") {
+                val overdueCount = trackedItems.count { (t, due) -> due.isOverdue && isConfigured(settings, t, due) }
                 // 5.9.1: collapsed by default and the user's last choice is remembered, so the
-                // section never re-opens by itself on every visit. Content is unchanged.
+                // section never re-opens by itself on every visit.
                 val (periodicOpen, setPeriodicOpen) = rememberPersistedFlag(PersistedUiState.MAINTENANCE_PERIODIC_EXPANDED, false)
                 val periodicState = if (periodicOpen) tr("باز", "Expanded") else tr("بسته", "Collapsed")
-                Column(verticalArrangement = Arrangement.spacedBy(AppDimens.tightGap)) {
+                PaperCard(contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)) {
                     CollapsibleSectionTitle(
-                        title = "وضعیت سرویس‌های دوره‌ای",
-                        englishTitle = "Periodic service status",
-                        action = summary,
+                        title = "سرویس‌های دوره‌ای",
+                        englishTitle = "Periodic services",
+                        action = if (overdueCount > 0) "${money(overdueCount)} مورد گذشته" else "${money(trackedItems.size)} مورد",
                         icon = Icons.Outlined.EventRepeat,
                         expanded = periodicOpen,
                         onToggle = { setPeriodicOpen(!periodicOpen) },
                         modifier = Modifier.testTag("maintenance-periodic-toggle").semantics { stateDescription = periodicState },
                     )
-                    if (periodicOpen) Column(Modifier.testTag("maintenance-periodic-content"), verticalArrangement = Arrangement.spacedBy(AppDimens.tightGap)) {
-                        trackedItems.forEach { (itemType, due) ->
+                    if (periodicOpen) Column(Modifier.testTag("maintenance-periodic-content")) {
+                        trackedItems.forEachIndexed { index, (itemType, due) ->
+                            if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                             MaintenanceForecastCard(itemType, due, pace, today,
-                                configured = settings.nextKmFor(itemType.wire) > 0 || settings.currentKmFor(itemType.wire) > 0 || (due.lastKm ?: 0.0) > 0,
+                                configured = isConfigured(settings, itemType, due),
                                 onRecord = { recordingType = itemType; showForm = true },
                                 onSettings = { editingTracked = itemType })
                         }
                     }
                 }
             }
-            item {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(onClick = { selectedYear -= 1 }) { Icon(Icons.Outlined.ChevronRight, "سال قبل") }
-                    Text("سوابق سال $selectedYear", style = MaterialTheme.typography.titleMedium)
-                    IconButton(onClick = { selectedYear += 1 }) { Icon(Icons.Outlined.ChevronLeft, "سال بعد") }
+            /* ------------------------------------------------ year cost  |  average  |  count */
+            item(key = "maintenance-stats") {
+                Row(Modifier.fillMaxWidth().testTag("maintenance-stats"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MaintenanceStat("هزینهٔ $selectedYear", amount(yearCost), Modifier.weight(1.3f).testTag("maintenance-year-cost"))
+                    MaintenanceStat("میانگین ماه فعال", amount(if (activeMonths > 0) yearCost / activeMonths else 0.0), Modifier.weight(1.3f))
+                    MaintenanceStat("رکورد", money(yearCount), Modifier.weight(0.8f))
                 }
             }
-            item {
+            /* ------------------------------------------------------- monthly chart */
+            item(key = "maintenance-chart") {
+                PaperCard(Modifier.testTag("maintenance-chart"), contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("هزینه به تفکیک ماه", style = MaterialTheme.typography.titleMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                            modifier = Modifier.weight(1f))
+                        YearPicker(selectedYear, years, tag = "maintenance-year") { selectedYear = it }
+                    }
+                    MonthBars(
+                        values = monthValues, selected = chartMonth, onSelect = { chartMonth = it },
+                        tooltip = chartMonth?.let { m -> "${Jalali.monthName(m)}  |  ${amount(monthValues[m - 1])}" },
+                        modifier = Modifier.padding(top = 6.dp),
+                        description = "هزینهٔ تعمیرات هر ماه در $selectedYear",
+                    )
+                }
+            }
+            /* ------------------------------------------------------- recent repairs */
+            item(key = "maintenance-recent") {
+                if (recent.isNotEmpty()) PaperCard(Modifier.testTag("maintenance-recent"), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
+                    recent.forEachIndexed { index, item ->
+                        if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                        RecentRepairRow(item, hasReceipt = item.attachmentPath.isNotBlank() || item.id in withReceipt) {
+                            details = RecordKey(RecordKind.MAINTENANCE, item.id)
+                        }
+                    }
+                }
+            }
+            /* ------------------------------------------------------ year booklet */
+            item(key = "maintenance-history-title") { SectionRow("سوابق سال $selectedYear") }
+            item(key = "maintenance-history") {
                 MonthBookBrowser(
                     kind = RecordKind.MAINTENANCE,
                     year = selectedYear,
@@ -210,9 +245,7 @@ fun MaintenanceScreen(
                         else -> list.forEach { item ->
                             RecordListRow(
                                 kind = RecordKind.MAINTENANCE,
-                                title = MaintenanceType.fromWire(item.type).label.let {
-                                    if (item.typeText.isNotBlank() && item.type == MaintenanceType.OTHER.wire) item.typeText else it
-                                },
+                                title = maintenanceTitle(item),
                                 subtitle = listOf(RecordDetails.weekdayDate(item.date), if (item.km > 0) "کیلومتر ${money(item.km)}" else "")
                                     .filter { it.isNotBlank() }.joinToString(" · "),
                                 amountText = amount(item.cost),
@@ -224,23 +257,7 @@ fun MaintenanceScreen(
                 }
             }
         }
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-            shadowElevation = 8.dp,
-        ) {
-            Button(
-                onClick = { showForm = true },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = AppDimens.screenPadding, vertical = 10.dp)
-                    .heightIn(min = AppDimens.buttonHeight),
-                shape = FieldShape,
-            ) {
-                Icon(Icons.Outlined.Add, null)
-                Spacer(Modifier.width(8.dp))
-                Text(tr("ثبت تعمیرات", "Add Maintenance"))
-            }
-        }
+        RoundFab(tr("ثبت تعمیر", "Add repair"), Modifier.align(Alignment.BottomEnd).padding(16.dp).testTag("maintenance-add")) { showForm = true }
     }
 
     details?.let { key ->
@@ -283,6 +300,48 @@ fun MaintenanceScreen(
                 TextButton(onClick = { editingVehicleKm = false }) { Text("انصراف") }
             },
         )
+    }
+}
+
+private fun isConfigured(settings: AppSettings, type: MaintenanceType, due: Analytics.ServiceDue): Boolean =
+    settings.nextKmFor(type.wire) > 0 || settings.currentKmFor(type.wire) > 0 || (due.lastKm ?: 0.0) > 0
+
+private fun maintenanceTitle(item: MaintenanceEntity): String = MaintenanceType.fromWire(item.type).label.let {
+    if (item.typeText.isNotBlank() && item.type == MaintenanceType.OTHER.wire) item.typeText else it
+}
+
+@Composable
+private fun MaintenanceStat(label: String, value: String, modifier: Modifier) {
+    PaperCard(modifier, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp)) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+            overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(4.dp))
+        Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, maxLines = 1)
+    }
+}
+
+@Composable
+private fun RecentRepairRow(item: MaintenanceEntity, hasReceipt: Boolean, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val date = Jalali.parse(item.date)
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 10.dp).testTag("maintenance-recent-${item.id}"),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        ShapeIcon(Icons.Outlined.Build, tone = Tone.WARNING, shape = ExpressiveShapes.Cookie6, size = 40.dp)
+        Column(Modifier.weight(1f)) {
+            Text(maintenanceTitle(item), style = MaterialTheme.typography.titleSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(listOf(date?.let { "${money(it.day)} ${Jalali.monthName(it.month)}" } ?: item.date, if (item.km > 0) "${money(item.km)} کم" else "")
+                    .filter { it.isNotBlank() }.joinToString("  |  "), style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant, maxLines = 1)
+                if (hasReceipt) {
+                    Text("  |  ", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+                    Icon(Icons.Outlined.AttachFile, null, Modifier.size(14.dp), tint = scheme.onSurfaceVariant)
+                    Text("رسید", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("maintenance-receipt-${item.id}"))
+                }
+            }
+        }
+        NegativeAmount(item.cost)
     }
 }
 

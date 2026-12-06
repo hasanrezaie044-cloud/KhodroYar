@@ -269,7 +269,7 @@ fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        Text("وضعیت، برآورد زمان کل مسیر در جهت مشخص‌شده است؛ نه ترافیک تک‌تک نقاط. مختصات مسیرهای جدید: © مشارکت‌کنندگان OpenStreetMap · ODbL",
+        Text("مختصات مسیرها: © مشارکت‌کنندگان OpenStreetMap · ODbL",
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp))
     }
         RoundFab(tr("مسیر جدید", "New route"), Modifier.align(Alignment.BottomEnd).padding(16.dp).testTag("traffic-new-route"),

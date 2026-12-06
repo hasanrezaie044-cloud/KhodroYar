@@ -115,7 +115,7 @@ fun WorkReportScreen(vm: WorkReportViewModel = viewModel()) {
                         ReportRangeField("تا", vm.end, !vm.busy, Modifier.weight(1f)) { vm.range(vm.start, it) }
                     }
                     if (vm.companyCounts.isNotEmpty()) Text("* اصلاح شما", style = MaterialTheme.typography.labelSmall)
-                    Text("اختلاف = برنامه − شرکت · با اصل سند بررسی کنید.", style = MaterialTheme.typography.labelSmall,
+                    Text("اختلاف = برنامه − شرکت", style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (vm.dateComparison.isNotEmpty()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("شرکت ${vm.dateComparison.sumOf { it.companyCount }}", style = MaterialTheme.typography.labelLarge, modifier = Modifier.testTag("report-total-company"))
@@ -166,7 +166,6 @@ fun WorkReportScreen(vm: WorkReportViewModel = viewModel()) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             vm.readWarnings.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
             if (vm.rows.any { it.included && it.kind != ReportRowKind.SERVICE }) Text("ردیف‌های تجمیعی در تعداد سرویس شمرده نمی‌شوند؛ تعداد روز را از سند اصلاح کنید.", style = MaterialTheme.typography.bodySmall)
-            Text("صفرِ شرکت یعنی در متن ردیفی یافت نشد، نه اثبات نبود سرویس. برابری تعداد نیز تطابق سرویس‌ها را ثابت نمی‌کند.", style = MaterialTheme.typography.bodySmall)
         }
     }
     preview?.let { page ->
@@ -248,7 +247,7 @@ private fun ReportCountCorrectionDialog(vm: WorkReportViewModel, initialDate: St
                 singleLine = true, textStyle = LocalTextStyle.current.copy(textDirection = TextDirection.Ltr), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
             val day = vm.dateComparison.firstOrNull { it.date == PersianInput.date(date) }
             Text("خوانده‌شده: ${day?.extractedCount ?: 0} · برنامه: ${day?.appCount ?: 0}", style = MaterialTheme.typography.bodySmall)
-            Text("اصلاح شما با * مشخص می‌شود؛ ردیف OCR یا سرویس برنامه ساخته و تغییر داده نمی‌شود.", style = MaterialTheme.typography.bodySmall)
+            Text("* اصلاح شما", style = MaterialTheme.typography.bodySmall)
             if (day != null && day.companyCount == 0 && !day.manuallyCorrected) Text("صفر یعنی در متن یافت نشد؛ اصل سند را بررسی کنید.", style = MaterialTheme.typography.bodySmall)
             val canonical = PersianInput.date(date)
             if (canonical != null && (vm.start.isBlank() || vm.end.isBlank() || canonical !in vm.start..vm.end))
@@ -267,7 +266,6 @@ private fun ReportRowsDialog(vm: WorkReportViewModel, onPreview: (ReportRow) -> 
     FullReportDialog(close, "ردیف‌های شرکت") {
         LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("report-rows-list"), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
-                Text("اصلاح تاریخ و انتخاب ردیف؛ بدون نیاز به کیلومتر و ساعت.", style = MaterialTheme.typography.bodySmall)
                 TextButton(onClick = vm::addRow, enabled = !vm.busy, modifier = Modifier.testTag("report-add-row")) { Text("افزودن سرویس از سند") }
             }
             items(vm.rows, key = { it.id }) { row ->
@@ -321,8 +319,6 @@ private fun ReportDetailsDialog(vm: WorkReportViewModel, onPreview: (ReportRow) 
     FullReportDialog(close, "جزئیات اختیاری") {
         LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("report-details-list"), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
-                Text("کیلومتر و ساعت فقط برای تطبیق جزئی؛ شمارش روزانه مستقل است.", style = MaterialTheme.typography.bodySmall)
-                if (vm.companyCounts.isNotEmpty()) Text("اصلاح تعداد روزانه در این بخش اعمال نمی‌شود؛ مبنا ردیف‌های سند است.", style = MaterialTheme.typography.bodySmall)
                 if (vm.links.isNotEmpty()) TextButton(onClick = vm::clearLinks) { Text("بازنشانی تطبیق‌های دستی") }
             }
             items(vm.rows, key = { it.id }) { row ->
@@ -502,8 +498,6 @@ private fun SparseHoursComparisonDialog(result: SparseHoursResult, onLink: (List
                     Text("خودرویار: ${result.app.count} سرویس · ${n(result.app.km)} کیلومتر · ${n(result.app.hours)} ساعت", Modifier.testTag("report-sparse-app-total"))
                     val count = if (result.serviceCountKnown) (result.company.count - result.app.count).toString() else "نامشخص"
                     Text("اختلاف جمع شرکت − برنامه: تعداد $count · ${n(result.company.km - result.app.km)} کیلومتر · ساعت نامشخص")
-                    Text("این جمع‌ها مربوط به کل بازه‌اند، از سوابق واقعی برنامه؛ ساعت خالی یا ناخوانا صفر نشده است. ساعت برنامه همان ساعت کارکرد ثبت‌شده است، نه فاصلهٔ شروع/پایان.", style = MaterialTheme.typography.bodySmall)
-                    Text("در روز دارای ساعت نامشخص، همهٔ نامزدهای همان روز برای بازبینی حفظ شده‌اند؛ از برابری تعداد/کیلومتر، هویت سرویس یا اختلاف ساعت حدس زده نمی‌شود.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                     if (!result.serviceCountKnown) Text("ردیف تجمیعی با پوشش نامشخص وجود دارد؛ تطبیق سرویس‌های کل دوره معلق است. روز بدون ردیف، اثبات جاافتادن یک سرویس مشخص نیست.", color = MaterialTheme.colorScheme.error)
                     if (result.deferredLinkCount > 0) Text("${result.deferredLinkCount} تطبیق دستی به‌علت ساعت/پوشش نامشخص معلق است؛ برای تأیید ساعت را اصلاح کنید.", style = MaterialTheme.typography.bodySmall)
                     if (result.completeDays.services.isNotEmpty()) OutlinedButton(onClick = { showCompleteDays = true }, modifier = Modifier.fillMaxWidth().testTag("report-complete-days")) {
@@ -533,7 +527,6 @@ private fun SparseHoursComparisonDialog(result: SparseHoursResult, onLink: (List
     detailDate?.let { date ->
         FullReportDialog({ detailDate = null }, "سوابق واقعی و ردیف‌های شرکت · $date") {
             LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                item { Text("مشاهدهٔ سوابق است، نه جفت‌سازی قطعی؛ ساعت خالی نامشخص می‌ماند.", style = MaterialTheme.typography.bodySmall) }
                 item { Text("شرکت", style = MaterialTheme.typography.titleSmall) }
                 items(result.companyRows.filter { it.date == date }, key = { "company:${it.id}" }) { Text(companyServiceText(it), style = MaterialTheme.typography.bodySmall) }
                 item { Text("خودرویار · ساعت کارکرد ثبت‌شده", style = MaterialTheme.typography.titleSmall) }
@@ -564,7 +557,6 @@ private fun WorkComparisonDialog(result: WorkComparison, onLink: (List<String>, 
                     Text("شرکت: $companyCount · ${n(result.company.km)} کیلومتر · ${n(result.company.hours)} ساعت")
                     Text("خودرویار: ${result.app.count} سرویس · ${n(result.app.km)} کیلومتر · ${n(result.app.hours)} ساعت")
                     Text("اختلاف جمع شرکت − برنامه: ${n(result.company.km - result.app.km)} کیلومتر · ${n(result.company.hours - result.app.hours)} ساعت")
-                    Text("برابر بودن جمع روز/ماه به معنی تطابق سرویس‌ها نیست. ساعت، همان ساعت کارکرد ثبت‌شده است؛ از شروع/پایان محاسبه نمی‌شود.", style = MaterialTheme.typography.bodySmall)
                     OutlinedButton(onClick = { manualSeed = null; manualOpen = true }, modifier = Modifier.fillMaxWidth().testTag("report-manual-link")) { Text("تعیین تطبیق دستی / پوشش ردیف تجمیعی") }
                     SwitchRow("فقط مغایرت‌ها و موارد نیازمند بررسی", "", onlyDifferences) { onlyDifferences = it }
                     SwitchRow("خلاصهٔ جمع روزها (اطلاعات کمکی)", "جایگزین نتیجهٔ سرویس‌ها نیست", showDaily) { showDaily = it }
@@ -592,7 +584,6 @@ private fun WorkComparisonDialog(result: WorkComparison, onLink: (List<String>, 
                 }
             }
             if (showDaily) {
-                item { Text("جمع روزها فقط برای کنترل اعداد است؛ وضعیت سرویس‌ها را بالا ببینید.", style = MaterialTheme.typography.labelLarge) }
                 items(result.days, key = { "daily:${it.date}" }) { day ->
                     SurfaceCard {
                         Text(day.date)

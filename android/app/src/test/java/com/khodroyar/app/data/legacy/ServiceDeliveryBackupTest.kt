@@ -33,6 +33,15 @@ class ServiceDeliveryBackupTest {
         assertEquals(2_750_000L, restored.income)
     }
 
+    @Test fun personnelLinksRoundTripAndOldBackupsRestoreUnlinked() {
+        val linked = service("linked", delivered = false).copy(personnelIds = "p-ali,p-maryam")
+        assertTrue(linked.toJson().contains("\"personnelIds\":\"p-ali,p-maryam\""))
+        assertEquals(linked, requireNotNull(LegacyBackup.parse(backup(linked.toJson()))).services.single())
+        val old = linked.toJson().replace(",\"personnelIds\":\"p-ali,p-maryam\"", "")
+        assertFalse(old.contains("personnelIds"))
+        assertEquals("", requireNotNull(LegacyBackup.parse(backup(old))).services.single().personnelIds)
+    }
+
     @Test fun serviceDetailExposesDeliveryStateOnlyForServices() {
         val delivered = RecordDetails.service(service("s", delivered = true))
         assertEquals(true, delivered.delivered)

@@ -181,6 +181,8 @@ object LegacyBackup {
                 attachmentPath = o.str("attachmentPath"),
                 // Backups made before 5.9.1 have no delivery field: those services restore as not delivered.
                 delivered = o.boolOr("delivered", false),
+                // Backups made before 6.2.0 have no personnel links: those services restore unlinked.
+                personnelIds = o.str("personnelIds"),
             )
         }
 

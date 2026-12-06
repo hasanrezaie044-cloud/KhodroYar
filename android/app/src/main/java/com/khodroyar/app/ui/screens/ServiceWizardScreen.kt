@@ -78,6 +78,8 @@ fun ServiceEntryScreen(
     editing: ServiceEntity? = null,
     onDone: (() -> Unit)? = null,
     onClose: (() -> Unit)? = null,
+    /** Board 08 «ثبت مشابه»: pre-fills a NEW service from this one (never edits it). */
+    template: ServiceEntity? = null,
 ) {
     var resetToken by remember { mutableStateOf(0) }
     var onePage by remember(editing?.id) { mutableStateOf<OnePageSeed?>(null) }
@@ -92,6 +94,7 @@ fun ServiceEntryScreen(
             repository = repository,
             initialDate = initialDate,
             editing = editing,
+            template = if (editing == null && resetToken == 0) template else null,
             onFinished = { if (onDone != null) onDone() else resetToken++ },
             onClose = onClose,
             onOnePage = { draft, manual -> onePage = OnePageSeed(draft, manual) },
@@ -133,10 +136,14 @@ private fun ServiceWizardBody(
     repository: AppRepository,
     initialDate: String,
     editing: ServiceEntity?,
+    template: ServiceEntity? = null,
     onFinished: () -> Unit,
     onClose: (() -> Unit)?,
     onOnePage: (ServiceEntity, ServiceType?) -> Unit,
 ) {
+    // A template only seeds the fields; the record is always saved as a new row dated as chosen in step 1,
+    // without the old request number, photo or delivery state.
+    val src = editing ?: template
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -156,9 +163,9 @@ private fun ServiceWizardBody(
     var manualType by remember { mutableStateOf<ServiceType?>(null) }
     var manualHolidayDates by remember { mutableStateOf<Set<String>?>(null) }
     LaunchedEffect(Unit) { repository.manualHolidays.collect { list -> manualHolidayDates = list.map { it.date }.toSet() } }
-    var manualResolved by remember { mutableStateOf(editing == null) }
+    var manualResolved by remember { mutableStateOf(src == null) }
     LaunchedEffect(manualHolidayDates != null) {
-        val e = editing
+        val e = src
         if (!manualResolved && e != null && manualHolidayDates != null) {
             manualType = ServiceTypeDetector.manualOverride(
                 ServiceType.fromWire(e.type), e.startTime, e.requestNumber,
@@ -169,19 +176,21 @@ private fun ServiceWizardBody(
     }
     LaunchedEffect(availableServiceTypes) { if (manualType != null && manualType !in availableServiceTypes) manualType = null }
 
-    var carType by remember { mutableStateOf(CarType.fromWire(editing?.carType)) }
-    var km by remember { mutableStateOf(editing?.km?.trimNumber() ?: "") }
-    var hours by remember { mutableStateOf(editing?.hours?.trimNumber() ?: "") }
-    var startTime by remember { mutableStateOf(editing?.startTime ?: "") }
-    var endTime by remember { mutableStateOf(editing?.endTime ?: "") }
-    var origin by remember { mutableStateOf(editing?.origin ?: "") }
-    var destination by remember { mutableStateOf(editing?.destination ?: "") }
-    var passengers by remember { mutableStateOf(editing?.passengers ?: "") }
+    var carType by remember { mutableStateOf(CarType.fromWire(src?.carType)) }
+    var km by remember { mutableStateOf(src?.km?.trimNumber() ?: "") }
+    var hours by remember { mutableStateOf(src?.hours?.trimNumber() ?: "") }
+    var startTime by remember { mutableStateOf(src?.startTime ?: "") }
+    var endTime by remember { mutableStateOf(src?.endTime ?: "") }
+    var origin by remember { mutableStateOf(src?.origin ?: "") }
+    var destination by remember { mutableStateOf(src?.destination ?: "") }
+    var passengers by remember { mutableStateOf(src?.passengers ?: "") }
+    var personnelIds by remember { mutableStateOf(src?.personnelIds ?: "") }
+    val people by repository.personnel().collectAsState(initial = emptyList())
     var requestNumber by remember { mutableStateOf(editing?.requestNumber?.requestNumberChars() ?: "") }
-    var tollCount by remember { mutableStateOf(editing?.tollCount?.takeIf { it > 0 }?.toString() ?: "") }
-    var missionFood by remember { mutableStateOf(editing?.missionFood?.trimNumber() ?: "") }
-    var missionToll by remember { mutableStateOf(editing?.missionToll?.trimNumber() ?: "") }
-    var missionFine by remember { mutableStateOf(editing?.missionFine?.trimNumber() ?: "") }
+    var tollCount by remember { mutableStateOf(src?.tollCount?.takeIf { it > 0 }?.toString() ?: "") }
+    var missionFood by remember { mutableStateOf(src?.missionFood?.trimNumber() ?: "") }
+    var missionToll by remember { mutableStateOf(src?.missionToll?.trimNumber() ?: "") }
+    var missionFine by remember { mutableStateOf(src?.missionFine?.trimNumber() ?: "") }
     var attachmentPath by remember { mutableStateOf(editing?.attachmentPath ?: "") }
     var confirmDelete by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
@@ -189,7 +198,7 @@ private fun ServiceWizardBody(
     val isHolidayDate = remember(date, manualHolidayDates) { WorkCalendar.isNonWorkingDay(date, manualHolidayDates.orEmpty()) }
     val detectedType = remember(startTime, requestNumber, isHolidayDate) { ServiceTypeDetector.detect(startTime, requestNumber, isHolidayDate) }
     val type: ServiceType = manualType
-        ?: if (!manualResolved) ServiceType.fromWire(editing?.type) else (detectedType ?: ServiceType.NIGHT)
+        ?: if (!manualResolved) ServiceType.fromWire(src?.type) else (detectedType ?: ServiceType.NIGHT)
     val effectiveRequest = if (type == ServiceType.FIXED) "" else requestNumber.trim()
 
     // 6.1.0: «ساعت کارکرد» is typed by the driver only. Start/end never fill, suggest or overwrite it, and an
@@ -212,7 +221,7 @@ private fun ServiceWizardBody(
 
     val year = com.khodroyar.app.core.text.PersianInput.date(date)?.take(4)?.toInt() ?: Jalali.currentYear()
     val rates = remember(ratesByYear, year) { ratesByYear.forYear(year) }
-    LaunchedEffect(rates.defaultCarType) { if (editing == null) carType = rates.defaultCarType }
+    LaunchedEffect(rates.defaultCarType) { if (src == null) carType = rates.defaultCarType }
 
     val suggestOrigin by repository.suggestions("origin").collectAsState(initial = emptyList())
     val suggestDestination by repository.suggestions("destination").collectAsState(initial = emptyList())
@@ -236,7 +245,7 @@ private fun ServiceWizardBody(
         origin = origin, destination = destination, passengers = passengers, requestNumber = requestNumber, tollCount = tollCount.asInt(),
         missionFood = missionFood.asDouble(), missionToll = missionToll.asDouble(), missionFine = missionFine.asDouble(),
         income = breakdown.finalAmount, timestamp = editing?.timestamp ?: "", attachmentPath = attachmentPath,
-        delivered = editing?.delivered ?: false,
+        delivered = editing?.delivered ?: false, personnelIds = personnelIds,
     )
 
     fun save() {
@@ -255,7 +264,7 @@ private fun ServiceWizardBody(
                         passengers = passengers.trim(), requestNumber = effectiveRequest,
                         tollCount = tollCount.asInt(),
                         missionFood = missionFood.asDouble(), missionToll = missionToll.asDouble(), missionFine = missionFine.asDouble(),
-                        attachmentPath = attachmentPath,
+                        attachmentPath = attachmentPath, personnelIds = personnelIds,
                     )
                     toast.show("سرویس ثبت شد، ${money(breakdown.finalAmount)} تومان")
                 } else {
@@ -268,7 +277,7 @@ private fun ServiceWizardBody(
                             passengers = passengers.trim(), requestNumber = effectiveRequest,
                             tollCount = tollCount.asInt(),
                             missionFood = missionFood.asDouble(), missionToll = missionToll.asDouble(), missionFine = missionFine.asDouble(),
-                            attachmentPath = attachmentPath,
+                            attachmentPath = attachmentPath, personnelIds = personnelIds,
                         )
                     )
                     toast.show("سرویس ویرایش شد، ${money(breakdown.finalAmount)} تومان")
@@ -340,15 +349,7 @@ private fun ServiceWizardBody(
                     Box(Modifier.weight(1f).height(6.dp).background(if (k <= step) scheme.primary else scheme.surfaceContainerHighest, RoundedCornerShape(3.dp)))
                 }
             }
-            Text(
-                when (step) {
-                    1 -> "نوع سرویس از روی ساعت، تعطیلی و شماره درخواست پیشنهاد می‌شود."
-                    2 -> "یک مسیر پرتکرار را بزنید یا مبدأ و مقصد را بنویسید."
-                    else -> "همه اختیاری‌اند؛ اگر لازم نیست، مستقیم ذخیره کنید."
-                },
-                style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 12.dp),
-            )
+            Spacer(Modifier.height(12.dp))
 
             when (step) {
                 /* ================================================= step 1: when and which type */
@@ -398,13 +399,6 @@ private fun ServiceWizardBody(
                                 Text("± ۱۵ دقیقه", style = MaterialTheme.typography.labelSmall, color = scheme.outline)
                             }
                         }
-                    }
-                    Row(Modifier.fillMaxWidth().padding(top = 8.dp).background(scheme.surfaceContainerLow, RoundedCornerShape(14.dp))
-                        .padding(horizontal = 12.dp, vertical = 8.dp).testTag("wizard-time-note"),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Outlined.Info, null, Modifier.size(16.dp), tint = scheme.onSurfaceVariant)
-                        Text("شروع/پایان فقط برای تشخیص نوع سرویس و درصد شب/سحر استفاده می‌شود؛ ساعت کارکرد را تغییر نمی‌دهد.",
-                            style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
                     }
                     Text("نوع سرویس", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(top = 16.dp, bottom = 8.dp, start = 2.dp))
@@ -720,14 +714,18 @@ private fun ServiceWizardBody(
     }
     if (passengerDialog) {
         var text by remember { mutableStateOf(passengers) }
+        var ids by remember { mutableStateOf(personnelIds) }
         AlertDialog(
             onDismissRequest = { passengerDialog = false },
             title = { Text("سرنشین") },
             text = {
-                SuggestField("سرنشین", text, { text = it }, suggestPassengers, imeAction = ImeAction.Done,
-                    onDeleteSuggestion = { item -> scope.launch { repository.deleteSuggestion("passengers", item) } })
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SuggestField("سرنشین", text, { text = it }, suggestPassengers, imeAction = ImeAction.Done,
+                        onDeleteSuggestion = { item -> scope.launch { repository.deleteSuggestion("passengers", item) } })
+                    PersonnelChips(people, ids, text, onChange = { newIds, newText -> ids = newIds; text = newText })
+                }
             },
-            confirmButton = { TextButton(onClick = { passengers = text; passengerDialog = false }) { Text("تأیید") } },
+            confirmButton = { TextButton(onClick = { passengers = text; personnelIds = ids; passengerDialog = false }) { Text("تأیید") } },
             dismissButton = { TextButton(onClick = { passengerDialog = false }) { Text("انصراف") } },
         )
     }
@@ -969,14 +967,8 @@ private fun WizardHoursCard(value: String, onValue: (String) -> Unit, suggestion
                 )
                 Text("ساعت", style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant)
             }
-            Text(
-                when {
-                    fixedAmount -> "برای این نوع، مبلغ ثابت است و ساعت در درآمد اثری ندارد."
-                    value.isBlank() -> "ساعت کارکرد را خودتان وارد کنید؛ از شروع و پایان حساب نمی‌شود. اعشار مجاز است (مثلاً ۷٫۵)."
-                    else -> "فقط همین عدد ذخیره می‌شود و هرگز خودکار عوض نمی‌شود."
-                },
-                style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp),
-            )
+            if (fixedAmount) Text("برای این نوع، مبلغ ثابت است و ساعت در درآمد اثری ندارد.",
+                style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
             if (suggestions.isNotEmpty()) Row(Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("مقادیر قبلی شما:", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
@@ -1003,7 +995,7 @@ private fun NumberDialog(title: String, initial: String, suffix: String, onDismi
     )
 }
 
-private fun Modifier.dashedBorder(color: Color, radius: Dp): Modifier = drawBehind {
+internal fun Modifier.dashedBorder(color: Color, radius: Dp): Modifier = drawBehind {
     val stroke = 1.2.dp.toPx()
     drawRoundRect(
         color = color,

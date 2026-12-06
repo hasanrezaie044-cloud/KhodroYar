@@ -237,6 +237,7 @@ class AppRepository(context: Context) {
         requestNumber: String, tollCount: Int,
         missionFood: Double, missionToll: Double, missionFine: Double,
         attachmentPath: String = "",
+        personnelIds: String = "",
     ): String = withContext(io) {
         RecordMutations.mutate(db, settingsStore, invalidateReceipt = true) {
         val year = Jalali.parse(date)?.year ?: Jalali.currentYear()
@@ -256,6 +257,8 @@ class AppRepository(context: Context) {
                 missionFood = missionFood, missionToll = missionToll, missionFine = missionFine,
                 income = income, timestamp = java.time.Instant.now().toString(),
                 attachmentPath = attachmentPath,
+                personnelIds = com.khodroyar.app.core.records.PersonnelLinks.encode(
+                    com.khodroyar.app.core.records.PersonnelLinks.decode(personnelIds)),
             )
         )
         rememberSuggestions(
@@ -523,6 +526,8 @@ class AppRepository(context: Context) {
     // ------------------------------------------------------------------ loans
 
     fun loans(): Flow<List<LoanEntity>> = db.loans().observeAll()
+
+    fun recordsWithAttachments(recordType: String): Flow<List<String>> = db.attachments().observeRecordIds(recordType)
 
     fun attachments(recordType: String, recordId: String): Flow<List<RecordAttachmentEntity>> =
         db.attachments().observeForRecord(recordType, recordId)
@@ -901,6 +906,9 @@ class AppRepository(context: Context) {
 
     fun personnel(): Flow<List<PersonnelEntity>> = db.personnel().observeAll()
 
+    /** Board 29: services linked to this person in the wizard (or by the one-time v9 seed), newest first. */
+    fun servicesForPersonnel(personnelId: String): Flow<List<ServiceEntity>> = db.services().observeForPersonnel(personnelId)
+
     suspend fun addPersonnel(name: String, code: String, costCenter: String, phone: String) =
         withContext(io) {
             db.personnel().insert(PersonnelEntity(
@@ -1239,6 +1247,8 @@ class AppRepository(context: Context) {
             oilCurrentKm = dbl("oilCurrentKm"),
             oilNextKm = dbl("oilNextKm"),
             privacyMode = bool("privacyMode"),
+            textScale = dbl("textScale"),
+            reduceMotion = bool("reduceMotion"),
             monthlyIncomeGoal = dbl("monthlyIncomeGoal"),
             trafficLastLevels = str("trafficLastLevels"),
             remindDailySummary = bool("remindDailySummary"),
@@ -1302,7 +1312,7 @@ private fun esc(s: String): String {
 private fun num(d: Double): String =
     if (d == Math.floor(d) && !d.isInfinite() && kotlin.math.abs(d) < 1e15) d.toLong().toString() else d.toString()
 
-internal fun ServiceEntity.toJson() = """{"id":"${esc(id)}","date":"${esc(date)}","type":"${esc(type)}","carType":"${esc(carType)}","km":${num(km)},"hours":${num(hours)},"workHours":${num(workHours)},"startTime":"${esc(startTime)}","endTime":"${esc(endTime)}","origin":"${esc(origin)}","destination":"${esc(destination)}","passengers":"${esc(passengers)}","requestNumber":"${esc(requestNumber)}","tollCount":$tollCount,"missionFood":${num(missionFood)},"missionToll":${num(missionToll)},"missionFine":${num(missionFine)},"income":$income,"timestamp":"${esc(timestamp)}","attachmentPath":"${esc(attachmentPath)}","delivered":$delivered}"""
+internal fun ServiceEntity.toJson() = """{"id":"${esc(id)}","date":"${esc(date)}","type":"${esc(type)}","carType":"${esc(carType)}","km":${num(km)},"hours":${num(hours)},"workHours":${num(workHours)},"startTime":"${esc(startTime)}","endTime":"${esc(endTime)}","origin":"${esc(origin)}","destination":"${esc(destination)}","passengers":"${esc(passengers)}","requestNumber":"${esc(requestNumber)}","tollCount":$tollCount,"missionFood":${num(missionFood)},"missionToll":${num(missionToll)},"missionFine":${num(missionFine)},"income":$income,"timestamp":"${esc(timestamp)}","attachmentPath":"${esc(attachmentPath)}","delivered":$delivered,"personnelIds":"${esc(personnelIds)}"}"""
 
 internal fun FuelEntity.toJson() = """{"id":"${esc(id)}","date":"${esc(date)}","type":"${esc(type)}","liters":${num(liters)},"total":${num(total)},"carType":"${esc(carType)}","km":${num(km)},"station":"${esc(station)}","timestamp":"${esc(timestamp)}"}"""
 

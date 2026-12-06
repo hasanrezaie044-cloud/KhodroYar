@@ -51,3 +51,17 @@ internal fun rememberSystemReduceMotion(): Boolean {
         }.getOrDefault(false)
     }
 }
+
+/**
+ * Board 26 «کاهش حرکت»: short tweens and no springs for every Material component (switches, sheets,
+ * indicators). Used instead of [androidx.compose.material3.MotionScheme.standard] when the in-app toggle or
+ * the system setting asks for less motion.
+ */
+internal object ReducedMotionScheme : androidx.compose.material3.MotionScheme {
+    override fun <T> defaultSpatialSpec(): FiniteAnimationSpec<T> = tween(AppMotion.SHORT_MS)
+    override fun <T> fastSpatialSpec(): FiniteAnimationSpec<T> = tween(100)
+    override fun <T> slowSpatialSpec(): FiniteAnimationSpec<T> = tween(AppMotion.SHORT_MS)
+    override fun <T> defaultEffectsSpec(): FiniteAnimationSpec<T> = tween(100)
+    override fun <T> fastEffectsSpec(): FiniteAnimationSpec<T> = tween(80)
+    override fun <T> slowEffectsSpec(): FiniteAnimationSpec<T> = tween(AppMotion.SHORT_MS)
+}

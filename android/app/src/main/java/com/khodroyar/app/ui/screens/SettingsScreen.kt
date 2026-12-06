@@ -313,24 +313,8 @@ fun SettingsScreen(
 
         /* ---------------------------------------------------------- appearance */
         if (page == "appearance") {
-        item {
-            SurfaceCard {
-                Text("حالت نمایش", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(10.dp))
-                SegmentedSelector(
-                    options = listOf(AppSettings.THEME_SYSTEM, AppSettings.THEME_LIGHT, AppSettings.THEME_DARK),
-                    selected = settings.themeMode,
-                    label = {
-                        when (it) {
-                            AppSettings.THEME_LIGHT -> "روشن"
-                            AppSettings.THEME_DARK -> "تاریک"
-                            else -> "سیستم"
-                        }
-                    },
-                    onSelect = { mode -> repository.updateSettings { it.copy(themeMode = mode) } },
-                )
-            }
-        }
+        // Board 26: theme previews + mode, text size, reduce motion and hide amounts.
+        item { AppearanceSettings(repository, settings) }
         /* -------------------------------------------------- theme colour picker */
         item {
             SurfaceCard {
@@ -340,11 +324,6 @@ fun SettingsScreen(
                     selected = settings.themeColor,
                     onSelect = { wire -> repository.updateSettings { it.copy(themeColor = wire) } },
                 )
-            }
-        }
-        item {
-            SwitchRow(tr("حریم خصوصی", "Privacy"), "", settings.privacyMode) { value ->
-                repository.updateSettings { it.copy(privacyMode = value) }
             }
         }
 

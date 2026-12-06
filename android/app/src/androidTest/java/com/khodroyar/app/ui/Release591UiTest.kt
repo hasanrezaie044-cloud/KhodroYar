@@ -352,7 +352,7 @@ class Release591UiTest {
         assertTrue(repository.setServiceDelivered("cal-a", true))
         // An independent Room connection on the same database file sees the stored value.
         val reopened = Room.databaseBuilder(context, AppDatabase::class.java, "car_management.db")
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8).build()
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9).build()
         try {
             assertTrue(reopened.services().byId("cal-a")!!.delivered)
             assertFalse(reopened.services().byId("cal-b")!!.delivered)

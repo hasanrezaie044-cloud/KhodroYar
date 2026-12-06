@@ -50,11 +50,11 @@ import kotlinx.coroutines.launch
  * existing details page (there is no separate details button); the form and DAO calls are unchanged.
  */
 @Composable
-fun InsuranceScreen(repository: AppRepository) {
+fun InsuranceScreen(repository: AppRepository, openForm: Boolean = false) {
     val scope = rememberCoroutineScope()
     val toast = LocalToast.current
     val insurance by repository.insurance.observeAll().collectAsState(initial = emptyList())
-    var showForm by remember { mutableStateOf(false) }
+    var showForm by remember { mutableStateOf(openForm) }
     var editingId by remember { mutableStateOf<String?>(null) }
     var newType by remember { mutableStateOf<String?>(null) }
     var details by remember { mutableStateOf<RecordKey?>(null) }

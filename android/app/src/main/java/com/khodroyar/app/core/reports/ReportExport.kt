@@ -39,7 +39,6 @@ data class ExportDocument(val title: String, val subtitle: String, val tables: L
 object ReportExport {
 
     const val EXTRAS_NOTE = "«جانبی» = عوارضی و هزینه‌های مأموریتِ ثبت‌شده در خود سرویس؛ داخل درآمد سرویس است و در جمع هزینه دوباره شمرده نمی‌شود."
-    const val NO_LINK_NOTE = "سوخت، تعمیرات و خرید در دیتابیس به نوع سرویس وصل نیستند؛ برای آن‌ها هیچ تقسیم تخمینی به نوع سرویس انجام نمی‌شود."
     const val HOURS_NOTE = "ساعت کارکرد همان عددی است که کاربر دستی وارد کرده است."
     const val INSTALLMENT_NOTE = "اقساط وام فقط وقتی پرداخت شده باشند (تاریخ پرداخت داخل بازه) حساب می‌شوند."
 
@@ -145,7 +144,7 @@ object ReportExport {
             header = listOf("دسته", "تعداد", "مبلغ (تومان)"),
             rows = r.groups.map { listOf(t(it.label), n(it.count), m(it.amount)) },
             footer = listOf(t("جمع هزینه"), n(r.lines.size), m(r.total)),
-            weights = listOf(2f, 0.8f, 1.4f), note = "$INSTALLMENT_NOTE $NO_LINK_NOTE",
+            weights = listOf(2f, 0.8f, 1.4f), note = INSTALLMENT_NOTE,
         ))
         if (r.subGroups.isNotEmpty()) add(ExportTable(
             sheetName = "هزینه زیردسته", title = "خرید شخصی و تعمیرات به تفکیک زیردسته",

@@ -280,9 +280,6 @@ fun RatesScreen(repository: AppRepository) {
                         Text("۱۶۰ کم شب + ۲ عوارضی", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                         Text(amount(sample), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 1)
                     }
-                    Text("تغییر نرخ فقط سرویس‌های $year را بازمحاسبه می‌کند و قبل از اعمال تأیید می‌گیرد.",
-                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 10.dp))
                 }
             }
         }

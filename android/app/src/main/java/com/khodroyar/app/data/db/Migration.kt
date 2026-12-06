@@ -96,3 +96,26 @@ val MIGRATION_7_8 = object : Migration(7, 8) {
         database.execSQL("ALTER TABLE services ADD COLUMN delivered INTEGER NOT NULL DEFAULT 0")
     }
 }
+
+/**
+ * Service ↔ personnel links (6.2.0, board 29). Every existing row survives unchanged; the new column is then
+ * seeded once, and only where a person's full name is one whole entry of the service's passengers text
+ * ([com.khodroyar.app.core.records.PersonnelLinks.seed]). Everything else starts unlinked.
+ */
+val MIGRATION_8_9 = object : Migration(8, 9) {
+    override fun migrate(database: SupportSQLiteDatabase) {
+        database.execSQL("ALTER TABLE services ADD COLUMN personnelIds TEXT NOT NULL DEFAULT ''")
+        val personnel = buildMap {
+            database.query("SELECT id, name FROM personnel").use { c -> while (c.moveToNext()) put(c.getString(0), c.getString(1).orEmpty()) }
+        }
+        if (personnel.isEmpty()) return
+        val services = buildMap {
+            database.query("SELECT id, passengers FROM services WHERE passengers <> ''").use { c ->
+                while (c.moveToNext()) put(c.getString(0), c.getString(1).orEmpty())
+            }
+        }
+        com.khodroyar.app.core.records.PersonnelLinks.seed(services, personnel).forEach { (id, ids) ->
+            database.execSQL("UPDATE services SET personnelIds = ? WHERE id = ?", arrayOf<Any?>(ids, id))
+        }
+    }
+}

@@ -26,6 +26,8 @@ class BazaarUpdateViewModel(app: Application) : AndroidViewModel(app) {
         // Privacy Mode: no automatic store contact (Bazaar would ask its server on our behalf).
         // A manual "check for update" stays the user's explicit choice.
         if (!manual && com.khodroyar.app.core.net.NetworkPolicy.privacyMode) return
+        // Board 28: the user can turn the automatic check off; a manual check still works.
+        if (!manual && !BazaarAutoCheck.enabled(getApplication<Application>())) return
         val elapsed = SystemClock.elapsedRealtime()
         if (!manual && lastCheck?.let { elapsed - it < 5 * 60_000 } == true) return
         lastCheck = elapsed; checking = true
@@ -53,4 +55,13 @@ class BazaarUpdateViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openFailed() { message = "بازار یا مرورگر باز نشد؛ بازار را نصب یا به‌روز کنید." }
+}
+
+/** Board 28 «بازار | به‌روزرسانی»: whether the app asks Bazaar for a new version on entry. On by default. */
+object BazaarAutoCheck {
+    private const val KEY = "auto-check"
+    fun enabled(context: android.content.Context): Boolean = context.getSharedPreferences("bazaar-update", 0).getBoolean(KEY, true)
+    fun set(context: android.content.Context, value: Boolean) {
+        context.getSharedPreferences("bazaar-update", 0).edit().putBoolean(KEY, value).apply()
+    }
 }

@@ -72,8 +72,16 @@ fun FinanceScreen(
     /** Opened from a calendar day: open the personal-expense form with this date. */
     quickDate: String? = null,
     onQuickDone: () -> Unit = {},
+    /** Board 02 quick-add: "income" opens the personal-income form, "loan" the new-loan form, "installment" the loans tab. */
+    quickAction: String? = null,
 ) {
-    var tab by remember { mutableStateOf(if (quickDate != null) FinanceTab.PURCHASES else FinanceTab.OVERVIEW) }
+    var tab by remember {
+        mutableStateOf(when (quickAction) {
+            "income" -> FinanceTab.INCOMES
+            "loan", "installment" -> FinanceTab.LOANS
+            else -> if (quickDate != null) FinanceTab.PURCHASES else FinanceTab.OVERVIEW
+        })
+    }
     val start = remember { Jalali.today() }
     var year by remember { mutableStateOf(start.year) }
     var month by remember { mutableStateOf(start.month) }
@@ -95,9 +103,9 @@ fun FinanceScreen(
                 onPrevious = { if (month == 1) { month = 12; year -= 1 } else month -= 1 },
                 onNext = { if (month == 12) { month = 1; year += 1 } else month += 1 },
             )
-            FinanceTab.LOANS -> LoansSection(repository)
+            FinanceTab.LOANS -> LoansSection(repository, openForm = quickAction == "loan")
             FinanceTab.PURCHASES -> PurchasesSection(repository, year, quickDate, onQuickDone)
-            FinanceTab.INCOMES -> IncomesSection(repository, year)
+            FinanceTab.INCOMES -> IncomesSection(repository, year, openForm = quickAction == "income")
         }
     }
 }
@@ -298,13 +306,13 @@ private data class LoanPortfolio(
 )
 
 @Composable
-private fun LoansSection(repository: AppRepository) {
+private fun LoansSection(repository: AppRepository, openForm: Boolean = false) {
     val scope = rememberCoroutineScope()
     val toast = LocalToast.current
     val loans by repository.loans().collectAsState(initial = emptyList())
     val installmentRows by repository.allLoanInstallments().collectAsState(initial = emptyList())
     LaunchedEffect(loans) { loans.forEach { repository.ensureLoanSchedulePublic(it) } }
-    var showForm by remember { mutableStateOf(false) }
+    var showForm by remember { mutableStateOf(openForm) }
     var editing by remember { mutableStateOf<LoanEntity?>(null) }
     var pendingDelete by remember { mutableStateOf<LoanEntity?>(null) }
     var installmentEditing by remember { mutableStateOf<com.khodroyar.app.data.db.LoanInstallmentEntity?>(null) }
@@ -1162,14 +1170,14 @@ private fun PurchasesSection(
 }
 
 @Composable
-private fun IncomesSection(repository: AppRepository, year: Int) {
+private fun IncomesSection(repository: AppRepository, year: Int, openForm: Boolean = false) {
     val scope = rememberCoroutineScope()
     val toast = LocalToast.current
     var selectedYear by remember { mutableStateOf(year) }
     val yearPrefix = "$selectedYear/"
     val incomes by repository.personalIncomes(yearPrefix).collectAsState(initial = emptyList())
     val total by repository.personalIncomeTotal(yearPrefix).collectAsState(initial = 0.0)
-    var showForm by remember { mutableStateOf(false) }
+    var showForm by remember { mutableStateOf(openForm) }
     var editing by remember { mutableStateOf<com.khodroyar.app.data.db.PersonalIncomeEntity?>(null) }
     var details by remember { mutableStateOf<RecordKey?>(null) }
     var pendingDelete by remember { mutableStateOf<com.khodroyar.app.data.db.PersonalIncomeEntity?>(null) }

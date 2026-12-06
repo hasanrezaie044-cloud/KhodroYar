@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import com.khodroyar.app.core.records.PersonnelLinks
 import com.khodroyar.app.core.analytics.Analytics
 import com.khodroyar.app.core.jalali.Jalali
 import com.khodroyar.app.core.holidays.WorkCalendar
@@ -160,6 +161,9 @@ private fun ServiceFormBody(
     var origin by remember { mutableStateOf(src?.origin ?: "") }
     var destination by remember { mutableStateOf(src?.destination ?: "") }
     var passengers by remember { mutableStateOf(src?.passengers ?: "") }
+    var personnelIds by remember { mutableStateOf(src?.personnelIds ?: "") }
+    val people by repository.personnel().collectAsState(initial = emptyList())
+    fun idsFor(text: String) = PersonnelLinks.idsForText(text, people.associate { it.id to it.name })
     var requestNumber by remember { mutableStateOf(src?.requestNumber?.requestNumberChars() ?: "") }
     // A holiday date (Thursday, Friday, official or manual) makes it a holiday service.
     val isHolidayDate = remember(date, manualHolidayDates) {
@@ -251,7 +255,7 @@ private fun ServiceFormBody(
                         missionFood = missionFood.asDouble(),
                         missionToll = missionToll.asDouble(),
                         missionFine = missionFine.asDouble(),
-                        attachmentPath = attachmentPath,
+                        attachmentPath = attachmentPath, personnelIds = personnelIds,
                     )
                     toast.show("سرویس ثبت شد، ${money(breakdown.finalAmount)} تومان")
                 } else {
@@ -266,7 +270,7 @@ private fun ServiceFormBody(
                             missionFood = missionFood.asDouble(),
                             missionToll = missionToll.asDouble(),
                             missionFine = missionFine.asDouble(),
-                            attachmentPath = attachmentPath,
+                            attachmentPath = attachmentPath, personnelIds = personnelIds,
                         )
                     )
                     toast.show("سرویس ویرایش شد، ${money(breakdown.finalAmount)} تومان")
@@ -303,6 +307,7 @@ private fun ServiceFormBody(
         origin = preset.origin
         destination = preset.destination
         passengers = preset.passengers
+        personnelIds = idsFor(preset.passengers)
         km = if (preset.km > 0) preset.km.trimNumber() else km
         hours = if (preset.hours > 0) preset.hours.trimNumber() else hours
         startTime = preset.startTime.ifBlank { startTime }
@@ -321,7 +326,7 @@ private fun ServiceFormBody(
     fun applyAutoPreset() {
         origin = settings.autoServiceOrigin
         destination = settings.autoServiceDestination
-        if (settings.autoServicePassengers.isNotBlank()) passengers = settings.autoServicePassengers
+        if (settings.autoServicePassengers.isNotBlank()) { passengers = settings.autoServicePassengers; personnelIds = idsFor(passengers) }
         km = if (settings.autoServiceKm > 0) settings.autoServiceKm.trimNumber() else km
         hours = if (settings.autoServiceHours > 0) settings.autoServiceHours.trimNumber() else hours
         startTime = settings.autoServiceStartTime
@@ -342,6 +347,7 @@ private fun ServiceFormBody(
         origin = last.origin
         destination = last.destination
         passengers = last.passengers
+        personnelIds = last.personnelIds
         if (last.km > 0) km = last.km.trimNumber()
         if (last.hours > 0) hours = last.hours.trimNumber()
         startTime = last.startTime
@@ -354,7 +360,7 @@ private fun ServiceFormBody(
 
     fun clearForm() {
         manualType = null; km = ""; hours = ""; startTime = ""; endTime = ""
-        origin = ""; destination = ""; passengers = ""; requestNumber = ""; tollCount = ""
+        origin = ""; destination = ""; passengers = ""; personnelIds = ""; requestNumber = ""; tollCount = ""
         missionFood = ""; missionToll = ""; missionFine = ""; attachmentPath = ""
     }
 
@@ -379,7 +385,7 @@ private fun ServiceFormBody(
                 Column(Modifier.weight(1f)) {
                     Text(if (editing != null) tr("ویرایش سرویس", "Edit service") else tr("سرویس جدید", "New service"),
                         style = MaterialTheme.typography.titleLarge.copy(fontSize = 21.sp, lineHeight = 30.sp))
-                    Text(if (editing != null) savedLabel(editing.timestamp) ?: "$date  |  ${type.label}" else tr("روی هر کادر بزنید؛ «بعدی» شما را جلو می‌برد", "Tap any tile; «Next» moves you along"),
+                    Text(if (editing != null) savedLabel(editing.timestamp) ?: "$date  |  ${type.label}" else "$date  |  ${type.label}",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -484,6 +490,8 @@ private fun ServiceFormBody(
                 { SuggestField("سرنشین", passengers, { passengers = it }, suggestPassengers, look = FieldLook.TILE, icon = Icons.Outlined.PersonOutline,
                     onDeleteSuggestion = { item -> scope.launch { repository.deleteSuggestion("passengers", item) } }) },
             )
+            PersonnelChips(people, personnelIds, passengers, onChange = { ids, text -> personnelIds = ids; passengers = text },
+                modifier = Modifier.fillMaxWidth())
 
             /* ------------------------------------------------- route with swap */
             FormTile(contentPadding = PaddingValues(0.dp)) {

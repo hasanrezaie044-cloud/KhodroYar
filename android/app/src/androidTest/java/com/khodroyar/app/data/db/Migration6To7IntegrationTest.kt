@@ -20,7 +20,7 @@ class Migration6To7IntegrationTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val name = "migration-6-7-test.db"
     private fun build() = Room.databaseBuilder(context, AppDatabase::class.java, name)
-        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8).build()
+        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9).build()
 
     @After fun cleanup() { context.deleteDatabase(name) }
 
@@ -34,7 +34,9 @@ class Migration6To7IntegrationTest {
             listOf("maintenances" to "replacementParts", "maintenances" to "notes", "fuels" to "km", "fuels" to "station",
                 "loans" to "monthlyInstallment", "loans" to "notes", "personal_expenses" to "km", "personal_expenses" to "notes",
                 // 5.9.1 (version 8) column: a real version-6 file never had it either.
-                "services" to "delivered")
+                "services" to "delivered",
+                // 6.2.0 (version 9) column.
+                "services" to "personnelIds")
                 .forEach { (table, column) -> db.execSQL("ALTER TABLE $table DROP COLUMN $column") }
             db.execSQL("INSERT INTO fuels (id, date, type, liters, total, carType, timestamp) VALUES ('f6', '1403/12/01', 'gasoline', 30.0, 450000.0, 'soren', 't')")
             db.execSQL("INSERT INTO loans (id, title, totalAmount, interestPercent, date, installmentsCount, paidInstallments, timestamp) VALUES ('l6', 'وام قدیمی', 12000000.0, 0.0, '1403/01/01', 12, '1,2', 't')")

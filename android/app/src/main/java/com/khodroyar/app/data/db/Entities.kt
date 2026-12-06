@@ -30,6 +30,8 @@ data class ServiceEntity(
     val attachmentPath: String = "",
     /** Delivery status toggled from the service details page ("تحویل" / "تحویل شد"). */
     val delivered: Boolean = false,
+    /** DB v9 (board 29): ids of the personnel this service carried, comma-separated (see PersonnelLinks). */
+    val personnelIds: String = "",
 )
 
 @Entity(tableName = "fuels", indices = [Index("date"), Index("type")])

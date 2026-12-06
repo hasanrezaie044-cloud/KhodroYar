@@ -180,6 +180,7 @@ class OrbitUiSmokeTest {
             hasContentDescription("نمودار روند؛ برای جزئیات نقطه‌ای را لمس کنید"))
         shot("18-dashboard-bars")
         compose.onNodeWithTag("nav-SERVICES").performClick()
+        openServiceFromQuickAdd()
         compose.onNodeWithText("کِی و چه نوع سرویسی؟").assertIsDisplayed()
         shot("03-service-form")
         compose.onNodeWithTag("nav-CALENDAR").performClick()
@@ -412,6 +413,7 @@ class OrbitUiSmokeTest {
         }
         shot("19-home-dark-320-large-text")
         compose.onNodeWithTag("nav-SERVICES").performClick()
+        openServiceFromQuickAdd()
         compose.onNodeWithText("کِی و چه نوع سرویسی؟").assertIsDisplayed()
     }
 
@@ -460,6 +462,7 @@ class OrbitUiSmokeTest {
     @Test fun serviceWizardWalksThreeStepsAndSavesARealService() {
         render { CarManagerRoot(repository) }
         compose.onNodeWithTag("nav-SERVICES").performClick()
+        openServiceFromQuickAdd()
         compose.onNodeWithText("کِی و چه نوع سرویسی؟").assertIsDisplayed()
         compose.onNodeWithText("گام 1 از 3").assertIsDisplayed()
         compose.onNodeWithContentDescription("افزایش شروع").performClick()
@@ -572,11 +575,16 @@ class OrbitUiSmokeTest {
         compose.onNodeWithTag("report-detail-back").performClick()
         compose.onNodeWithTag("report-list").assertIsDisplayed()
 
+        // The list keeps its scroll position after the detail page, so the section tabs may be off-screen
+        // (a LazyColumn item that is not composed). Scroll back to them before switching sections.
+        compose.onNodeWithTag("report-list").performScrollToNode(hasTestTag("report-section-income"))
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("report-section-income").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("report-section-income").performClick()
         compose.onNodeWithTag("report-income-hero").assertIsDisplayed()
         compose.onNodeWithText("بر اساس منبع و نوع سرویس").assertExists()
         shot("r6-reports-income")
 
+        compose.onNodeWithTag("report-list").performScrollToNode(hasTestTag("report-section-expense"))
         compose.onNodeWithTag("report-section-expense").performClick()
         compose.onNodeWithTag("report-expense-hero").assertIsDisplayed()
         compose.onNodeWithTag("report-list").performScrollToNode(hasTestTag("report-expense-fuel"))
@@ -599,7 +607,8 @@ class OrbitUiSmokeTest {
             Box(Modifier.width(320.dp).fillMaxHeight().testTag("ime-app-window")) { CarManagerRoot(repository) }
         }
         compose.onNodeWithTag("nav-SERVICES").performClick()
-        // Round 5: ＋ opens the wizard; «همه در یک صفحه» is the one-page form with the IME-safe actions.
+        openServiceFromQuickAdd()
+        // Round 7: ＋ opens «ثبت جدید»; «سرویس» opens the wizard and «همه در یک صفحه» is the one-page form with the IME-safe actions.
         compose.onNodeWithTag("wizard-one-page").performClick()
         val km = compose.onNode(hasText("کیلومتر") and hasSetTextAction())
         km.performScrollTo().performClick()
@@ -1029,6 +1038,13 @@ class OrbitUiSmokeTest {
         val renderMs = android.os.SystemClock.elapsedRealtime()-renderStarted
         shot("33-home-12000-records")
         writeTextArtifact("performance-12000.json", """{"environment":"API36 x86_64 debug emulator; not a phone benchmark","records":12000,"aggregateQueryMs":$queryMs,"homeFirstDataMs":$renderMs,"mileageRows":${daily.size}}""")
+    }
+
+    /** Board 02: ＋ opens the «ثبت جدید» sheet; its «سرویس» cookie opens the service wizard. */
+    private fun openServiceFromQuickAdd() {
+        compose.waitUntil(15_000) { compose.onAllNodesWithTag("quick-add-type-service").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("quick-add-type-service").performClick()
+        compose.waitUntil(15_000) { compose.onAllNodesWithTag("quick-add-sheet").fetchSemanticsNodes().isEmpty() }
     }
 
     private fun pressSystemBack() {

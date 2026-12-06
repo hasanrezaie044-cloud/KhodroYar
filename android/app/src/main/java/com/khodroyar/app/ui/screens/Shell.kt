@@ -17,6 +17,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -115,6 +116,9 @@ fun CarManagerRoot(
     LaunchedEffect(destination) { if (destination != AppDestination.SETTINGS) settingsPage = null }
     LaunchedEffect(tool) { if (tool != ToolDestination.AI_ASSISTANT) assistantSheet = null }
     var overlay by remember { mutableStateOf<Overlay?>(null) }
+    // Board 02: the centre ＋ opens the «ثبت جدید» sheet; holding it offers to repeat the last service.
+    var quickAddOpen by remember { mutableStateOf(false) }
+    var repeatLastOpen by remember { mutableStateOf(false) }
     val recentEntry by repository.quickEntries.receipt.collectAsState()
     var pendingUndo by remember { mutableStateOf<EntryReceipt?>(null) }
     var undoBusy by remember { mutableStateOf(false) }
@@ -220,6 +224,7 @@ fun CarManagerRoot(
         LocalToast provides toast,
         LocalPrivacyMode provides settings.privacyMode,
         LocalToolHeader provides toolHeader,
+        LocalOpenSimilarService provides { template -> overlay = Overlay.NewServiceLike(template) },
     ) {
             Scaffold(
                 containerColor = MaterialTheme.colorScheme.background,
@@ -252,6 +257,8 @@ fun CarManagerRoot(
                             tool = null
                             overlay = null
                         },
+                        onAdd = { quickAddOpen = true },
+                        onAddLong = { repeatLastOpen = true },
                     )
                 },
             ) { padding ->
@@ -271,7 +278,9 @@ fun CarManagerRoot(
                     val onTab = overlay == null && tool == null && !companyReportOpen && !agentReturn
                     // The service form (tab and overlays) draws its own approved 1a header: ✕, title, ⋮.
                     val formOwnsHeader = (onTab && destination == AppDestination.SERVICES) ||
-                        overlay is Overlay.EditService || overlay is Overlay.NewServiceOn ||
+                        overlay is Overlay.EditService || overlay is Overlay.NewServiceOn || overlay is Overlay.NewServiceLike ||
+                        // Board 29: the personnel page draws its own back / edit / ⋮ bar.
+                        overlay is Overlay.PersonnelDetail ||
                         // The report type detail (R2) draws its own header: back, title, share.
                         (onTab && destination == AppDestination.REPORTS && reportState.detail != null)
                     val avatar = settings.userFirstName.trim().firstOrNull()?.toString() ?: ""
@@ -365,10 +374,20 @@ fun CarManagerRoot(
                                 onDone = { overlay = null },
                                 onClose = { overlay = null },
                             )
+                            is Overlay.NewServiceLike -> ServiceEntryScreen(
+                                repository = repository,
+                                initialDate = Jalali.todayString(),
+                                editing = null,
+                                onDone = { overlay = null },
+                                onClose = { overlay = null },
+                                template = target.template,
+                            )
                             is Overlay.PersonnelDetail -> PersonnelDetailScreen(
                                 repository = repository,
                                 personnelId = target.person.id,
                                 startEditing = target.edit,
+                                onBack = { overlay = null },
+                                onEditService = { service -> overlay = Overlay.EditService(service) },
                             )
                             is Overlay.NotificationCenter -> NotificationCenterScreen(
                                 items = attention,
@@ -387,18 +406,19 @@ fun CarManagerRoot(
                                 quickDate = quick?.takeIf { it.tool == ToolDestination.FUEL }?.date,
                                 onQuickDone = { quick = null; tool = null },
                             )
-                            ToolDestination.FINANCE -> FinanceScreen(
+                            ToolDestination.FINANCE -> key(quick) { FinanceScreen(
                                 repository,
-                                quickDate = quick?.takeIf { it.tool == ToolDestination.FINANCE }?.date,
+                                quickDate = quick?.takeIf { it.tool == ToolDestination.FINANCE && it.action.isEmpty() }?.date,
                                 onQuickDone = { quick = null; tool = null },
-                            )
+                                quickAction = quick?.takeIf { it.tool == ToolDestination.FINANCE }?.action?.ifEmpty { null },
+                            ) }
                             ToolDestination.MAINTENANCE -> MaintenanceScreen(
                                 repository,
                                 quickDate = quick?.takeIf { it.tool == ToolDestination.MAINTENANCE }?.date,
                                 onQuickDone = { quick = null; tool = null },
                             )
                             ToolDestination.RATES -> RatesScreen(repository)
-                            ToolDestination.INSURANCE -> InsuranceScreen(repository)
+                            ToolDestination.INSURANCE -> key(quick) { InsuranceScreen(repository, openForm = quick?.tool == ToolDestination.INSURANCE) }
                             ToolDestination.TRAFFIC -> TrafficAssistantScreen(repository)
                             ToolDestination.AI_ASSISTANT -> AiAssistantScreen(initialSheet = assistantSheet, onBack = { agentReturn = false; tool = null }, onNavigate = { section ->
                                 overlay = null
@@ -516,6 +536,24 @@ fun CarManagerRoot(
          * while the user is merely navigating: it is the last branch, reached only when
          * nothing is open and we are already on the home tab.
          */
+        if (quickAddOpen) QuickAddSheet(repository, onDismiss = { quickAddOpen = false }, onPick = { target ->
+            quickAddOpen = false
+            agentReturn = false
+            overlay = null
+            companyReportOpen = false
+            val today = Jalali.todayString()
+            when (target) {
+                QuickAddTarget.SERVICE -> { tool = null; destination = AppDestination.SERVICES }
+                QuickAddTarget.FUEL -> { quick = QuickEntry(ToolDestination.FUEL, today); tool = ToolDestination.FUEL }
+                QuickAddTarget.MAINTENANCE -> { quick = QuickEntry(ToolDestination.MAINTENANCE, today); tool = ToolDestination.MAINTENANCE }
+                QuickAddTarget.PURCHASE -> { quick = QuickEntry(ToolDestination.FINANCE, today); tool = ToolDestination.FINANCE }
+                QuickAddTarget.INCOME -> { quick = QuickEntry(ToolDestination.FINANCE, today, "income"); tool = ToolDestination.FINANCE }
+                QuickAddTarget.INSTALLMENT -> { quick = QuickEntry(ToolDestination.FINANCE, today, "installment"); tool = ToolDestination.FINANCE }
+                QuickAddTarget.LOAN -> { quick = QuickEntry(ToolDestination.FINANCE, today, "loan"); tool = ToolDestination.FINANCE }
+                QuickAddTarget.INSURANCE -> { quick = QuickEntry(ToolDestination.INSURANCE, today); tool = ToolDestination.INSURANCE }
+            }
+        })
+        if (repeatLastOpen) RepeatLastServiceDialog(repository, onDismiss = { repeatLastOpen = false })
         BackHandler(enabled = overlay !is Overlay.FastEntry) {
             when {
                 keyboardVisible -> { focus.clearFocus(force = true); keyboard?.hide() }
@@ -582,6 +620,11 @@ sealed interface Overlay {
 
     data class NewServiceOn(val date: String) : Overlay {
         override val title: String get() = "ثبت سرویس $date"
+    }
+
+    /** Board 08 «ثبت مشابه»: a new service pre-filled from [template]. */
+    data class NewServiceLike(val template: ServiceEntity) : Overlay {
+        override val title: String get() = "ثبت مشابه"
     }
 
     data class PersonnelDetail(val person: PersonnelEntity, val edit: Boolean = false) : Overlay {
@@ -745,11 +788,14 @@ private fun LargeTitle(title: String, subtitle: String, size: Int = 30) {
  * Every item is a real, labelled, selectable tab (`nav-<NAME>`), so TalkBack and tests see the same thing.
  */
 @Composable
-private fun AppBottomBar(selected: AppDestination, onSelect: (AppDestination) -> Unit) {
+private fun AppBottomBar(selected: AppDestination, onSelect: (AppDestination) -> Unit, onAdd: () -> Unit, onAddLong: () -> Unit) {
     val dark = LocalDarkTheme.current
     val row: @Composable (Modifier) -> Unit = { modifier ->
         Row(modifier, verticalAlignment = if (dark) Alignment.CenterVertically else Alignment.Top) {
-            AppDestination.bottomBar.forEach { item -> NavItem(item, selected == item, dark, Modifier.weight(1f)) { onSelect(item) } }
+            AppDestination.bottomBar.forEach { item ->
+                if (item == AppDestination.SERVICES) NavItem(item, selected == item, dark, Modifier.weight(1f), onLongClick = onAddLong, onClick = onAdd)
+                else NavItem(item, selected == item, dark, Modifier.weight(1f)) { onSelect(item) }
+            }
         }
     }
     if (dark) {
@@ -769,8 +815,9 @@ private fun AppBottomBar(selected: AppDestination, onSelect: (AppDestination) ->
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun NavItem(item: AppDestination, active: Boolean, dark: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun NavItem(item: AppDestination, active: Boolean, dark: Boolean, modifier: Modifier, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
     val centre = item == AppDestination.SERVICES
     val label = when {
         centre -> tr("ثبت", "Add")
@@ -780,7 +827,9 @@ private fun NavItem(item: AppDestination, active: Boolean, dark: Boolean, modifi
     val colors = MaterialTheme.colorScheme
     Column(
         modifier.testTag("nav-${item.name}")
-            .selectable(selected = active, onClick = onClick, role = androidx.compose.ui.semantics.Role.Tab)
+            .then(if (onLongClick != null) Modifier.combinedClickable(onClickLabel = label, onLongClickLabel = tr("تکرار آخرین سرویس", "Repeat last trip"),
+                role = androidx.compose.ui.semantics.Role.Button, onLongClick = onLongClick, onClick = onClick)
+            else Modifier.selectable(selected = active, onClick = onClick, role = androidx.compose.ui.semantics.Role.Tab))
             .then(if (centre && dark) Modifier.semantics { contentDescription = label } else Modifier)
             .heightIn(min = 52.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
@@ -811,7 +860,7 @@ fun themeLabel(settings: AppSettings): String = when (settings.themeMode) {
 
 
 /** A calendar quick link in flight: which tool to open, and the day it was tapped on. */
-private data class QuickEntry(val tool: ToolDestination, val date: String)
+private data class QuickEntry(val tool: ToolDestination, val date: String, val action: String = "")
 
 /** A child of Reports, deliberately absent from the tools hub. */
 private data object CompanyReportRoute

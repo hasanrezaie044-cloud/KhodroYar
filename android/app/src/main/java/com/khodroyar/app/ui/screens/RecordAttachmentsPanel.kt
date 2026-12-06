@@ -6,20 +6,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AddPhotoAlternate
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.SaveAlt
-import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Icon
@@ -41,6 +33,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import com.khodroyar.app.ui.components.money
 import com.khodroyar.app.data.backup.RecordAttachmentFiles
 import com.khodroyar.app.data.db.RecordAttachmentEntity
 import com.khodroyar.app.data.repo.AppRepository
@@ -77,45 +73,30 @@ fun RecordAttachmentsPanel(repository: AppRepository, recordType: String, record
         }
     }
 
+    // Board 08: «پیوست‌ها (n)» with square thumbnails and a dashed «add photo» tile at the end of the row.
+    // Replace / save to gallery / remove live in the viewer, opened by tapping a thumbnail.
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("پیوست تصاویر", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-            AssistChip(onClick = { replacingId = null; picker.launch("image/*") }, label = { Text("افزودن") }, leadingIcon = {
-                Icon(Icons.Outlined.AddPhotoAlternate, null)
-            })
-        }
-        if (attachments.isEmpty()) {
-            Text("تصویری پیوست نشده است.", color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall)
-        } else {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(attachments, key = { it.id }) { row ->
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        val bitmap = remember(row.filePath) {
-                            runCatching { BitmapFactory.decodeFile(row.filePath)?.asImageBitmap() }.getOrNull()
-                        }
-                        Surface(
-                            modifier = Modifier.clickable { viewing = row },
-                            shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        ) {
-                            if (bitmap != null) Image(bitmap, "نمایش تصویر پیوست", Modifier.size(112.dp).clip(RoundedCornerShape(14.dp)))
-                            else Text("تصویر در دسترس نیست", Modifier.size(112.dp), color = MaterialTheme.colorScheme.error)
-                        }
-                        OutlinedButton(onClick = { replacingId = row.id; picker.launch("image/*") }) {
-                            Icon(Icons.Outlined.SwapHoriz, null); Spacer(Modifier.width(4.dp)); Text("تعویض تصویر")
-                        }
-                        if (RecordAttachmentFiles.canRestoreToGallery()) OutlinedButton(onClick = {
-                            scope.launch {
-                                val saved = withContext(Dispatchers.IO) { runCatching { RecordAttachmentFiles.restoreToGallery(context, row) }.getOrNull() }
-                                toast.show(if (saved != null) "تصویر در گالری ذخیره شد" else "ذخیره در گالری انجام نشد؛ پیوست برنامه دست‌نخورده است")
-                            }
-                        }) {
-                            Icon(Icons.Outlined.SaveAlt, null); Spacer(Modifier.width(4.dp)); Text("بازگردانی به گالری")
-                        }
-                        OutlinedButton(onClick = { scope.launch { repository.removeAttachment(row.id) } }) {
-                            Icon(Icons.Outlined.Delete, null); Spacer(Modifier.width(4.dp)); Text("حذف پیوست")
-                        }
+        Text("پیوست‌ها (${money(attachments.size)})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(attachments, key = { it.id }) { row ->
+                val bitmap = remember(row.filePath) {
+                    runCatching { BitmapFactory.decodeFile(row.filePath)?.asImageBitmap() }.getOrNull()
+                }
+                Surface(onClick = { viewing = row }, shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.size(86.dp).testTag("record-attachment-${row.id}")) {
+                    if (bitmap != null) Image(bitmap, "نمایش تصویر پیوست", Modifier.fillMaxSize().clip(RoundedCornerShape(18.dp)),
+                        contentScale = ContentScale.Crop)
+                    else Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Outlined.BrokenImage, "تصویر در دسترس نیست", tint = MaterialTheme.colorScheme.error)
                     }
+                }
+            }
+            item(key = "add") {
+                Box(Modifier.size(86.dp).clip(RoundedCornerShape(18.dp))
+                    .dashedBorder(MaterialTheme.colorScheme.outline, 18.dp)
+                    .clickable(onClickLabel = "افزودن عکس") { replacingId = null; picker.launch("image/*") }
+                    .testTag("record-attachment-add"), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Outlined.AddAPhoto, "افزودن عکس", tint = MaterialTheme.colorScheme.primary)
                 }
             }
         }
@@ -129,8 +110,25 @@ fun RecordAttachmentsPanel(repository: AppRepository, recordType: String, record
             onDismissRequest = { viewing = null },
             title = { Text("تصویر پیوست") },
             text = {
-                if (bitmap == null) Text("تصویر در دسترس نیست.")
-                else Image(bitmap, "تصویر رکورد", Modifier.clip(RoundedCornerShape(12.dp)))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (bitmap == null) Text("تصویر در دسترس نیست.")
+                    else Image(bitmap, "تصویر رکورد", Modifier.clip(RoundedCornerShape(12.dp)))
+                    OutlinedButton(onClick = { replacingId = attachment.id; viewing = null; picker.launch("image/*") }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Outlined.SwapHoriz, null); Spacer(Modifier.width(4.dp)); Text("تعویض تصویر")
+                    }
+                    if (RecordAttachmentFiles.canRestoreToGallery()) OutlinedButton(onClick = {
+                        scope.launch {
+                            val saved = withContext(Dispatchers.IO) { runCatching { RecordAttachmentFiles.restoreToGallery(context, attachment) }.getOrNull() }
+                            toast.show(if (saved != null) "تصویر در گالری ذخیره شد" else "ذخیره در گالری انجام نشد؛ پیوست برنامه دست‌نخورده است")
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Outlined.SaveAlt, null); Spacer(Modifier.width(4.dp)); Text("بازگردانی به گالری")
+                    }
+                    OutlinedButton(onClick = { viewing = null; scope.launch { repository.removeAttachment(attachment.id) } }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Outlined.Delete, null, tint = MaterialTheme.colorScheme.error); Spacer(Modifier.width(4.dp))
+                        Text("حذف پیوست", color = MaterialTheme.colorScheme.error)
+                    }
+                }
             },
             confirmButton = { TextButton(onClick = { viewing = null }) { Text("بستن") } },
         )

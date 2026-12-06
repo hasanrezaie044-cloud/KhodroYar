@@ -88,6 +88,17 @@ fun RecordDetailsPage(
     var confirmDelete by remember(key) { mutableStateOf(false) }
     var deleting by remember(key) { mutableStateOf(false) }
     var deliveryBusy by remember(key) { mutableStateOf(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val openSimilar = LocalOpenSimilarService.current
+    // Board 08: services get their own layout, read from the same row by primary key and re-read on every change.
+    val loadedDetail = (state as? DetailState.Loaded)?.detail
+    val service by produceState<com.khodroyar.app.data.db.ServiceEntity?>(null, key, loadedDetail) {
+        if (key.kind == RecordKind.SERVICE && loadedDetail != null) value = repository.service(key.id)
+    }
+    val serviceRates by produceState<com.khodroyar.app.core.rates.Rates?>(null, service?.date) {
+        service?.let { s -> value = repository.ratesFor(com.khodroyar.app.core.jalali.Jalali.parse(s.date)?.year
+            ?: com.khodroyar.app.core.jalali.Jalali.currentYear()) }
+    }
     val deliveredText = tr("سرویس تحویل شد", "Service marked as delivered")
     val undeliveredText = tr("تحویل سرویس لغو شد", "Delivery undone")
     val deliveryFailedText = tr("وضعیت تحویل ذخیره نشد", "Delivery status was not saved")
@@ -105,7 +116,8 @@ fun RecordDetailsPage(
         Surface(Modifier.fillMaxSize().testTag("record-details"), color = MaterialTheme.colorScheme.surface) {
             val detail = (state as? DetailState.Loaded)?.detail
             Column(Modifier.fillMaxSize()) {
-                DetailsTopBar(key.kind, onDismiss)
+                val shown = service
+                DetailsTopBar(key.kind, onDismiss, onShare = shown?.let { s -> { shareService(context, s) } })
                 if (detail == null) {
                     Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 } else {
@@ -114,8 +126,9 @@ fun RecordDetailsPage(
                             .padding(horizontal = AppDimens.screenPadding).padding(bottom = AppDimens.gutter),
                         verticalArrangement = Arrangement.spacedBy(AppDimens.gap),
                     ) {
-                        DetailHero(detail)
-                        detail.sections.forEach { section ->
+                        if (shown != null) ServiceDetailContent(shown, serviceRates)
+                        else DetailHero(detail)
+                        if (shown == null) detail.sections.forEach { section ->
                             SurfaceCard(contentPadding = 14.dp) {
                                 Text(section.title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.semantics { heading() })
@@ -146,6 +159,7 @@ fun RecordDetailsPage(
                     }
                     DetailActions(detail, editEnabled = onEdit != null && !deleting,
                         onEdit = { onEdit?.invoke(key) }, onDelete = { confirmDelete = true },
+                        onSimilar = if (shown != null && openSimilar != null) ({ onDismiss(); openSimilar(shown) }) else null,
                         deliveryBusy = deliveryBusy || deleting,
                         onToggleDelivered = { target ->
                             deliveryBusy = true
@@ -194,13 +208,17 @@ fun RecordDetailsPage(
 }
 
 @Composable
-private fun DetailsTopBar(kind: RecordKind, onBack: () -> Unit) {
+private fun DetailsTopBar(kind: RecordKind, onBack: () -> Unit, onShare: (() -> Unit)? = null) {
     Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onBack, modifier = Modifier.testTag("record-details-back")) {
             Icon(Icons.AutoMirrored.Outlined.ArrowBack, tr("بازگشت", "Back"))
         }
-        Text(tr("جزئیات ${kind.title}", "Details"), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).semantics { heading() })
+        // Board 08: the service page carries its title in the header below, so the bar only holds back and share.
+        Text(if (onShare != null) "" else tr("جزئیات ${kind.title}", "Details"), style = MaterialTheme.typography.titleLarge, maxLines = 1,
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).semantics { heading() })
+        if (onShare != null) IconButton(onClick = onShare, modifier = Modifier.testTag("record-details-share")) {
+            Icon(Icons.Outlined.Share, tr("اشتراک‌گذاری", "Share"))
+        }
     }
 }
 
@@ -270,6 +288,7 @@ private fun DetailActions(
     editEnabled: Boolean,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
+    onSimilar: (() -> Unit)? = null,
     deliveryBusy: Boolean = false,
     onToggleDelivered: (Boolean) -> Unit = {},
 ) {
@@ -283,7 +302,8 @@ private fun DetailActions(
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(8.dp))
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(AppDimens.gap)) {
+            if (detail.key.kind == RecordKind.SERVICE) ServiceDetailActions(editEnabled, onEdit, onSimilar, onDelete)
+            else Row(horizontalArrangement = Arrangement.spacedBy(AppDimens.gap)) {
                 Button(onClick = onEdit, enabled = editEnabled, shape = FieldShape,
                     modifier = Modifier.weight(1f).heightIn(min = AppDimens.buttonHeight).testTag("record-details-edit")) {
                     Icon(Icons.Outlined.Edit, null); Spacer(Modifier.width(8.dp)); Text(tr("ویرایش", "Edit"))

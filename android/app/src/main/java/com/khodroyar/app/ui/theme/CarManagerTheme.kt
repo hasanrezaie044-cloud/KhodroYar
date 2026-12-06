@@ -212,6 +212,17 @@ val appAccents: AppAccents @Composable @ReadOnlyComposable get() = LocalAppAccen
 @Composable @ReadOnlyComposable fun headerBrush(): Brush = Brush.verticalGradient(LocalAppAccents.current.headerGradient)
 @Composable @ReadOnlyComposable fun heroBrush(): Brush = Brush.linearGradient(LocalAppAccents.current.heroGradient)
 
+/** Board 26 theme miniatures: the real scheme and hero colours of one palette in one mode. */
+@Immutable
+class ThemePreviewColors(val background: Color, val onBackground: Color, val hero: List<Color>, val accent: Color, val tile: Color)
+
+fun previewColors(palette: AppPalette, dark: Boolean): ThemePreviewColors {
+    val scheme = orbitColorScheme(palette, dark)
+    val hero = accents(palette, dark).heroGradient
+    return ThemePreviewColors(scheme.background, scheme.onSurface, if (hero.size >= 2) hero else listOf(hero.first(), hero.first()),
+        if (dark) scheme.secondary else scheme.inversePrimary, scheme.surfaceContainerHigh)
+}
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun CarManagerTheme(
@@ -219,14 +230,22 @@ fun CarManagerTheme(
     palette: AppPalette = AppPalette.DEFAULT,
     /** Persian digit glyphs (round-4 boards); MainActivity turns this off for the English UI. */
     persianDigits: Boolean = true,
+    /** Board 26 «کاهش حرکت» (in-app); the system "remove animations" setting still applies on its own. */
+    reduceMotion: Boolean = false,
+    /** Board 26 «اندازهٔ متن»: multiplies the system font scale (1.0 = as the phone is set). */
+    textScale: Float = 1f,
     content: @Composable () -> Unit,
 ) {
-    val reduceMotion = rememberSystemReduceMotion()
+    val reduceMotion = reduceMotion || rememberSystemReduceMotion()
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val scaled = if (textScale == 1f) density
+        else androidx.compose.ui.unit.Density(density.density, density.fontScale * textScale.coerceIn(0.85f, 1.3f))
     CompositionLocalProvider(LocalAppAccents provides accents(palette, darkTheme), LocalAppPalette provides palette,
-        LocalDarkTheme provides darkTheme, LocalReduceMotion provides reduceMotion) {
+        LocalDarkTheme provides darkTheme, LocalReduceMotion provides reduceMotion,
+        androidx.compose.ui.platform.LocalDensity provides scaled) {
         // 6.0.0: Material 3 1.5 motion scheme. "Standard" (no overshoot) everywhere: entry forms are high-frequency
         // flows, so the springy "expressive" scheme is deliberately not used.
-        MaterialTheme(colorScheme = orbitColorScheme(palette, darkTheme), motionScheme = MotionScheme.standard(),
+        MaterialTheme(colorScheme = orbitColorScheme(palette, darkTheme), motionScheme = if (reduceMotion) ReducedMotionScheme else MotionScheme.standard(),
             shapes = AppShapes, typography = if (persianDigits) PersianDigitTypography else PersianTypography, content = content)
     }
 }
