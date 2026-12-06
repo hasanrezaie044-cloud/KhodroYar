@@ -1,0 +1,70 @@
+name: Temporary SerpApi Iran Route Test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-route:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Query SerpApi for Mobarakeh to Isfahan
+        env:
+          SERPAPI_API_KEY: ${{ secrets.SERPAPI_API_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${SERPAPI_API_KEY:-}" ]; then
+            echo "::error::SERPAPI_API_KEY repository secret is missing or empty."
+            exit 1
+          fi
+
+          curl --fail-with-body --silent --show-error --get 'https://serpapi.com/search' \
+            --data-urlencode 'engine=google_maps_directions' \
+            --data-urlencode 'start_addr=Mobarakeh, Isfahan, Iran' \
+            --data-urlencode 'end_addr=Isfahan, Iran' \
+            --data-urlencode 'travel_mode=0' \
+            --data-urlencode 'hl=fa' \
+            --data-urlencode 'gl=ir' \
+            --data-urlencode 'no_cache=true' \
+            --data-urlencode "api_key=${SERPAPI_API_KEY}" \
+            --output /tmp/serpapi-response.json
+
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          data = json.loads(Path("/tmp/serpapi-response.json").read_text(encoding="utf-8"))
+          meta = data.get("search_metadata") or {}
+          print("SerpApi status:", meta.get("status", "not provided"))
+          print("Top-level response keys:", ", ".join(sorted(data.keys())))
+          if data.get("error"):
+              print("API error:", str(data["error"])[:500])
+              raise SystemExit(1)
+
+          # Print only route/time fields; never dump the full response.
+          wanted = ("duration", "duration_in_traffic", "typical_duration_range",
+                    "distance", "traffic", "traffic_conditions", "route_name")
+          found = []
+          def walk(value, path="$"):
+              if isinstance(value, dict):
+                  selected = {k: value[k] for k in wanted if k in value}
+                  if selected:
+                      found.append((path, selected))
+                  for key, child in value.items():
+                      if isinstance(child, (dict, list)):
+                          walk(child, path + "." + key)
+              elif isinstance(value, list):
+                  for i, child in enumerate(value[:10]):
+                      if isinstance(child, (dict, list)):
+                          walk(child, f"{path}[{i}]")
+          walk(data)
+          if found:
+              for path, fields in found[:20]:
+                  print(path + ":", json.dumps(fields, ensure_ascii=False))
+          else:
+              print("No recognized duration/distance/traffic fields found in response.")
+          PY
