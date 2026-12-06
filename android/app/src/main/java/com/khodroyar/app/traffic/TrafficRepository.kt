@@ -19,9 +19,13 @@ data class TrafficSnapshot(val checkedAt: Instant, val statuses: Map<String, Rou
 
 /** One source for tab, worker and agent. No screen scraping, hidden AI call or made-up live data. */
 class TrafficRepository(private val transport: AiHttpTransport = UrlConnectionAiTransport()) {
-    suspend fun fetch(key: String): TrafficSnapshot = coroutineScope {
+    /**
+     * Checks exactly [routes] — the caller passes the routes that currently exist, so a deleted route is never
+     * requested. All-or-nothing: one failed route fails the snapshot, so no caller stores a half-updated state.
+     */
+    suspend fun fetch(key: String, routes: List<TrafficCorridor> = CORRIDORS): TrafficSnapshot = coroutineScope {
         require(key.isNotBlank() && key.length <= 2048 && key.all { it.code in 33..126 }) { "کلید API نشان را در تب ترافیک تنظیم کنید؛ آن را در چت نفرستید." }
-        val result = CORRIDORS.associate { c -> c.id to async { fetchRoute(key, c) } }.mapValues { it.value.await() }
+        val result = routes.distinctBy { it.id }.associate { c -> c.id to async { fetchRoute(key, c) } }.mapValues { it.value.await() }
         TrafficSnapshot(Instant.now(), result)
     }
 
@@ -42,6 +46,7 @@ class TrafficRepository(private val transport: AiHttpTransport = UrlConnectionAi
     }
 
     companion object {
+        /** Built-in catalogue: seeds a new/upgraded database once and backs «بازگردانی پیش‌فرض‌ها». */
         val CORRIDORS = listOf(
             TrafficCorridor("shiraz", "اتوبان اصفهان–شیراز (مبارکه ← اصفهان)", 32.3100, 51.5600, 32.6200, 51.6600, 45.0 * 60),
             TrafficCorridor("zobahan", "اتوبان ذوب‌آهن (مبارکه ← اصفهان)", 32.3461, 51.5211, 32.6539, 51.6660, 50.0 * 60),

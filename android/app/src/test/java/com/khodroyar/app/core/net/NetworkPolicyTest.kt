@@ -44,6 +44,30 @@ class NetworkPolicyTest {
         blocked(BlockReason.HOST_NOT_ALLOWED) { NetworkPolicy.resolve(groq, explicit = NetService.NESHAN) }
     }
 
+    @Test fun theOptionalMapReachesOnlyNeshanHostsAndNeverBorrowsAnotherService() {
+        val kit = "https://static.neshan.org/sdk/maplibre/6.16.0/neshan-maplibre-sdk.umd.js"
+        val tile = "https://api.neshan.org/maps/tiles/1/2/3.pbf?key=web-key"
+        assertEquals(NetService.NESHAN_MAP, NetworkPolicy.resolve(kit))
+        assertEquals(NetService.NESHAN_MAP, NetworkPolicy.resolve(tile, explicit = NetService.NESHAN_MAP))
+        blocked(BlockReason.HOST_NOT_ALLOWED) { NetworkPolicy.resolve("https://evilneshan.org/x", explicit = NetService.NESHAN_MAP) }
+        blocked(BlockReason.HOST_NOT_ALLOWED) { NetworkPolicy.resolve(groq, explicit = NetService.NESHAN_MAP) }
+        // The WebView filter: pure check, no history entry, same switches.
+        assertTrue(NetworkPolicy.permits(kit, NetService.NESHAN_MAP))
+        assertTrue(NetworkPolicy.permits(tile, NetService.NESHAN_MAP))
+        assertFalse(NetworkPolicy.permits("http://static.neshan.org/x", NetService.NESHAN_MAP))
+        assertFalse(NetworkPolicy.permits("https://user@static.neshan.org/x", NetService.NESHAN_MAP))
+        assertFalse(NetworkPolicy.permits("https://cdn.example.com/kit.js", NetService.NESHAN_MAP))
+        assertFalse(NetworkPolicy.permits(groq, NetService.NESHAN_MAP))
+        assertFalse("a map request is never treated as the routing service", NetworkPolicy.permits(kit, NetService.NESHAN))
+        NetworkPolicy.setEnabled(NetService.NESHAN_MAP, false)
+        assertFalse(NetworkPolicy.permits(tile, NetService.NESHAN_MAP))
+        assertTrue("turning the map off leaves traffic checks working", NetworkPolicy.allows(NetService.NESHAN))
+        NetworkPolicy.setEnabled(NetService.NESHAN_MAP, true)
+        NetworkPolicy.setPrivacyMode(true)
+        assertFalse(NetworkPolicy.permits(tile, NetService.NESHAN_MAP))
+        NetworkPolicy.setPrivacyMode(false)
+    }
+
     @Test fun privacyModeBlocksEveryServiceAndPersists() {
         NetworkPolicy.setPrivacyMode(true)
         for (url in listOf(neshan, groq, openRouter, fastOcr)) blocked(BlockReason.PRIVACY_MODE) { NetworkPolicy.resolve(url) }

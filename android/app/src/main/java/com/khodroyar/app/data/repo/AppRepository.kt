@@ -40,6 +40,10 @@ import kotlinx.coroutines.flow.runningFold
 /** Frozen side effect of the SAME manual maintenance rule, approved along with its record. */
 data class AgentMaintenanceChange(val change: TrackedChange, val rateYear: Int, val rateSnapshot: String)
 
+/** 6.3.0 backup sections: the traffic route list and the optional map's "had it" flag. */
+private const val TRAFFIC_ROUTES_KEY = "trafficRoutes"
+private const val MAP_RUNTIME_KEY = "mapRuntime"
+
 private data class BackupDatabaseSnapshot(
     val services: List<ServiceEntity>,
     val fuels: List<FuelEntity>,
@@ -54,6 +58,7 @@ private data class BackupDatabaseSnapshot(
     val attachments: List<RecordAttachmentEntity>,
     val loanInstallments: List<LoanInstallmentEntity>,
     val suggestions: Map<String, List<String>>,
+    val trafficRoutes: List<TrafficRouteEntity>,
 )
 
 /**
@@ -1028,6 +1033,7 @@ class AppRepository(context: Context) {
                 attachments = db.attachments().allOnce(),
                 loanInstallments = db.loanInstallments().allOnce(),
                 suggestions = suggestionNames.associateWith { db.suggestions().fieldOnce(it) },
+                trafficRoutes = db.trafficRoutes().allOnce(),
             )
         }
         val services = snapshot.services
@@ -1075,6 +1081,10 @@ class AppRepository(context: Context) {
             append("\"settings\": "); append(settingsJson); append(",\n")
             // Conversations (text only), memory, agent tasks, automation rules and non-secret AI choices. Never keys.
             append("\"${AssistantBackup.KEY}\": "); append(AssistantBackup.export(appContext)); append(",\n")
+            // 6.3.0: the route list exactly as it is, including "every route deleted" (an empty array).
+            append("\"$TRAFFIC_ROUTES_KEY\": "); append(com.khodroyar.app.traffic.TrafficRoutes.toJson(snapshot.trafficRoutes)); append(",\n")
+            // Optional map: only whether it was installed (no file, no key; it is downloaded again after consent).
+            append("\"$MAP_RUNTIME_KEY\": "); append(org.json.JSONObject().put("wanted", mapRuntimeWanted()).put("version", com.khodroyar.app.maps.MapRuntimeSpec.VERSION).toString()); append(",\n")
             append("\"appearance\": "); append(settingsJson); append(",\n")
             append("\"goals\": "); append(settingsJson); append(",\n")
             append("\"reminderPrefs\": "); append(settingsJson); append(",\n")
@@ -1091,10 +1101,12 @@ class AppRepository(context: Context) {
         if (!preview.valid) return preview
         return try {
             BackupAttachmentCodec.validate(appContext, json)
+            val routes = backupTrafficRoutes(json)?.size ?: -1
             val assistant = AssistantBackup.parse(appContext, assistantSection(json))
-            if (assistant == null) preview else {
+            val counted = preview.copy(counts = preview.counts.copy(trafficRoutes = routes))
+            if (assistant == null) counted else {
                 val (conversations, memory, tasks, automations) = assistant.counts.toList()
-                preview.copy(counts = preview.counts.copy(conversations = conversations, memoryFacts = memory, agentTasks = tasks, automations = automations, chatImages = assistant.images.size))
+                counted.copy(counts = counted.counts.copy(conversations = conversations, memoryFacts = memory, agentTasks = tasks, automations = automations, chatImages = assistant.images.size))
             }
         } catch (e: Exception) {
             preview.copy(valid = false, error = e.message ?: "اعتبارسنجی فایل پشتیبان ناموفق بود")
@@ -1118,6 +1130,8 @@ class AppRepository(context: Context) {
                 catch (e: Exception) { throw IllegalArgumentException(e.message ?: "بخش دستیار پشتیبان معتبر نیست", e) }
             val decoded = LegacyBackup.parse(prepared.json)
                 ?: throw IllegalArgumentException("ساختار فایل نامعتبر است")
+            // null = an older backup without the field: the current routes stay and nothing is re-seeded.
+            val trafficRoutes = backupTrafficRoutes(prepared.json)
             val restoredIds = decoded.services.map { it.id }.toSet() + decoded.maintenances.map { it.id } +
                 decoded.fuels.map { it.id } + decoded.loans.map { it.id } + decoded.personalExpenses.map { it.id } + decoded.personalIncomes.map { it.id } +
                 (if (decoded.insuranceFieldPresent) decoded.insurance.map { it.id } else emptyList())
@@ -1162,11 +1176,17 @@ class AppRepository(context: Context) {
                         if (payload.insuranceFieldPresent) db.insurance().insertAll(payload.insurance)
                         db.suggestions().upsertAll(payload.suggestions)
                         if (payload.rates.isNotEmpty()) db.rates().upsertAll(payload.rates)
+                        if (trafficRoutes != null) { db.trafficRoutes().clear(); db.trafficRoutes().insertAll(trafficRoutes) }
                     }
                 }
                 // The Room transaction has committed; restored attachment files are now referenced.
                 prepared.keep()
                 applySettingsFrom(prepared.json)
+                applyMapRuntimeFrom(prepared.json)
+                // Levels of routes that no longer exist are dropped; the schedule follows the restored list.
+                val ids = db.trafficRoutes().allOnce().map { it.id }.toSet()
+                settingsStore.update { it.copy(trafficLastLevels = com.khodroyar.app.traffic.TrafficRoutes.prunedLevels(it.trafficLastLevels, ids)) }
+                com.khodroyar.app.notifications.TrafficCheckScheduler.sync(appContext)
                 QuickEntries.invalidate()
             }
 
@@ -1195,6 +1215,61 @@ class AppRepository(context: Context) {
             prepared.close()
             Result.failure(e)
         }
+    }
+
+    private fun backupTrafficRoutes(json: String): List<TrafficRouteEntity>? {
+        val root = try { org.json.JSONObject(json) } catch (e: Exception) { return null }
+        if (!root.has(TRAFFIC_ROUTES_KEY) || root.isNull(TRAFFIC_ROUTES_KEY)) return null
+        val array = root.optJSONArray(TRAFFIC_ROUTES_KEY) ?: throw IllegalArgumentException("بخش مسیرهای ترافیک پشتیبان معتبر نیست")
+        return try { com.khodroyar.app.traffic.TrafficRoutes.parse(array) }
+            catch (e: Exception) { throw IllegalArgumentException(e.message ?: "بخش مسیرهای ترافیک پشتیبان معتبر نیست", e) }
+    }
+
+    private fun mapRuntimeWanted(): Boolean = runCatching {
+        com.khodroyar.app.maps.MapRuntime.get(appContext).let { it.wanted || it.installed() }
+    }.getOrDefault(false)
+
+    /** Only the "had the map" flag; the map is never downloaded by a restore. */
+    private fun applyMapRuntimeFrom(json: String) {
+        runCatching {
+            val block = org.json.JSONObject(json).optJSONObject(MAP_RUNTIME_KEY) ?: return
+            val runtime = com.khodroyar.app.maps.MapRuntime.get(appContext)
+            runtime.wanted = block.optBoolean("wanted", false) || runtime.installed()
+        }
+    }
+
+    // ------------------------------------------------------------------ traffic routes (DB v10)
+
+    fun trafficRoutes(): Flow<List<com.khodroyar.app.traffic.TrafficCorridor>> =
+        db.trafficRoutes().observeAll().map { rows -> rows.map { with(com.khodroyar.app.traffic.TrafficRoutes) { it.toCorridor() } } }
+
+    suspend fun trafficRoutesOnce(): List<com.khodroyar.app.traffic.TrafficCorridor> = withContext(io) {
+        db.trafficRoutes().allOnce().map { with(com.khodroyar.app.traffic.TrafficRoutes) { it.toCorridor() } }
+    }
+
+    /**
+     * Deletes one route (built-in or not): its row, its last stored level, and — when it was the last route — the
+     * background job. It is never recreated by a restart, the worker or a restore of an older backup.
+     */
+    suspend fun deleteTrafficRoute(id: String): Boolean = withContext(io + kotlinx.coroutines.NonCancellable) {
+        val deleted = db.trafficRoutes().delete(id) > 0
+        val ids = db.trafficRoutes().allOnce().map { it.id }.toSet()
+        settingsStore.update { it.copy(trafficLastLevels = com.khodroyar.app.traffic.TrafficRoutes.prunedLevels(it.trafficLastLevels, ids)) }
+        com.khodroyar.app.notifications.TrafficCheckScheduler.syncNow(appContext)
+        deleted && id !in ids
+    }
+
+    suspend fun renameTrafficRoute(id: String, newName: String): Boolean = withContext(io) {
+        val row = db.trafficRoutes().allOnce().firstOrNull { it.id == id } ?: return@withContext false
+        val title = com.khodroyar.app.traffic.TrafficRoutes.renamed(row.title, newName) ?: return@withContext false
+        db.trafficRoutes().rename(id, title) == 1
+    }
+
+    /** Separate, confirmed action only: adds the built-in routes that are missing; existing (renamed) rows win. */
+    suspend fun restoreDefaultTrafficRoutes(): Int = withContext(io + kotlinx.coroutines.NonCancellable) {
+        val inserted = db.trafficRoutes().insertMissing(com.khodroyar.app.traffic.TrafficRoutes.defaults()).count { it != -1L }
+        com.khodroyar.app.notifications.TrafficCheckScheduler.syncNow(appContext)
+        inserted
     }
 
     /**

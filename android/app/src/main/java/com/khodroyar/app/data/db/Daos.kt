@@ -319,3 +319,32 @@ interface LoanInstallmentDao {
     @Query("DELETE FROM loan_installments WHERE loanId = :loanId AND number > :maxNumber") suspend fun deleteAfter(loanId: String, maxNumber: Int)
     @Query("DELETE FROM loan_installments") suspend fun clear()
 }
+
+@Dao
+interface TrafficRouteDao {
+    @Query("SELECT * FROM traffic_routes ORDER BY sortOrder, createdAt, id")
+    fun observeAll(): Flow<List<TrafficRouteEntity>>
+
+    @Query("SELECT * FROM traffic_routes ORDER BY sortOrder, createdAt, id")
+    suspend fun allOnce(): List<TrafficRouteEntity>
+
+    @Query("SELECT COUNT(*) FROM traffic_routes")
+    suspend fun count(): Int
+
+    /** Restore-defaults path: an existing (possibly renamed) row always wins; -1 marks a skipped id. */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertMissing(rows: List<TrafficRouteEntity>): List<Long>
+
+    /** Backup restore only, after [clear] in the same transaction. */
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(rows: List<TrafficRouteEntity>)
+
+    @Query("UPDATE traffic_routes SET title = :title WHERE id = :id")
+    suspend fun rename(id: String, title: String): Int
+
+    @Query("DELETE FROM traffic_routes WHERE id = :id")
+    suspend fun delete(id: String): Int
+
+    @Query("DELETE FROM traffic_routes")
+    suspend fun clear()
+}

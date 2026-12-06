@@ -191,12 +191,16 @@ class AppAgentTools(context: Context, private val repo: AppRepository) : AgentTo
             val key = repo.settingsNow.neshanApiKey
             if (key.isBlank()) ToolOutcome(false, "برای ترافیک زنده، اینترنت و کلید نشان در تب ترافیک لازم است؛ کلید را در چت نفرستید. دستیار آفلاین ترافیک را حدس نمی‌زند.")
             else {
-                val result = TrafficRepository().fetch(key)
-                val time = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault()).format(result.checkedAt)
-                ToolOutcome(true, "اطلاعات دریافت‌شده از نشان · ساعت $time\n" + TrafficRepository.CORRIDORS.joinToString("\n") { route ->
-                    val status = result.statuses.getValue(route.id)
-                    "${route.title}: ${status.labelFa} · ${status.detail}"
-                } + "\nبرآورد بر پایهٔ زمان مسیر و زمان مرجع است؛ پوشش تمام خیابان‌ها یا پیش‌بینی قطعی ترافیک نیست.")
+                val routes = repo.trafficRoutesOnce()
+                if (routes.isEmpty()) ToolOutcome(false, "هیچ مسیری در تب ترافیک نیست؛ مسیرهای پیش‌فرض را از منوی تب ترافیک بازگردانی کنید. چیزی بررسی نشد.")
+                else {
+                    val result = TrafficRepository().fetch(key, routes)
+                    val time = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault()).format(result.checkedAt)
+                    ToolOutcome(true, "اطلاعات دریافت‌شده از نشان · ساعت $time\n" + routes.mapNotNull { route ->
+                        val status = result.statuses[route.id] ?: return@mapNotNull null
+                        "${route.title}: ${status.labelFa} · ${status.detail}"
+                    }.joinToString("\n") + "\nبرآورد بر پایهٔ زمان مسیر و زمان مرجع است؛ پوشش تمام خیابان‌ها یا پیش‌بینی قطعی ترافیک نیست.")
+                }
             }
         }
         "set_traffic_alerts" -> {

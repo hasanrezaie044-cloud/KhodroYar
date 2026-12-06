@@ -36,7 +36,6 @@ import com.khodroyar.app.data.prefs.AppSettings
 import com.khodroyar.app.data.repo.AppRepository
 import com.khodroyar.app.data.db.ServiceTotals
 import com.khodroyar.app.notifications.TrafficCheckWorker
-import com.khodroyar.app.traffic.TrafficRepository
 import com.khodroyar.app.ui.components.*
 import com.khodroyar.app.ui.nav.ToolDestination
 import com.khodroyar.app.ui.theme.AppDimens
@@ -174,12 +173,19 @@ private fun toolSummaries(
         if (rates.fixedRequestKm > 0) "${amount(rates.fixedRequestKm)} / " + tr("کیلومتر", "km") else tr("نرخ ثبت نشده", "No rate yet"),
         tr("سال مالی $year", "Fiscal year $year"))
 
-    val level = remember(settings.trafficLastLevels) {
-        TrafficCheckWorker.parseLevels(settings.trafficLastLevels)[TrafficRepository.CORRIDORS.first().id]
+    val trafficRoutes by remember { repository.trafficRoutes() }.collectAsState(initial = null)
+    val firstRoute = trafficRoutes?.firstOrNull()
+    val level = remember(settings.trafficLastLevels, firstRoute?.id) {
+        firstRoute?.let { TrafficCheckWorker.parseLevels(settings.trafficLastLevels)[it.id] }
     }
     out[ToolDestination.TRAFFIC] = ToolSummary(
-        when (level) { "HEAVY" -> tr("سنگین", "Heavy"); "MODERATE" -> tr("نیمه‌سنگین", "Moderate"); "SMOOTH" -> tr("روان", "Smooth"); else -> tr("بررسی مسیر", "Check route") },
-        tr("مبارکه ← اصفهان", "Mobarakeh → Isfahan"),
+        when {
+            trafficRoutes?.isEmpty() == true -> tr("مسیری نیست", "No routes")
+            level == "HEAVY" -> tr("سنگین", "Heavy"); level == "MODERATE" -> tr("نیمه‌سنگین", "Moderate"); level == "SMOOTH" -> tr("روان", "Smooth")
+            else -> tr("بررسی مسیر", "Check route")
+        },
+        firstRoute?.let { com.khodroyar.app.traffic.TrafficRoutes.split(it.title).second.ifBlank { com.khodroyar.app.traffic.TrafficRoutes.split(it.title).first } }
+            ?: if (trafficRoutes == null) tr("مبارکه ← اصفهان", "Mobarakeh → Isfahan") else tr("مسیرهای ترافیک", "Traffic routes"),
         pill = if (level == "HEAVY") tr("سنگین", "Heavy") else null, pillTone = Tone.ERROR)
     return out
 }

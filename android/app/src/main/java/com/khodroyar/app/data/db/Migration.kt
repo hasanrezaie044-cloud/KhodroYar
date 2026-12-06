@@ -119,3 +119,53 @@ val MIGRATION_8_9 = object : Migration(8, 9) {
         }
     }
 }
+
+/**
+ * Deletable traffic routes (6.3.0). Creates `traffic_routes` and seeds the six built-in corridors ONCE with the
+ * very same ids, titles and coordinates as [com.khodroyar.app.traffic.TrafficRepository.CORRIDORS]. No other
+ * table is touched. This and the fresh-install `onCreate` callback are the only places that ever seed.
+ */
+val MIGRATION_9_10 = object : Migration(9, 10) {
+    override fun migrate(database: SupportSQLiteDatabase) {
+        TrafficRouteSeed.createTable(database)
+        TrafficRouteSeed.seed(database)
+    }
+}
+
+object TrafficRouteSeed {
+    fun createTable(database: SupportSQLiteDatabase) {
+        database.execSQL("""
+            CREATE TABLE IF NOT EXISTS traffic_routes (
+                id TEXT NOT NULL,
+                title TEXT NOT NULL,
+                coverage TEXT NOT NULL,
+                originLat REAL NOT NULL,
+                originLng REAL NOT NULL,
+                destLat REAL NOT NULL,
+                destLng REAL NOT NULL,
+                referenceSec REAL NOT NULL,
+                builtin INTEGER NOT NULL,
+                sortOrder INTEGER NOT NULL,
+                createdAt INTEGER NOT NULL,
+                PRIMARY KEY(id)
+            )
+        """)
+    }
+
+    /** INSERT OR IGNORE: never overwrites a row that already exists. */
+    fun seed(database: SupportSQLiteDatabase, now: Long = System.currentTimeMillis()) {
+        com.khodroyar.app.traffic.TrafficRoutes.defaults(now).forEach { r ->
+            database.execSQL(
+                "INSERT OR IGNORE INTO traffic_routes (id, title, coverage, originLat, originLng, destLat, destLng, referenceSec, builtin, sortOrder, createdAt) " +
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                arrayOf<Any?>(r.id, r.title, r.coverage, r.originLat, r.originLng, r.destLat, r.destLng, r.referenceSec,
+                    if (r.builtin) 1 else 0, r.sortOrder, r.createdAt),
+            )
+        }
+    }
+
+    /** Fresh installs only (Room calls onCreate once, when the file is created at the current version). */
+    val onCreate = object : androidx.room.RoomDatabase.Callback() {
+        override fun onCreate(db: SupportSQLiteDatabase) { seed(db) }
+    }
+}

@@ -93,6 +93,8 @@ class OrbitUiSmokeTest {
         runBlocking {
             withContext(Dispatchers.IO) { AppDatabase.get(context).clearAllTables() }
             val db = AppDatabase.get(context)
+            // clearAllTables also empties traffic_routes (DB v10); a fresh install has the six built-in routes.
+            db.trafficRoutes().insertMissing(com.khodroyar.app.traffic.TrafficRoutes.defaults())
             val today = Jalali.todayString()
             (0..5).forEach { month ->
                 db.services().insert(ServiceEntity("ui-service-$month", Jalali.addMonths(today, -month), "night", "soren",

@@ -25,8 +25,11 @@ class AgentAutomationWorker(context: Context, params: WorkerParameters) : Corout
                     // Respect Privacy Mode / background switch without a network attempt or retry loop.
                     if (!NetworkPolicy.allows(NetService.NESHAN_BACKGROUND))
                         return@AutomationEngine "بررسی ترافیک انجام نشد؛ حالت حریم خصوصی یا اتصال پس‌زمینهٔ نشان خاموش است."
-                    val snapshot = NetworkPolicy.background(NetService.NESHAN_BACKGROUND) { TrafficRepository().fetch(repo.settingsNow.neshanApiKey) }
-                    TrafficRepository.CORRIDORS.joinToString("؛ ") { c -> "${c.title.substringBefore('(')}: ${snapshot.statuses.getValue(c.id).labelFa}" }
+                    // Only the routes that exist now; deleted routes are never requested.
+                    val routes = repo.trafficRoutesOnce()
+                    if (routes.isEmpty()) return@AutomationEngine "بررسی ترافیک انجام نشد؛ هیچ مسیری در تب ترافیک نیست."
+                    val snapshot = NetworkPolicy.background(NetService.NESHAN_BACKGROUND) { TrafficRepository().fetch(repo.settingsNow.neshanApiKey, routes) }
+                    routes.joinToString("؛ ") { c -> "${c.title.substringBefore('(').trim()}: ${snapshot.statuses[c.id]?.labelFa ?: "نامشخص"}" }
                 } else {
                     repo.recordAutomation(rule, date, id)
                     "ثبت $date در دیتابیس تأیید شد"

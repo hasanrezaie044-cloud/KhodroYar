@@ -38,6 +38,8 @@ object LegacyBackup {
         val conversations: Int = 0, val memoryFacts: Int = 0, val agentTasks: Int = 0, val automations: Int = 0,
         /** Verified AI chat images carried with the conversations (assistant section v2). */
         val chatImages: Int = 0,
+        /** Traffic routes (6.3.0); -1 when the backup predates them, so the current routes are kept on restore. */
+        val trafficRoutes: Int = -1,
         /** Parts that could not be restored and were therefore NOT claimed as restored. */
         val skipped: List<String> = emptyList(),
     ) {
@@ -105,7 +107,7 @@ object LegacyBackup {
 
     /** Structural check mirroring the JS `validateImportData`. */
     private fun isStructurallyValid(root: JsonObject): Boolean {
-        for (k in listOf("services", "fuels", "maintenances", "insurance", "recordAttachments", "loanInstallments")) {
+        for (k in listOf("services", "fuels", "maintenances", "insurance", "recordAttachments", "loanInstallments", "trafficRoutes")) {
             val v = root[k]
             if (v != null && v !is JsonNull && v !is JsonArray) return false
         }

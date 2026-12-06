@@ -21,7 +21,7 @@ class Migration8To9IntegrationTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val name = "migration-8-9-test.db"
     private fun build() = Room.databaseBuilder(context, AppDatabase::class.java, name)
-        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9).build()
+        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10).build()
 
     @After fun cleanup() { context.deleteDatabase(name) }
 
@@ -49,7 +49,7 @@ class Migration8To9IntegrationTest {
 
         val migrated = build()
         try {
-            assertEquals(9, migrated.openHelper.readableDatabase.version)
+            assertEquals(APP_DATABASE_SCHEMA_VERSION, migrated.openHelper.readableDatabase.version)
             val byId = migrated.services().allOnce().associateBy { it.id }
             assertEquals(setOf("s8-a", "s8-b", "s8-c", "s8-d"), byId.keys)
             assertTrue(byId.values.all { it.delivered && it.income == 400000L && it.destination == "اصفهان" })

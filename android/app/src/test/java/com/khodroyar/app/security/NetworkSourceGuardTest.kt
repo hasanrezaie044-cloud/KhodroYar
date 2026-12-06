@@ -41,6 +41,18 @@ class NetworkSourceGuardTest {
         assertTrue("FileProvider must not expose the whole files dir", !Regex("""<files-path[^>]*path="(\.|/)?"""").containsMatchIn(paths))
     }
 
+    @Test fun theOptionalMapWebViewHasNoBridgeNoFileAccessAndNoLocation() {
+        assertEquals("no JavaScript bridge into the app", emptyList<String>(),
+            kotlinFiles.filter { it.readText().contains("addJavascriptInterface") }.map { it.name })
+        val web = kotlinFiles.first { it.name == "MapWebView.kt" }.readText()
+        for (rule in listOf("allowFileAccess = false", "allowContentAccess = false", "setGeolocationEnabled(false)", "MIXED_CONTENT_NEVER_ALLOW"))
+            assertTrue(rule, web.contains(rule))
+        // The map kit is downloaded, never bundled: the APK carries only the small local page.
+        val assets = main.resolve("assets/map").listFiles().orEmpty().map { it.name }.toSet()
+        assertEquals(setOf("index.html", "map.css", "app.js"), assets)
+        assertTrue(main.resolve("assets").walkTopDown().none { it.name.contains("maplibre") })
+    }
+
     @Test fun autoBackupNeverWritesPlaintextToSharedStorage() {
         val auto = kotlinFiles.first { it.name == "AutoBackup.kt" }.readText()
         assertTrue(auto.contains("noBackupFilesDir"))

@@ -62,3 +62,12 @@ object NeshanApiKey {
     const val FILE = "khodroyar_neshan_credentials"
     fun normalize(raw: String?): String? = raw?.trim()?.takeIf { it.length in 8..256 && it.none(Char::isWhitespace) }
 }
+
+/**
+ * 6.3.0: the separate Neshan «نقشه وب» key of the optional map. Its own Keystore slot, never in a backup, never
+ * logged, never shown again; the existing service key ([NeshanApiKey]) is untouched.
+ */
+object NeshanMapKey {
+    const val FILE = "khodroyar_neshan_map_credentials"
+    fun normalize(raw: String?): String? = raw?.trim()?.takeIf { it.length in 8..256 && it.all { c -> c.code in 33..126 } }
+}

@@ -189,3 +189,23 @@ data class LoanInstallmentEntity(
 
 /** One Jalali month ("YYYY/MM") of a history table; liters is 0 for tables without volume. */
 data class MonthAggregate(val month: String, val count: Int, val total: Double, val liters: Double)
+
+/**
+ * DB v10 (6.3.0): the user's traffic route list. The six built-in corridors are seeded only by
+ * [MIGRATION_9_10] (upgrade) and [TrafficRouteSeed] in `onCreate` (fresh install) — never by a worker,
+ * app start or backup restore — so a deleted route is never recreated behind the user's back.
+ */
+@Entity(tableName = "traffic_routes")
+data class TrafficRouteEntity(
+    @PrimaryKey val id: String,
+    val title: String,
+    val coverage: String,
+    val originLat: Double,
+    val originLng: Double,
+    val destLat: Double,
+    val destLng: Double,
+    val referenceSec: Double,
+    val builtin: Boolean,
+    val sortOrder: Int,
+    val createdAt: Long,
+)

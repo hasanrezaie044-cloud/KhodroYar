@@ -33,7 +33,6 @@ import com.khodroyar.app.data.prefs.AppSettings
 import com.khodroyar.app.data.repo.AppRepository
 import com.khodroyar.app.data.repo.EntryReceipt
 import com.khodroyar.app.notifications.TrafficCheckWorker
-import com.khodroyar.app.traffic.TrafficRepository
 import com.khodroyar.app.ui.components.*
 import com.khodroyar.app.ui.theme.AppDimens
 import com.khodroyar.app.ui.theme.appAccents
@@ -74,6 +73,7 @@ fun DashboardScreen(
         repository.insights.trendDays(Jalali.format(ymd.year - 3, 1, 1), Jalali.format(ymd.year, 12, Jalali.monthLength(ymd.year, 12)))
     }.collectAsState(initial = emptyList())
     val personnel by repository.personnel().collectAsState(initial = emptyList())
+    val trafficRoutes by remember { repository.trafficRoutes() }.collectAsState(initial = emptyList())
     val holidayTitle = remember(today) { IranHolidays.titleFor(today) }
     val monthPrefix = remember(ymd) { "${ymd.year}/${ymd.month.toString().padStart(2, '0')}" }
     val monthSummary by remember(monthPrefix) { repository.serviceTotals(monthPrefix) }.collectAsState(initial = ServiceTotals())
@@ -113,8 +113,10 @@ fun DashboardScreen(
             }
             item(key = "home-grid") {
                 val costPerKm = com.khodroyar.app.core.analytics.CostPerKm.of(monthFuel, monthMaintenance, monthSummary.totalKm)
-                val trafficLevel = remember(settings.trafficLastLevels) {
-                    TrafficCheckWorker.parseLevels(settings.trafficLastLevels)[TrafficRepository.CORRIDORS.first().id]
+                // First route of the user's list; none (all deleted) → no level, never a crash.
+                val firstRouteId = trafficRoutes.firstOrNull()?.id
+                val trafficLevel = remember(settings.trafficLastLevels, firstRouteId) {
+                    firstRouteId?.let { TrafficCheckWorker.parseLevels(settings.trafficLastLevels)[it] }
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -139,7 +141,8 @@ fun DashboardScreen(
                             shape = ExpressiveShapes.Cookie4,
                             valueColor = if (negative) appAccents.negative else MaterialTheme.colorScheme.onSurface, onClick = onOpenFinance)
                         KpiTile(tr("ترافیک", "Traffic"), trafficLabel(trafficLevel),
-                            if (trafficLevel == null) tr("برای بررسی مسیر لمس کنید", "Tap to check the route") else tr("مبارکه ← اصفهان", "Mobarakeh → Isfahan"),
+                            if (trafficLevel == null) tr("برای بررسی مسیر لمس کنید", "Tap to check the route")
+                                else trafficRoutes.firstOrNull()?.let { com.khodroyar.app.traffic.TrafficRoutes.split(it.title).let { (n, d) -> d.ifBlank { n } } }.orEmpty(),
                             Icons.Outlined.Traffic, Modifier.weight(1f).fillMaxHeight(),
                             tone = when (trafficLevel) { "HEAVY" -> Tone.ERROR; "MODERATE" -> Tone.WARNING; else -> Tone.POSITIVE },
                             shape = ExpressiveShapes.Sunny, onClick = onOpenTraffic)

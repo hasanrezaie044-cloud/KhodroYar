@@ -228,12 +228,16 @@ jobs:
           test -f "app/build/outputs/apk/release/app-release.apk"
           test -s "app/build/outputs/apk/release/app-release.apk"
 
-      - name: Enforce online-only APK size below 30 MB
+      - name: Enforce online-only APK size budget (6.3.0)
         run: |
           APK="android/app/build/outputs/apk/release/app-release.apk"
           BYTES=$(stat -c %s "$APK")
+          # 6.2.0 baseline 4,956,241 B + at most ~150 KB for the WebView map page and route management.
+          # The Neshan web kit itself is NOT in the APK; it is downloaded only after consent and SHA-256 pinned.
+          LIMIT=5109841
+          test "$BYTES" -le "$LIMIT" || { echo "APK $BYTES B exceeds the 6.3.0 budget of $LIMIT B"; exit 1; }
           test "$BYTES" -lt 30000000 || { echo "APK exceeds the 30 MB online-only budget"; exit 1; }
-          echo "::notice title=Signed APK size::$BYTES bytes; limit 30000000 bytes"
+          echo "::notice title=Signed APK size::$BYTES bytes; limit $LIMIT bytes (6.2.0 baseline 4956241)"
 
       - name: Extract version
         id: version
@@ -296,7 +300,7 @@ jobs:
           proof = json.loads(path.read_text())
           import re as _re
           room = int(_re.search(r'APP_DATABASE_SCHEMA_VERSION\s*=\s*(\d+)', Path('android/app/src/main/java/com/khodroyar/app/data/db/AppDatabase.kt').read_text()).group(1))
-          assert room == 9, f'Unexpected Room schema version {room}'
+          assert room == 10, f'Unexpected Room schema version {room}'
           proof.update(package='com.khodroyar.app', version_name='${{ steps.version.outputs.version_name }}',
               version_code=int('${{ steps.version.outputs.version_code }}'), head_sha=subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
               certificate_sha256='03bfbc3575667403c3259fae345f3eb1ad3045373cb62123be376ef4898caaf0',

@@ -74,6 +74,8 @@ class Round5UiTest {
         val twoMonths = Jalali.addMonths(today, -2)
         runBlocking {
             withContext(Dispatchers.IO) { db.clearAllTables() }
+            // clearAllTables also empties traffic_routes (DB v10); a fresh install has the six built-in routes.
+            db.trafficRoutes().insertMissing(com.khodroyar.app.traffic.TrafficRoutes.defaults())
             listOf(today to 120.0, Jalali.addDays(today, -1) to 95.0, lastMonth to 140.0, twoMonths to 110.0).forEachIndexed { i, (date, km) ->
                 db.services().insert(ServiceEntity("r5-s$i", date, "night", "soren", km, 2.0, 2.0, "08:00", "10:00", "مبارکه", "اصفهان",
                     "", "", 1, 0.0, 0.0, 0.0, 2_400_000L + i * 300_000L, "2026-01-01T00:00:00Z"))

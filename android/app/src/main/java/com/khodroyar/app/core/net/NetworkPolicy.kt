@@ -48,13 +48,17 @@ enum class NetService(
         "فقط صفحه‌هایی که خودتان انتخاب و تأیید می‌کنید (با نام خنثی page-N.pdf)",
         "فقط با دکمهٔ «ارسال» در پنجرهٔ تأیید"),
     NESHAN("neshan", "نشان · وضعیت ترافیک", "api.neshan.org",
-        "وضعیت ترافیک مسیرهای ثابت اصفهان/مبارکه",
-        "فقط مختصات ثابت ابتدا و انتهای ۶ مسیر؛ بدون GPS و موقعیت شما",
+        "وضعیت ترافیک مسیرهای فهرست شما در تب ترافیک",
+        "فقط مختصات ثابت ابتدا و انتهای مسیرهای فهرست شما؛ بدون GPS و موقعیت شما",
         "فقط با دکمهٔ «به‌روزرسانی» یا تازه‌سازی خودکاری که خودتان روشن کنید"),
     NESHAN_BACKGROUND("neshan_bg", "هشدار ترافیک و کارهای خودکار", "api.neshan.org",
         "بررسی ترافیک در پس‌زمینه برای هشدار و قوانین خودکار دستیار",
         "همان مختصات ثابت مسیرها؛ بدون GPS",
-        "پس‌زمینه، فقط اگر هشدار ترافیک یا قانون خودکار ترافیک را روشن کرده باشید", parent = NESHAN);
+        "پس‌زمینه (هر ۴ ساعت)، فقط اگر هشدار ترافیک یا قانون خودکار ترافیک را روشن کرده باشید", parent = NESHAN),
+    NESHAN_MAP("neshan_map", "نشان · نقشهٔ ترافیک (اختیاری)", "static.neshan.org",
+        "دریافت یک‌بارهٔ کیت نقشهٔ وب نشان (با تأیید شما) و نمایش کاشی‌های نقشه و لایهٔ ترافیک",
+        "فقط درخواست فایل‌های کیت و کاشی‌های ناحیهٔ دیده‌شدهٔ نقشه با کلید «نقشه وب»؛ بدون GPS و موقعیت شما",
+        "فقط با دکمهٔ «دانلود» یا وقتی خودتان نقشه را باز کنید");
 
     val background: Boolean get() = parent != null
 
@@ -66,8 +70,12 @@ enum class NetService(
             "openrouter.ai" -> OPENROUTER
             "api.fastocr.org" -> FASTOCR
             "api.neshan.org" -> NESHAN
+            "static.neshan.org" -> NESHAN_MAP
             else -> null
         }
+
+        /** The optional web map talks to Neshan's own hosts only (kit, styles, sprites, tiles). */
+        fun isNeshanHost(host: String): Boolean = host.lowercase().let { it == "neshan.org" || it.endsWith(".neshan.org") }
     }
 }
 
@@ -227,6 +235,9 @@ object NetworkPolicy {
         val base = when {
             // FastOCR hands out presigned storage URLs on other hosts; reachable only from the FastOCR client.
             explicit == NetService.FASTOCR -> NetService.FASTOCR
+            // The optional web map (kit download and WebView requests) may reach any *.neshan.org host, nothing else.
+            explicit == NetService.NESHAN_MAP -> if (NetService.isNeshanHost(host)) NetService.NESHAN_MAP
+                else throw NetworkBlockedException(explicit, BlockReason.HOST_NOT_ALLOWED)
             explicit != null && byHost != explicit -> throw NetworkBlockedException(explicit, BlockReason.HOST_NOT_ALLOWED)
             else -> byHost ?: throw NetworkBlockedException(null, BlockReason.HOST_NOT_ALLOWED)
         }
@@ -239,6 +250,19 @@ object NetworkPolicy {
             throw NetworkBlockedException(effective, reason)
         }
         return effective
+    }
+
+    /**
+     * Same decision as [resolve] for requests the map WebView makes by itself (tiles, styles), without writing
+     * one history row per tile. Pure: no I/O, nothing recorded.
+     */
+    fun permits(url: String, explicit: NetService): Boolean {
+        val uri = runCatching { URI(url) }.getOrNull() ?: return false
+        if (!"https".equals(uri.scheme, ignoreCase = true) || uri.userInfo != null) return false
+        val host = uri.host ?: return false
+        val owner = if (explicit == NetService.NESHAN_MAP) NetService.NESHAN_MAP.takeIf { NetService.isNeshanHost(host) }
+            else NetService.forHost(host)?.takeIf { it == explicit }
+        return owner != null && _state.value.allows(owner)
     }
 
     /**

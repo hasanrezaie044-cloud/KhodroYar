@@ -651,6 +651,7 @@ fun SettingsScreen(
                         InfoRow("حافظهٔ دستیار", preview.counts.memoryFacts.toString())
                         InfoRow("کارهای دستیار", preview.counts.agentTasks.toString())
                         InfoRow("قوانین خودکار", preview.counts.automations.toString())
+                        InfoRow("مسیرهای ترافیک", if (preview.counts.trafficRoutes < 0) "بدون تغییر (پشتیبان قدیمی)" else preview.counts.trafficRoutes.toString())
                         preview.versionWarning?.let {
                             Spacer(Modifier.height(8.dp))
                             Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)

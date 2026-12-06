@@ -15,6 +15,7 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.foundation.clickable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,11 +40,12 @@ import com.khodroyar.app.notifications.TrafficCheckScheduler
 import com.khodroyar.app.ui.components.*
 import com.khodroyar.app.ui.theme.AppDimens
 import com.khodroyar.app.ui.theme.appAccents
-import kotlinx.coroutines.delay
+import com.khodroyar.app.notifications.TrafficSchedule
+import com.khodroyar.app.traffic.TrafficCorridor
+import com.khodroyar.app.traffic.TrafficRoutes
 import kotlinx.coroutines.launch
-import java.util.concurrent.TimeUnit
 
-private val CORRIDORS = TrafficRepository.CORRIDORS
+private val BUILTIN_IDS = TrafficRepository.CORRIDORS.map { it.id }.toSet()
 
 @Composable
 fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository = remember { TrafficRepository() }) {
@@ -58,13 +60,21 @@ fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository
     var showKey by remember { mutableStateOf(false) }
     var keySavedMsg by remember { mutableStateOf<String?>(null) }
 
+    // The user's route list (Room v10). null = still loading, so the empty state never flashes.
+    val routeList by remember { repository.trafficRoutes() }.collectAsState(initial = null)
+    val routes = routeList.orEmpty()
     var statuses by remember { mutableStateOf<Map<String, RouteStatus>>(emptyMap()) }
     var loading by remember { mutableStateOf(false) }
     var lastUpdated by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    var autoRefresh by remember { mutableStateOf(false) }
+    var menuFor by remember { mutableStateOf<String?>(null) }
+    var deleteRoute by remember { mutableStateOf<TrafficCorridor?>(null) }
+    var renameRoute by remember { mutableStateOf<TrafficCorridor?>(null) }
+    var confirmRestore by remember { mutableStateOf(false) }
+    var mapOpen by rememberSaveable { mutableStateOf(false) }
 
     fun refresh() {
+        if (routes.isEmpty()) return
         val key = settings.neshanApiKey.trim()
         if (key.isBlank()) {
             error = "ابتدا کلید API نشان را وارد و ذخیره کنید"
@@ -78,7 +88,7 @@ fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository
             loading = true
             error = null
             try {
-                statuses = traffic.fetch(key).statuses
+                statuses = traffic.fetch(key, routes).statuses
                 lastUpdated = java.text.SimpleDateFormat("HH:mm", java.util.Locale("fa")).format(java.util.Date())
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -92,14 +102,14 @@ fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository
         }
     }
 
-    // 5.9.2: no request when the screen opens; only the refresh button or the user's own
-    // auto-refresh switch reaches api.neshan.org.
-    LaunchedEffect(autoRefresh, settings.neshanApiKey, neshanBlock) {
-        if (neshanBlock != null) autoRefresh = false
-        while (autoRefresh && settings.neshanApiKey.isNotBlank()) {
-            delay(TimeUnit.MINUTES.toMillis(15))
-            if (autoRefresh) refresh()
-        }
+    // 5.9.2: no request when the screen opens; only «به‌روزرسانی»/«بررسی» reach api.neshan.org from here.
+    // 6.3.0: the on-screen 15-minute loop is gone; the only automatic check is the 4-hour background job.
+
+    if (mapOpen) {
+        androidx.activity.compose.BackHandler { mapOpen = false }
+        ToolHeader(subtitle = "جزء اختیاری  |  نقشهٔ وب نشان")
+        TrafficMapPage(onBack = { mapOpen = false })
+        return
     }
 
     val hasKey = settings.neshanApiKey.isNotBlank()
@@ -107,15 +117,17 @@ fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository
     var moreMenu by remember { mutableStateOf(false) }
     val soon = tr("به‌زودی", "Coming soon")
     val toast = LocalToast.current
+    // Only when the route still exists (it may have been deleted).
+    val zobahan = routes.firstOrNull { it.id == "zobahan" }
     val openZobahan = {
-        val c = CORRIDORS[1]
-        runCatching {
+        val c = zobahan
+        if (c != null) runCatching {
             context.startActivity(Intent(Intent.ACTION_VIEW,
                 Uri.parse("https://neshan.org/maps/routing/car/origin/${c.originLat},${c.originLng}/destination/${c.destLat},${c.destLng}")))
         }
         Unit
     }
-    ToolHeader(subtitle = "مسیرهای ثابت شما  |  داده از نشان") {
+    ToolHeader(subtitle = if (routeList == null) "داده از نشان" else "${routes.size} مسیر  |  داده از نشان") {
         Box {
             IconButton(onClick = { moreMenu = true }) { Icon(Icons.Outlined.MoreVert, tr("گزینه‌های بیشتر", "More options")) }
             DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }) {
@@ -123,7 +135,9 @@ fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository
                     moreMenu = false
                     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://platform.neshan.org/"))) }
                 })
-                DropdownMenuItem(text = { Text("باز کردن مسیر ذوب‌آهن در نشان") }, onClick = { moreMenu = false; openZobahan() })
+                if (zobahan != null) DropdownMenuItem(text = { Text("باز کردن مسیر ذوب‌آهن در نشان") }, onClick = { moreMenu = false; openZobahan() })
+                DropdownMenuItem(text = { Text("بازگردانی مسیرهای پیش‌فرض") }, leadingIcon = { Icon(Icons.Outlined.RestartAlt, null) },
+                    modifier = Modifier.testTag("traffic-restore-defaults"), onClick = { moreMenu = false; confirmRestore = true })
             }
         }
     }
@@ -192,7 +206,7 @@ fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository
                         if (hasKey) OutlinedButton(onClick = {
                             val store = SettingsStore.get(context)
                             keySavedMsg = if (store.clearNeshanKey()) "کلید حذف شد" else "حذف کلید انجام نشد"
-                            statuses = emptyMap(); autoRefresh = false
+                            statuses = emptyMap()
                             if (settings.trafficNotifyEnabled) repository.updateSettings { it.copy(trafficNotifyEnabled = false) }
                             TrafficCheckScheduler.sync(context)
                         }, modifier = Modifier.testTag("traffic-key-clear")) { Text("حذف کلید") }
@@ -205,7 +219,7 @@ fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository
                 ShapeIcon(Icons.Outlined.NotificationsActive, tone = Tone.PRIMARY, shape = ExpressiveShapes.Cookie9, size = 46.dp)
                 Column(Modifier.weight(1f)) {
                     Text("اعلان خودکار ترافیک", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text("وقتی وضعیت مسیرها تغییر کند", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("فقط وقتی مسیری نیمه‌سنگین یا سنگین شود", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Switch(
                     checked = settings.trafficNotifyEnabled,
@@ -219,21 +233,17 @@ fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository
                 )
             }
             Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                // The background check runs every 15 minutes (fixed); this also turns the on-screen auto refresh on/off.
-                OutlinedButton(
-                    onClick = { autoRefresh = !autoRefresh; if (autoRefresh) refresh() },
-                    enabled = hasKey && neshanBlock == null,
-                    shape = RoundedCornerShape(50),
-                    colors = if (autoRefresh) ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.secondaryContainer) else ButtonDefaults.outlinedButtonColors(),
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("traffic-auto"),
-                ) {
-                    Icon(Icons.Outlined.Timer, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp))
-                    Text("هر ۱۵ دقیقه", fontWeight = FontWeight.Bold, maxLines = 1)
-                    if (autoRefresh) { Spacer(Modifier.width(6.dp)); Icon(Icons.Outlined.Check, null, Modifier.size(16.dp)) }
+                // One fixed interval for every traffic background check (TrafficSchedule); informational, not a toggle.
+                Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("traffic-auto")) {
+                    Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                        Icon(Icons.Outlined.Timer, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
+                        Text(TrafficSchedule.LABEL_FA, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    }
                 }
                 FilledTonalButton(
                     onClick = { refresh() },
-                    enabled = !loading && hasKey && neshanBlock == null,
+                    enabled = !loading && hasKey && neshanBlock == null && routes.isNotEmpty(),
                     shape = RoundedCornerShape(50),
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("traffic-refresh"),
                 ) {
@@ -243,6 +253,8 @@ fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository
                     Text(if (loading) "در حال بررسی…" else "به‌روزرسانی", fontWeight = FontWeight.Bold, maxLines = 1)
                 }
             }
+            HorizontalDivider(Modifier.padding(vertical = 14.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            MapRuntimeRow(onOpen = { mapOpen = true })
         }
         neshanBlock?.let {
             Text(it.messageFa + " برای استفاده، آن را از «تنظیمات › اتصالات اینترنت و حریم خصوصی» روشن کنید.",
@@ -253,10 +265,28 @@ fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository
         }
 
         /* ------------------------------------------------------------------- route cards */
-        CORRIDORS.forEach { c ->
+        if (routeList != null && routes.isEmpty()) {
+            EmptyRoutesCard(onNew = { toast.show(soon) }, onRestore = { confirmRestore = true })
+        }
+        routes.forEach { c ->
             Box(Modifier.testTag("traffic-route-${c.id}")) {
-                RouteStatusCard(title = c.title, coverage = c.coverageFa, status = statuses[c.id], loading = loading && statuses[c.id] == null,
-                    canCheck = !loading && hasKey && neshanBlock == null, onCheck = { refresh() })
+                RouteStatusCard(title = c.title, coverage = c.coverageFa, builtin = c.id in BUILTIN_IDS, status = statuses[c.id],
+                    loading = loading && statuses[c.id] == null,
+                    canCheck = !loading && hasKey && neshanBlock == null, onCheck = { refresh() },
+                    menu = {
+                        Box {
+                            IconButton(onClick = { menuFor = c.id }, modifier = Modifier.size(36.dp).testTag("traffic-route-menu-${c.id}")) {
+                                Icon(Icons.Outlined.MoreVert, tr("گزینه‌های مسیر", "Route options"), Modifier.size(20.dp))
+                            }
+                            DropdownMenu(expanded = menuFor == c.id, onDismissRequest = { menuFor = null }) {
+                                DropdownMenuItem(text = { Text("تغییر نام") }, leadingIcon = { Icon(Icons.Outlined.Edit, null) },
+                                    modifier = Modifier.testTag("traffic-route-rename-${c.id}"), onClick = { menuFor = null; renameRoute = c })
+                                DropdownMenuItem(text = { Text("حذف این مسیر", color = MaterialTheme.colorScheme.error) },
+                                    leadingIcon = { Icon(Icons.Outlined.Delete, null, tint = MaterialTheme.colorScheme.error) },
+                                    modifier = Modifier.testTag("traffic-route-delete-${c.id}"), onClick = { menuFor = null; deleteRoute = c })
+                            }
+                        }
+                    })
             }
         }
 
@@ -264,7 +294,7 @@ fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository
         Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
             Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Icon(Icons.Outlined.Shield, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
-                Text("فقط با «به‌روزرسانی» یا «بررسی» (یا تازه‌سازی خودکاری که خودتان روشن کنید) مختصات ثابت ابتدا و انتهای مسیرها به api.neshan.org ارسال می‌شود. موقعیت و GPS شما هرگز خوانده یا ارسال نمی‌شود.",
+                Text("فقط با «به‌روزرسانی» یا «بررسی» (و بررسی خودکار هر ۴ ساعت، اگر اعلان را روشن کنید) مختصات ثابت ابتدا و انتهای مسیرهای همین فهرست به api.neshan.org ارسال می‌شود. موقعیت و GPS شما هرگز خوانده یا ارسال نمی‌شود.",
                     modifier = Modifier.weight(1f).testTag("traffic-privacy-note"), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -275,17 +305,108 @@ fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository
         RoundFab(tr("مسیر جدید", "New route"), Modifier.align(Alignment.BottomEnd).padding(16.dp).testTag("traffic-new-route"),
             icon = Icons.Outlined.AddRoad) { toast.show(soon) }
     }
+
+    deleteRoute?.let { route ->
+        val name = TrafficRoutes.split(route.title).first
+        AlertDialog(
+            onDismissRequest = { deleteRoute = null },
+            modifier = Modifier.testTag("traffic-delete-confirm"),
+            icon = { Icon(Icons.Outlined.Delete, null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text("حذف «$name»؟", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Text((if (route.id in BUILTIN_IDS) "این مسیر پیش‌فرض" else "این مسیر") +
+                    " و آخرین نتیجه‌های آن حذف می‌شود و دیگر بررسی یا اعلان نمی‌شود.\nبا شروع دوبارهٔ برنامه برنمی‌گردد؛ فقط با «بازگردانی مسیرهای پیش‌فرض».",
+                    style = MaterialTheme.typography.bodyLarge)
+            },
+            shape = MaterialTheme.shapes.extraLarge,
+            confirmButton = {
+                Button(onClick = {
+                    deleteRoute = null
+                    statuses = statuses - route.id
+                    scope.launch {
+                        val ok = repository.deleteTrafficRoute(route.id)
+                        toast.show(if (ok) "«$name» حذف شد" else "حذف مسیر انجام نشد")
+                    }
+                }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
+                    shape = FieldShape, modifier = Modifier.testTag("traffic-delete-yes")) { Text("حذف") }
+            },
+            dismissButton = { TextButton(onClick = { deleteRoute = null }) { Text("انصراف") } },
+        )
+    }
+
+    renameRoute?.let { route ->
+        var draft by remember(route.id) { mutableStateOf(TrafficRoutes.split(route.title).first) }
+        val valid = TrafficRoutes.renamed(route.title, draft) != null
+        AlertDialog(
+            onDismissRequest = { renameRoute = null },
+            modifier = Modifier.testTag("traffic-rename-dialog"),
+            title = { Text("تغییر نام مسیر", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                OutlinedTextField(draft, { draft = it.take(TrafficRoutes.MAX_TITLE) }, singleLine = true, shape = FieldShape, colors = fieldColors(),
+                    label = { Text("نام مسیر") }, isError = !valid, modifier = Modifier.fillMaxWidth().testTag("traffic-rename-field"))
+            },
+            shape = MaterialTheme.shapes.extraLarge,
+            confirmButton = {
+                Button(onClick = {
+                    renameRoute = null
+                    scope.launch { if (!repository.renameTrafficRoute(route.id, draft)) toast.show("تغییر نام انجام نشد") }
+                }, enabled = valid, shape = FieldShape, modifier = Modifier.testTag("traffic-rename-save")) { Text("ذخیره") }
+            },
+            dismissButton = { TextButton(onClick = { renameRoute = null }) { Text("انصراف") } },
+        )
+    }
+
+    if (confirmRestore) {
+        AlertDialog(
+            onDismissRequest = { confirmRestore = false },
+            modifier = Modifier.testTag("traffic-restore-confirm"),
+            icon = { Icon(Icons.Outlined.RestartAlt, null) },
+            title = { Text("بازگردانی مسیرهای پیش‌فرض؟", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Text("مسیرهای پیش‌فرضی که حذف کرده‌اید دوباره اضافه می‌شوند. مسیرهای فعلی و نام‌هایی که تغییر داده‌اید دست نمی‌خورند.",
+                    style = MaterialTheme.typography.bodyLarge)
+            },
+            shape = MaterialTheme.shapes.extraLarge,
+            confirmButton = {
+                Button(onClick = {
+                    confirmRestore = false
+                    scope.launch {
+                        val added = repository.restoreDefaultTrafficRoutes()
+                        toast.show(if (added == 0) "همهٔ مسیرهای پیش‌فرض از قبل در فهرست هستند" else "$added مسیر پیش‌فرض بازگردانی شد")
+                    }
+                }, shape = FieldShape, modifier = Modifier.testTag("traffic-restore-yes")) { Text("بازگردانی") }
+            },
+            dismissButton = { TextButton(onClick = { confirmRestore = false }) { Text("انصراف") } },
+        )
+    }
 }
 
-/** Splits «اتوبان اصفهان–شیراز (مبارکه ← اصفهان)» into the name and its direction. */
-private fun splitTitle(title: String): Pair<String, String> {
-    val open = title.indexOf('(')
-    return if (open > 0 && title.endsWith(")")) title.substring(0, open).trim() to title.substring(open + 1, title.length - 1).trim()
-    else title to ""
+/** R3: every route deleted. The background check is cancelled until a route exists again. */
+@Composable
+private fun EmptyRoutesCard(onNew: () -> Unit, onRestore: () -> Unit) {
+    PaperCard(Modifier.testTag("traffic-empty"), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 28.dp)) {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            ShapeIcon(Icons.Outlined.WrongLocation, tone = Tone.NEUTRAL, shape = ExpressiveShapes.Cookie9, size = 56.dp)
+            Text("مسیری برای بررسی نیست", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text("بررسی خودکار تا وقتی مسیری اضافه نشود اجرا نمی‌شود.", Modifier.padding(top = 8.dp),
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onNew, shape = RoundedCornerShape(50), modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                    Icon(Icons.Outlined.AddRoad, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("مسیر جدید", maxLines = 1)
+                }
+                OutlinedButton(onClick = onRestore, shape = RoundedCornerShape(50), modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("traffic-empty-restore")) {
+                    Icon(Icons.Outlined.RestartAlt, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("بازگردانی پیش‌فرض‌ها", maxLines = 1)
+                }
+            }
+        }
+    }
 }
+
 
 @Composable
-private fun RouteStatusCard(title: String, coverage: String, status: RouteStatus?, loading: Boolean, canCheck: Boolean, onCheck: () -> Unit) {
+private fun RouteStatusCard(title: String, coverage: String, builtin: Boolean, status: RouteStatus?, loading: Boolean, canCheck: Boolean,
+    onCheck: () -> Unit, menu: @Composable () -> Unit = {}) {
     val warning = toneColors(Tone.WARNING).content
     val color = when (status?.level) {
         TrafficLevel.SMOOTH -> appAccents.positive
@@ -299,7 +420,7 @@ private fun RouteStatusCard(title: String, coverage: String, status: RouteStatus
         TrafficLevel.HEAVY -> Tone.ERROR
         null -> Tone.NEUTRAL
     }
-    val (name, direction) = remember(title) { splitTitle(title) }
+    val (name, direction) = remember(title) { TrafficRoutes.split(title) }
     val subtitle = direction.ifBlank { coverage }
     val minutes = remember(status) { status?.detail?.let { Regex("(\\d+)\\s*دقیقه").find(it)?.groupValues?.get(1) } }
     PaperCard(contentPadding = PaddingValues(16.dp)) {
@@ -307,8 +428,8 @@ private fun RouteStatusCard(title: String, coverage: String, status: RouteStatus
             ShapeIcon(Icons.Outlined.Route, tone = tone, shape = ExpressiveShapes.Clover, size = 48.dp)
             Column(Modifier.weight(1f)) {
                 Text(name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 2)
-                if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2)
+                val sub = listOf(subtitle, if (builtin) "پیش‌فرض" else "مسیر شما").filter { it.isNotBlank() }.joinToString("  ·  ")
+                Text(sub, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
             }
             when {
                 loading -> CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
@@ -325,6 +446,7 @@ private fun RouteStatusCard(title: String, coverage: String, status: RouteStatus
                     Icon(Icons.Outlined.Refresh, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("بررسی", fontWeight = FontWeight.Bold)
                 }
             }
+            menu()
         }
         if (status != null) {
             Spacer(Modifier.height(14.dp))
