@@ -5,7 +5,7 @@ name: CodeQL (optional)
 
 on:
   push:
-    branches: [main]
+    branches: [main, arena/c66aaad2-khodroyar-v4-1-0-jdk25-phase1]
   pull_request:
     branches: [main]
   schedule:

@@ -75,13 +75,21 @@ jobs:
               counts[sev] = counts.get(sev, 0) + 1
               if sev in ('Fatal', 'Error') and len(top) < 30:
                   top.append(f"| {sev} | {iid} | `{where}` | {msg} |")
-              if len(flat) < 80:
+              if len(flat) < 300:
                   flat.append(f"{sev} {iid} {where} {msg}")
-          # Artifact downloads are not always reachable; the same list as one check annotation.
+          # Artifact downloads are not always reachable; the same list as check annotations.
+          # GitHub cuts an annotation message at about 4 KB and a comma ends the title property.
           if flat:
-              enc = lambda t: t.replace('%', '%25').replace('\r', '').replace('\n', ' ')
-              print('::notice title=Android Lint findings (' + ', '.join(f'{k}: {v}' for k, v in sorted(counts.items())) + ')::'
-                    + '%0A'.join(enc(l) for l in flat))
+              enc = lambda t: t.replace('%', '%25').replace('\r', '').replace('\n', ' ').replace(',', ';')
+              total = ' / '.join(f'{k} {v}' for k, v in sorted(counts.items()))
+              chunks, cur = [], []
+              for line in flat:
+                  if cur and sum(len(c) + 1 for c in cur) + len(line) > 3500:
+                      chunks.append(cur); cur = []
+                  cur.append(line)
+              chunks.append(cur)
+              for n, chunk in enumerate(chunks, 1):
+                  print(f'::notice title=Android Lint findings {n} of {len(chunks)} ({enc(total)})::' + '%0A'.join(enc(l) for l in chunk))
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
               out.write('## Android Lint\n\n')
               out.write('No lint XML report found.\n' if not files else ', '.join(f'{k}: {v}' for k, v in sorted(counts.items())) + '\n\n')
