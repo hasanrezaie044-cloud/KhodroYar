@@ -136,4 +136,32 @@ class TrafficRepositoryTest {
         assertEquals("never under a minute", 60.0, TrafficRepository.autoReferenceSec(100.0), 0.0)
         assertTrue(runCatching { TrafficRepository.parse(body(100.0), -1.0) }.isFailure)
     }
+
+    @Test fun oneFailingRouteNoLongerHidesTheOthersOnTheScreen() = runBlocking {
+        val repo = TrafficRepository(AiHttpTransport { r ->
+            if (r.url.contains("32.31,51.56")) AiHttpResponse(480, "{\"status\":\"ERROR\",\"code\":480,\"message\":\"Key not found\"}")
+            else AiHttpResponse(200, body())
+        })
+        val results = repo.fetchEach("test-neshan-key", TrafficRepository.CORRIDORS)
+        assertEquals(6, results.size)
+        assertEquals(5, results.values.count { it.isSuccess })
+        val msg = TrafficRepository.errorMessageFa(results.getValue("shiraz").exceptionOrNull()!!)
+        assertTrue(msg, msg.contains("480"))
+    }
+
+    @Test fun aSavedKeyWithInvisibleMarksIsSentClean() = runBlocking {
+        val repo = TrafficRepository(AiHttpTransport { r ->
+            assertEquals(mapOf("Api-Key" to "service.abc123"), r.headers); AiHttpResponse(200, body())
+        })
+        assertEquals(6, repo.fetch("\u200Fservice.abc123\u200E").statuses.size)
+    }
+
+    @Test fun neshanErrorsAreNamedWithTheirCode() {
+        for (code in listOf(480, 481, 482, 483, 484, 485)) assertTrue(TrafficRepository.httpMessageFa(code, "").contains("$code"))
+        assertTrue(TrafficRepository.httpMessageFa(400, "{\"code\":483}").contains("483"))
+        assertTrue(TrafficRepository.httpMessageFa(503, null).contains("503"))
+        assertTrue(TrafficRepository.errorMessageFa(java.net.UnknownHostException("x")).contains("api.neshan.org"))
+        assertTrue(TrafficRepository.errorMessageFa(java.net.SocketTimeoutException()).contains("timeout"))
+        assertEquals("پیام", TrafficRepository.errorMessageFa(IllegalStateException("پیام")))
+    }
 }

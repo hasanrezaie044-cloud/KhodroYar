@@ -72,11 +72,13 @@ fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository
     var renameRoute by remember { mutableStateOf<TrafficCorridor?>(null) }
     var confirmRestore by remember { mutableStateOf(false) }
     var mapOpen by rememberSaveable { mutableStateOf(false) }
+    var diagnosticsOpen by remember { mutableStateOf(false) }
     var newRouteOpen by rememberSaveable { mutableStateOf(false) }
 
     fun refresh() {
         if (routes.isEmpty()) return
-        val key = settings.neshanApiKey.trim()
+        // Read the store directly: right after «ذخیره کلید» the collected settings may not have recomposed yet.
+        val key = SettingsStore.get(context).current.neshanApiKey.trim()
         if (key.isBlank()) {
             error = "ابتدا کلید API نشان را وارد و ذخیره کنید"
             return
@@ -89,14 +91,20 @@ fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository
             loading = true
             error = null
             try {
-                statuses = traffic.fetch(key, routes).statuses
-                lastUpdated = java.text.SimpleDateFormat("HH:mm", java.util.Locale("fa")).format(java.util.Date())
+                // 6.4.1: each route on its own, and the real reason (key, quota, network…) instead of a generic line.
+                val results = traffic.fetchEach(key, routes)
+                val ok = results.mapNotNull { (id, r) -> r.getOrNull()?.let { id to it } }.toMap()
+                statuses = ok
+                val failures = results.values.mapNotNull { it.exceptionOrNull() }
+                if (ok.isNotEmpty()) lastUpdated = java.text.SimpleDateFormat("HH:mm", java.util.Locale("fa")).format(java.util.Date())
+                if (failures.isNotEmpty()) {
+                    val reason = TrafficRepository.errorMessageFa(failures.first())
+                    error = if (ok.isEmpty()) reason else "${failures.size} مسیر از ${results.size} بررسی نشد: $reason"
+                }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
-            } catch (e: NetworkBlockedException) {
-                error = e.reason.messageFa
-            } catch (_: Exception) {
-                error = "دریافت وضعیت معتبر مسیر انجام نشد؛ اینترنت و کلید نشان را بررسی کنید."
+            } catch (e: Exception) {
+                error = TrafficRepository.errorMessageFa(e)
             } finally {
                 loading = false
             }
@@ -138,6 +146,8 @@ fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository
                 })
                 DropdownMenuItem(text = { Text("مسیر جدید") }, leadingIcon = { Icon(Icons.Outlined.AddRoad, null) },
                     onClick = { moreMenu = false; newRouteOpen = true })
+                DropdownMenuItem(text = { Text("عیب‌یابی اتصال") }, leadingIcon = { Icon(Icons.Outlined.NetworkCheck, null) },
+                    modifier = Modifier.testTag("traffic-diagnostics-open"), onClick = { moreMenu = false; diagnosticsOpen = true })
                 DropdownMenuItem(text = { Text("بازگردانی مسیرهای پیش‌فرض") }, leadingIcon = { Icon(Icons.Outlined.RestartAlt, null) },
                     modifier = Modifier.testTag("traffic-restore-defaults"), onClick = { moreMenu = false; confirmRestore = true })
             }
@@ -197,19 +207,28 @@ fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Button(onClick = {
                             val store = SettingsStore.get(context)
+                            val problem = NeshanApiKey.problemFa(apiKeyDraft)
+                            val saved = problem == null && store.saveNeshanKey(apiKeyDraft)
                             keySavedMsg = when {
-                                NeshanApiKey.normalize(apiKeyDraft) == null -> "کلید معتبر نیست (بدون فاصله، حداقل ۸ نویسه)."
-                                store.saveNeshanKey(apiKeyDraft) -> "کلید رمزنگاری و ذخیره شد"
-                                else -> "ذخیرهٔ امن کلید ممکن نشد؛ کلید ذخیره نشد."
+                                problem != null -> problem
+                                !saved -> "ذخیرهٔ امن کلید ممکن نشد؛ کلید ذخیره نشد."
+                                NeshanApiKey.isWebMapKey(apiKeyDraft) -> "ذخیره شد، ولی این کلید «نقشه وب» (web.) است؛ ترافیک کلید نوع «سرویس» (service.) می‌خواهد."
+                                else -> "کلید رمزنگاری و ذخیره شد؛ مسیرها همین حالا با آن بررسی می‌شوند."
                             }
-                            apiKeyDraft = ""
+                            if (problem == null) apiKeyDraft = ""
                             TrafficCheckScheduler.sync(context)
+                            // Test the key right away so a wrong key shows its real reason now, not after 4 hours.
+                            if (saved) scope.launch {
+                                kotlinx.coroutines.delay(150)
+                                refresh()
+                            }
                         }, enabled = apiKeyDraft.isNotBlank(), modifier = Modifier.testTag("traffic-key-save")) { Text("ذخیره کلید") }
                         if (hasKey) OutlinedButton(onClick = {
                             val store = SettingsStore.get(context)
-                            keySavedMsg = if (store.clearNeshanKey()) "کلید حذف شد" else "حذف کلید انجام نشد"
+                            keySavedMsg = if (store.clearNeshanKey()) "کلید حذف شد؛ بررسی خودکار تا ذخیرهٔ کلید جدید متوقف است." else "حذف کلید انجام نشد"
                             statuses = emptyMap()
-                            if (settings.trafficNotifyEnabled) repository.updateSettings { it.copy(trafficNotifyEnabled = false) }
+                            // 6.4.1: the alert switch is kept; without a key the job is cancelled, and saving a new key
+                            // resumes it (it used to stay off silently after re-entering the key).
                             TrafficCheckScheduler.sync(context)
                         }, modifier = Modifier.testTag("traffic-key-clear")) { Text("حذف کلید") }
                     }
@@ -336,6 +355,11 @@ fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository
             },
             dismissButton = { TextButton(onClick = { deleteRoute = null }) { Text("انصراف") } },
         )
+    }
+
+    if (diagnosticsOpen) {
+        TrafficDiagnosticsDialog(routes = routes, apiKey = settings.neshanApiKey, notifyOn = settings.trafficNotifyEnabled,
+            onDismiss = { diagnosticsOpen = false })
     }
 
     if (newRouteOpen) {

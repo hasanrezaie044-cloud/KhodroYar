@@ -60,5 +60,36 @@ object CredentialMigration {
 /** Neshan Api-Key: previously plaintext in `car_manager_settings`; now Keystore-encrypted. */
 object NeshanApiKey {
     const val FILE = "khodroyar_neshan_credentials"
-    fun normalize(raw: String?): String? = raw?.trim()?.takeIf { it.length in 8..256 && it.none(Char::isWhitespace) }
+
+    /** Invisible characters copy/paste adds from Persian pages, Telegram or notes (bidi marks, zero-width, BOM). */
+    private val INVISIBLE = Regex("[\\u200B-\\u200F\\u202A-\\u202E\\u2060-\\u2069\\uFEFF\\u00AD]")
+
+    /** What the user pasted, without invisible characters, surrounding quotes and with Persian/Arabic digits as ASCII. */
+    fun clean(raw: String?): String = raw.orEmpty().replace(INVISIBLE, "").map { c ->
+        when (c) {
+            in '۰'..'۹' -> '0' + (c - '۰')
+            in '٠'..'٩' -> '0' + (c - '٠')
+            else -> c
+        }
+    }.joinToString("").trim().trim('"', '\'', '«', '»', '“', '”').trim()
+
+    /** A key the HTTP header can carry: 8–256 printable ASCII characters, no spaces. */
+    fun normalize(raw: String?): String? =
+        raw?.let(::clean)?.takeIf { it.length in 8..256 && it.all { c -> c.code in 33..126 } }
+
+    /** Neshan's «نقشه وب» keys start with `web.`; the traffic (Direction) API needs a «سرویس» key (`service.`). */
+    fun isWebMapKey(key: String): Boolean = clean(key).startsWith("web.", ignoreCase = true)
+
+    /** Why a pasted value cannot be saved, in Persian; null when it can. */
+    fun problemFa(raw: String): String? {
+        val c = clean(raw)
+        return when {
+            c.isEmpty() -> "کلید خالی است."
+            c.any(Char::isWhitespace) -> "کلید نباید فاصله داشته باشد؛ فقط خود کلید را کپی کنید."
+            c.any { it.code !in 33..126 } -> "کلید فقط حروف و اعداد انگلیسی دارد؛ نویسهٔ فارسی یا نامرئی در آن است."
+            c.length < 8 -> "کلید کوتاه است؛ کل کلید را کپی کنید."
+            c.length > 256 -> "متن طولانی است؛ فقط خود کلید را کپی کنید."
+            else -> null
+        }
+    }
 }

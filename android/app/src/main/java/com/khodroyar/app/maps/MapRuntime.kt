@@ -121,7 +121,10 @@ class MapRuntimeDownloadWorker(context: Context, params: WorkerParameters) : Cor
 }
 
 /** HTTPS GET through the single network gate, as the user-visible «نقشهٔ OpenStreetMap» service. */
-private object MapCdnSource : RuntimeSource {
+internal object MapCdnSource : RuntimeSource {
+    /** «عیب‌یابی اتصال»: HTTP status of one GET (headers only; the body is never read). */
+    fun probe(url: String): Int = open(url).use { it.status }
+
     override fun open(url: String): RuntimeResponse {
         val connection: HttpURLConnection = NetworkPolicy.open(url, explicit = NetService.OSM_MAP)
         var status: Int? = null

@@ -2,6 +2,7 @@ package com.khodroyar.app.security
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -51,5 +52,19 @@ class CredentialMigrationTest {
         assertNull(NeshanApiKey.normalize("short"))
         assertNull(NeshanApiKey.normalize("has space inside"))
         assertNull(NeshanApiKey.normalize(null))
+    }
+
+    /** 6.4.1: a key copied from a Persian page/Telegram carries invisible marks that Neshan rejects. */
+    @Test fun pastedInvisibleCharactersAndPersianDigitsAreCleaned() {
+        assertEquals("service.abc123", NeshanApiKey.normalize("\u200Fservice.abc123\u200E"))
+        assertEquals("service.abc123", NeshanApiKey.normalize("\uFEFF«service.abc\u200C123»"))
+        assertEquals("service.abc123", NeshanApiKey.normalize("\"service.abc۱۲۳\" "))
+        assertNull(NeshanApiKey.normalize("service.کلید123"))
+        assertNotNull(NeshanApiKey.problemFa("service.کلید123"))
+        assertNotNull(NeshanApiKey.problemFa("has space inside"))
+        assertNotNull(NeshanApiKey.problemFa("   "))
+        assertNull(NeshanApiKey.problemFa("\u200Eservice.abc123"))
+        assertTrue(NeshanApiKey.isWebMapKey("web.abcdef123"))
+        assertFalse(NeshanApiKey.isWebMapKey("service.abcdef123"))
     }
 }

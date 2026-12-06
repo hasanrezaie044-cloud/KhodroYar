@@ -259,7 +259,7 @@ class SettingsStore private constructor(context: Context) {
         autoBackupLastPlace = prefs.getString(K_AUTO_BACKUP_PLACE, "") ?: "",
         neshanApiKey = CredentialMigration.migrate(prefs.getString(K_NESHAN_API_KEY, null), neshanSecret) {
             prefs.edit().remove(K_NESHAN_API_KEY).commit()
-        },
+        }.let { stored -> NeshanApiKey.normalize(stored) ?: stored }, // 6.4.1: drop invisible pasted characters
         trafficNotifyEnabled = prefs.getBoolean(K_TRAFFIC_NOTIFY, false),
         trafficLastLevels = prefs.getString(K_TRAFFIC_LAST, "") ?: "",
     )
