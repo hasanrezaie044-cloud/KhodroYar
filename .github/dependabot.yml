@@ -1,0 +1,29 @@
+# Dependabot (free). It only opens pull requests; nothing is merged automatically.
+# The toolchain is pinned on purpose (JDK 25, Gradle 9.4.1, AGP 9.2.0, Kotlin 2.3.10),
+# so version-update PRs for those are ignored. Security alerts still show up under
+# Security → Dependabot once "Dependency graph" and "Dependabot alerts" are enabled.
+version: 2
+updates:
+  - package-ecosystem: gradle
+    directory: /android
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    labels: [dependencies]
+    ignore:
+      - dependency-name: com.android.application*
+      - dependency-name: com.android.tools.build*
+      - dependency-name: org.jetbrains.kotlin*
+      - dependency-name: "*"
+        update-types: [version-update:semver-major]
+    groups:
+      androidx:
+        patterns: ['androidx.*']
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+    labels: [dependencies]

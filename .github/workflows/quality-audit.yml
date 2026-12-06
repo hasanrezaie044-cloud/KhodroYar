@@ -1,0 +1,158 @@
+# Optional quality audit (6.1.0). Free tools only: Android Lint, Gitleaks and a few
+# lightweight repository checks. Every job is continue-on-error and this workflow is
+# independent of android-release.yml, so a finding can never block a signed release.
+# Nothing here edits, deletes or rewrites code; results are reports/artifacts only.
+name: Quality audit (optional)
+
+on:
+  push:
+    branches: [main, arena/c66aaad2-khodroyar-v4-1-0-jdk25-phase1]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-audit-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  JAVA_VERSION: '25'
+  ANDROID_COMPILE_SDK: '36'
+  ANDROID_BUILD_TOOLS: '36.0.0'
+
+jobs:
+  lint:
+    name: Android Lint (report only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-37.1 platforms;android-${{ env.ANDROID_COMPILE_SDK }} build-tools;${{ env.ANDROID_BUILD_TOOLS }} platform-tools'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.4.1'
+          cache-read-only: true
+      - name: Ensure Gradle wrapper jar exists
+        working-directory: android
+        run: |
+          if [ ! -f gradle/wrapper/gradle-wrapper.jar ]; then
+            gradle wrapper --gradle-version 9.4.1 --distribution-type bin
+          fi
+      - name: Generate approved artwork (needed to build)
+        run: |
+          python3 -m pip install --disable-pip-version-check --quiet 'Pillow==12.0.0'
+          python3 tools/prepare-khodroyar-brand-assets.py
+      - name: Lint (debug variant, no signing)
+        working-directory: android
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:lintDebug --continue --stacktrace || echo "::warning title=Android Lint::Lint did not finish cleanly; see the uploaded report."
+      - name: Summarise findings
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import glob, os, xml.etree.ElementTree as ET
+          files = glob.glob('android/app/build/reports/lint-results*.xml')
+          counts, top = {}, []
+          for f in files:
+              for issue in ET.parse(f).getroot().iter('issue'):
+                  sev = issue.get('severity', '?')
+                  counts[sev] = counts.get(sev, 0) + 1
+                  if sev in ('Fatal', 'Error') and len(top) < 30:
+                      loc = issue.find('location')
+                      where = f"{loc.get('file','?')}:{loc.get('line','?')}" if loc is not None else '?'
+                      top.append(f"| {sev} | {issue.get('id')} | `{where.split('/android/')[-1]}` | {issue.get('message','')[:140]} |")
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
+              out.write('## Android Lint\n\n')
+              out.write('No lint XML report found.\n' if not files else ', '.join(f'{k}: {v}' for k, v in sorted(counts.items())) + '\n\n')
+              if top:
+                  out.write('| Severity | Id | Location | Message |\n|---|---|---|---|\n' + '\n'.join(top) + '\n')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-lint-report
+          path: |
+            android/app/build/reports/lint-results*.html
+            android/app/build/reports/lint-results*.xml
+            android/app/build/reports/lint-results*.sarif
+          if-no-files-found: ignore
+          retention-days: 14
+
+  gitleaks:
+    name: Gitleaks secret scan (report only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Scan full history (findings are redacted)
+        run: |
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 \
+            detect --source /repo --redact --no-banner --exit-code 0 \
+            --report-format json --report-path /repo/gitleaks-report.json
+          python3 - <<'PY'
+          import json, os
+          findings = json.load(open('gitleaks-report.json')) if os.path.exists('gitleaks-report.json') else []
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
+              out.write(f'## Gitleaks\n\n{len(findings)} potential secret(s) found (values redacted).\n\n')
+              if findings:
+                  out.write('| Rule | File:line | Commit |\n|---|---|---|\n')
+                  for f in findings[:50]:
+                      out.write(f"| {f.get('RuleID')} | `{f.get('File')}:{f.get('StartLine')}` | {str(f.get('Commit'))[:9]} |\n")
+          for f in findings[:50]:
+              print(f"::warning file={f.get('File')},line={f.get('StartLine')},title=Gitleaks {f.get('RuleID')}::Potential secret (redacted) in commit {str(f.get('Commit'))[:9]}")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gitleaks-report
+          path: gitleaks-report.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  lightweight:
+    name: Lightweight repository checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Conflict markers, whitespace errors, large or sensitive files
+        run: |
+          status=0
+          if git grep -nE '^(<<<<<<<|>>>>>>>)( |$)' -- . ':!*.md'; then
+            echo "::warning title=Conflict markers::Unresolved merge markers found"; status=1
+          fi
+          git diff --check "$(git hash-object -t tree /dev/null)" HEAD -- '*.kt' '*.kts' '*.gradle' '*.yml' '*.xml' > whitespace.txt || true
+          if [ -s whitespace.txt ]; then
+            echo "::warning title=Whitespace::$(grep -c '' whitespace.txt) whitespace issue line(s); see the job log"; head -50 whitespace.txt
+          fi
+          git ls-files -z | xargs -0 -I{} sh -c 'f="{}"; [ -f "$f" ] && s=$(stat -c%s "$f") && [ "$s" -gt 5242880 ] && echo "::warning file=$f,title=Large file::$((s/1048576)) MB tracked in Git"' || true
+          if git ls-files | grep -Ei '\.(jks|keystore|p12|pem|env)$|google-services\.json$|local\.properties$'; then
+            echo "::warning title=Sensitive file type::A keystore/env/local file is tracked; check it is intentional"; status=1
+          fi
+          exit $status
+      - name: Workflow YAML parses
+        run: |
+          python3 - <<'PY'
+          import glob, sys, yaml
+          bad = 0
+          for f in glob.glob('.github/**/*.yml', recursive=True):
+              try:
+                  yaml.safe_load(open(f))
+              except Exception as e:
+                  bad += 1; print(f'::warning file={f},title=YAML::{e}')
+          sys.exit(1 if bad else 0)
+          PY

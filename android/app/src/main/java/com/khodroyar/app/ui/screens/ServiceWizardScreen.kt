@@ -104,7 +104,8 @@ class OnePageSeed(val draft: ServiceEntity?, val manualType: ServiceType?)
 
 private data class RouteOption(val origin: String, val destination: String, val km: Double, val tolls: Int, val lastLabel: String?, val count: Int)
 
-private val WizardTypes = listOf(
+/** Service type → icon and tone; shared by the wizard and the 6.1.0 Reports rows. */
+internal val WizardTypes = listOf(
     Triple(ServiceType.MISSION, Icons.Outlined.Work, Tone.WARNING),
     Triple(ServiceType.FIXED, Icons.Outlined.Route, Tone.PRIMARY),
     Triple(ServiceType.NIGHT, Icons.Outlined.DarkMode, Tone.SECONDARY),

@@ -1,0 +1,74 @@
+# MobSF static scan of the latest signed release APK — weekly or manual only, never on push.
+# Free GPL Docker image, no account. Report-only (continue-on-error); it cannot block a release.
+name: MobSF scan (weekly/manual)
+
+on:
+  schedule:
+    - cron: '41 4 * * 1'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag whose APK to scan (empty = latest release)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  mobsf:
+    name: MobSF static analysis
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    continue-on-error: true
+    services:
+      mobsf:
+        image: opensecurity/mobile-security-framework-mobsf:latest
+        ports: ['8000:8000']
+        env:
+          MOBSF_DISABLE_AUTHENTICATION: '1'
+          MOBSF_API_KEY: khodroyar-ci-local-only
+    steps:
+      - name: Download the release APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          mkdir apk
+          if ! gh release download ${TAG:+"$TAG"} -R "$GITHUB_REPOSITORY" -p '*.apk' -D apk; then
+            echo "::warning title=MobSF::No release APK available to scan"; exit 0
+          fi
+          ls -la apk
+      - name: Wait for MobSF
+        run: |
+          for i in $(seq 1 60); do curl -sf http://localhost:8000/api/v1/scans -H 'Authorization: khodroyar-ci-local-only' >/dev/null && exit 0; sleep 5; done
+          echo "::warning title=MobSF::Server did not start"; exit 1
+      - name: Upload, scan and fetch reports
+        run: |
+          set -e
+          APK=$(ls apk/*.apk 2>/dev/null | head -1)
+          [ -n "$APK" ] || exit 0
+          AUTH='Authorization: khodroyar-ci-local-only'
+          HASH=$(curl -sf -H "$AUTH" -F "file=@$APK" http://localhost:8000/api/v1/upload | python3 -c 'import json,sys; print(json.load(sys.stdin)["hash"])')
+          curl -sf -H "$AUTH" -d "hash=$HASH" http://localhost:8000/api/v1/scan > /dev/null
+          curl -sf -H "$AUTH" -d "hash=$HASH" http://localhost:8000/api/v1/report_json -o mobsf-report.json
+          curl -sf -H "$AUTH" -d "hash=$HASH" http://localhost:8000/api/v1/download_pdf -o mobsf-report.pdf || true
+          python3 - <<'PY'
+          import json, os
+          r = json.load(open('mobsf-report.json'))
+          out = open(os.environ['GITHUB_STEP_SUMMARY'], 'a')
+          out.write(f"## MobSF\n\nApp: {r.get('app_name')} {r.get('version_name')} ({r.get('version_code')})\n\n")
+          # Only MobSF's own fields are shown; no score is invented or reinterpreted here.
+          ma = r.get('manifest_analysis') or {}
+          for f in (ma.get('manifest_findings') or [])[:30]:
+              out.write(f"- **{f.get('severity')}** {f.get('title')}\n")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mobsf-report
+          path: |
+            mobsf-report.json
+            mobsf-report.pdf
+          if-no-files-found: ignore
+          retention-days: 30

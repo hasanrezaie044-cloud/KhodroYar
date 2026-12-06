@@ -108,6 +108,8 @@ fun CarManagerRoot(
     var reportSubtitle by remember { mutableStateOf("") }
     var reportShare by remember { mutableIntStateOf(0) }
     var reportFilter by remember { mutableIntStateOf(0) }
+    // 6.1.0: filters and the open type detail (R2) survive opening a record from the report.
+    val reportState = rememberReportUiState()
     var historyMonth by remember { mutableIntStateOf(0) }
     var assistantSheet by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(destination) { if (destination != AppDestination.SETTINGS) settingsPage = null }
@@ -269,7 +271,9 @@ fun CarManagerRoot(
                     val onTab = overlay == null && tool == null && !companyReportOpen && !agentReturn
                     // The service form (tab and overlays) draws its own approved 1a header: ✕, title, ⋮.
                     val formOwnsHeader = (onTab && destination == AppDestination.SERVICES) ||
-                        overlay is Overlay.EditService || overlay is Overlay.NewServiceOn
+                        overlay is Overlay.EditService || overlay is Overlay.NewServiceOn ||
+                        // The report type detail (R2) draws its own header: back, title, share.
+                        (onTab && destination == AppDestination.REPORTS && reportState.detail != null)
                     val avatar = settings.userFirstName.trim().firstOrNull()?.toString() ?: ""
                     when {
                         assistantOpen -> Unit
@@ -472,7 +476,7 @@ fun CarManagerRoot(
                                 monthRequests = historyMonth,
                             )
                             AppDestination.REPORTS -> ReportsScreen(repository, onOpenService = { overlay = Overlay.EditService(it) }, onWorkReport = { companyReportOpen = true },
-                                onHeader = { reportSubtitle = it }, shareRequests = reportShare, filterRequests = reportFilter)
+                                onHeader = { reportSubtitle = it }, shareRequests = reportShare, filterRequests = reportFilter, state = reportState)
                             AppDestination.SETTINGS -> SettingsScreen(repository, settings, onToggleTheme,
                                 page = settingsPage, onPage = { settingsPage = it },
                                 onOpenTool = { tool = it },
@@ -521,6 +525,7 @@ fun CarManagerRoot(
                 companyReportOpen -> companyReportOpen = false
                 destination == AppDestination.SETTINGS && settingsPage != null -> settingsPage = null
                 destination == AppDestination.SETTINGS -> destination = AppDestination.TOOLS
+                destination == AppDestination.REPORTS && reportState.detail != null -> reportState.detail = null
                 destination != AppDestination.HOME -> destination = AppDestination.HOME
                 else -> showExitDialog = true
             }

@@ -186,6 +186,28 @@ object ReportExport {
         ),
     )
 
+    /**
+     * The document's notes as short lines for the PDF «توضیحات» table (its cells are single-line):
+     * split into sentences, de-duplicated, then wrapped at word boundaries.
+     */
+    fun noteLines(doc: ExportDocument, maxChars: Int = 90): List<String> =
+        doc.tables.mapNotNull { it.note }
+            .flatMap { it.split(Regex("(?<=[.؛])\\s+")) }
+            .map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+            .flatMap { wrap(it, maxChars) }
+
+    fun wrap(text: String, maxChars: Int): List<String> {
+        val lines = mutableListOf<String>()
+        val line = StringBuilder()
+        for (word in text.split(' ').filter { it.isNotEmpty() }) {
+            if (line.isNotEmpty() && line.length + 1 + word.length > maxChars) { lines += line.toString(); line.clear() }
+            if (line.isNotEmpty()) line.append(' ')
+            line.append(word)
+        }
+        if (line.isNotEmpty()) lines += line.toString()
+        return lines
+    }
+
     /* ------------------------------------------------------------------ output */
 
     /** Thousands-grouped integer (Latin digits, like the existing PDF). */

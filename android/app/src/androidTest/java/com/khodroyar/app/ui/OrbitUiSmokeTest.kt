@@ -469,6 +469,8 @@ class OrbitUiSmokeTest {
         // 6.1.0: hours are manual only — start/end never fill or change them.
         compose.onNodeWithTag("wizard-hours").assert(editableText(""))
         compose.onNodeWithTag("wizard-hours").performTextInput("7.5")
+        // Done closes the keyboard so the later steps are laid out without the IME.
+        compose.onNodeWithTag("wizard-hours").performImeAction()
         compose.onNodeWithContentDescription("افزایش پایان").performClick()
         compose.onNodeWithContentDescription("ساعت پایان: 17:15").assertExists()
         compose.onNodeWithTag("wizard-hours").assert(editableText("7.5"))
@@ -484,6 +486,7 @@ class OrbitUiSmokeTest {
         shot("r5-wizard-2")
         compose.onNodeWithTag("wizard-next").performClick()
         compose.onNodeWithText("جزئیات و تأیید").assertIsDisplayed()
+        compose.onNodeWithTag("service-form-list").performScrollToNode(hasTestTag("wizard-mission"))
         compose.onNodeWithTag("wizard-mission").assertIsDisplayed()
         compose.onAllNodesWithText("حذف این سرویس").assertCountEquals(0)
         shot("r5-wizard-3")
@@ -546,6 +549,46 @@ class OrbitUiSmokeTest {
         compose.onNodeWithTag("nav-HOME").assertIsSelected()
         compose.onNodeWithTag("nav-REPORTS").assertIsNotSelected()
         compose.onAllNodesWithText("آموزش", substring = true).assertCountEquals(0)
+    }
+
+    /** 6.1.0 Reports: by-type rows from the database, the type detail (R2), income/expense views and the export sheet (R5). */
+    @Test fun reportsShowTypesDetailIncomeExpenseAndExportSheet() {
+        render { CarManagerRoot(repository) }
+        compose.onNodeWithTag("nav-REPORTS").performClick()
+        val list = compose.onNodeWithTag("report-list")
+        compose.onNodeWithTag("report-section-services").assertIsSelected()
+        compose.onNodeWithTag("report-type-filter-night").assertExists()
+        // This month's fixture service: night, 3.5 manual hours, 80 km.
+        list.performScrollToNode(hasTestTag("report-type-row-night"))
+        compose.onNode(hasTestTag("report-type-row-night") and hasText("3.5 ساعت", substring = true)).assertIsDisplayed()
+        shot("r6-reports-types")
+        compose.onNodeWithTag("report-type-row-night").performClick()
+        compose.onNodeWithTag("report-detail").assertIsDisplayed()
+        compose.onNodeWithText("سرویس‌های شب").assertIsDisplayed()
+        compose.onNode(hasTestTag("report-detail-total") and hasText("3.5 ساعت", substring = true)).assertExists()
+        compose.onNodeWithTag("report-detail-pdf").assertExists()
+        shot("r6-reports-type-detail")
+        compose.onNodeWithTag("report-detail-back").performClick()
+        compose.onNodeWithTag("report-list").assertIsDisplayed()
+
+        compose.onNodeWithTag("report-section-income").performClick()
+        compose.onNodeWithTag("report-income-hero").assertIsDisplayed()
+        compose.onNodeWithText("بر اساس منبع و نوع سرویس").assertExists()
+        shot("r6-reports-income")
+
+        compose.onNodeWithTag("report-section-expense").performClick()
+        compose.onNodeWithTag("report-expense-hero").assertIsDisplayed()
+        compose.onNodeWithTag("report-list").performScrollToNode(hasTestTag("report-expense-fuel"))
+        compose.onNode(hasTestTag("report-expense-fuel") and hasText("420,000", substring = true)).assertIsDisplayed()
+        shot("r6-reports-expense")
+
+        compose.onNodeWithTag("toolbar-report-share").performClick()
+        compose.onNodeWithTag("report-export-sheet").assertIsDisplayed()
+        compose.onNodeWithTag("report-export-kind").assertExists()
+        compose.onNode(hasTestTag("report-export-summary") and hasText("رکورد هزینه", substring = true)).assertExists()
+        shot("r6-reports-export-sheet")
+        compose.onNodeWithTag("report-export-close").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("report-export-sheet").fetchSemanticsNodes().isEmpty() }
     }
 
     @Test fun imeAndNavigationKeepServiceActionsVisibleAtSamsungSizedLargeText() {

@@ -1,0 +1,72 @@
+# CodeQL (free for public repositories). Kotlin needs a real build, so the java-kotlin
+# job compiles the debug app (no signing). Results appear under Security → Code scanning.
+# continue-on-error: an analysis problem never blocks a release; nothing is auto-fixed.
+name: CodeQL (optional)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '23 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: CodeQL ${{ matrix.language }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    continue-on-error: true
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: java-kotlin
+            build-mode: manual
+          - language: actions
+            build-mode: none
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        if: matrix.language == 'java-kotlin'
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: android-actions/setup-android@v3
+        if: matrix.language == 'java-kotlin'
+        with:
+          packages: 'platforms;android-37.1 platforms;android-36 build-tools;36.0.0 platform-tools'
+      - uses: gradle/actions/setup-gradle@v4
+        if: matrix.language == 'java-kotlin'
+        with:
+          gradle-version: '9.4.1'
+          cache-read-only: true
+      - uses: github/codeql-action/init@v3
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+          queries: security-extended
+      - name: Build for analysis (debug, unsigned)
+        if: matrix.language == 'java-kotlin'
+        run: |
+          python3 -m pip install --disable-pip-version-check --quiet 'Pillow==12.0.0'
+          python3 tools/prepare-khodroyar-brand-assets.py
+          cd android
+          if [ ! -f gradle/wrapper/gradle-wrapper.jar ]; then gradle wrapper --gradle-version 9.4.1 --distribution-type bin; fi
+          chmod +x ./gradlew
+          ./gradlew :app:compileDebugKotlin --no-build-cache --no-configuration-cache --stacktrace
+      - uses: github/codeql-action/analyze@v3
+        with:
+          category: /language:${{ matrix.language }}

@@ -120,4 +120,17 @@ class ReportExportXlsxTest {
         val book = export(ReportKind.SERVICES, details = false)
         assertEquals(listOf("مشخصات", "خلاصه سرویس‌ها"), book.keys.toList())
     }
+
+    @Test fun pdfNotesAreSplitDeduplicatedAndWrapped() {
+        val s = ReportBuilder.services(services, range, null, tollRate)
+        val e = ReportBuilder.expenses(purchases, fuels, maintenance, loans, installments, services, range, null, tollRate)
+        val doc = ReportExport.build(ReportKind.FULL, s, ReportBuilder.income(services, incomes, range, null, tollRate), e, false, "همه")
+        val lines = ReportExport.noteLines(doc, 60)
+        assertTrue(lines.isNotEmpty())
+        assertTrue(lines.all { it.length <= 60 })
+        assertEquals(lines.size, lines.toSet().size)
+        // Every word of every note survives the wrapping.
+        val words = doc.tables.mapNotNull { it.note }.flatMap { it.split(' ') }.filter { it.isNotBlank() }.toSet()
+        assertEquals(words, lines.flatMap { it.split(' ') }.toSet())
+    }
 }
