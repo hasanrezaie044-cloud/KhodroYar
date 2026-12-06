@@ -13,8 +13,6 @@ import androidx.work.workDataOf
 import com.khodroyar.app.core.net.NetService
 import com.khodroyar.app.core.net.NetworkBlockedException
 import com.khodroyar.app.core.net.NetworkPolicy
-import com.khodroyar.app.security.KeystoreSecretSlot
-import com.khodroyar.app.security.NeshanMapKey
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -29,14 +27,13 @@ sealed interface MapDownloadState {
 }
 
 /**
- * Android side of the optional map component: the one-time download job, its progress/cancel, the separate
- * «نقشه وب» key, and a small non-secret preference used by backup («mapRuntime.wanted»).
+ * Android side of the optional free map: the one-time download job, its progress/cancel, and a small non-secret
+ * preference used by backup («mapRuntime.wanted»). No key or account is involved anywhere.
  */
 class MapRuntime private constructor(context: Context) {
     private val app = context.applicationContext
     val installer = MapRuntimeInstaller(File(app.filesDir, "map-runtime"))
     private val prefs = app.getSharedPreferences("khodroyar_map_runtime", Context.MODE_PRIVATE)
-    private val keySlot = KeystoreSecretSlot(app, NeshanMapKey.FILE)
 
     fun installed(): Boolean = installer.installed()
 
@@ -44,11 +41,6 @@ class MapRuntime private constructor(context: Context) {
     var wanted: Boolean
         get() = prefs.getBoolean(K_WANTED, false)
         set(value) { prefs.edit().putBoolean(K_WANTED, value).apply() }
-
-    fun mapKey(): String? = keySlot.get()
-    fun hasMapKey(): Boolean = !keySlot.get().isNullOrBlank()
-    fun saveMapKey(raw: String): Boolean = NeshanMapKey.normalize(raw)?.let { keySlot.put(it) } == true
-    fun clearMapKey(): Boolean = keySlot.remove()
 
     /** Starts (or keeps) the single download job. Only called from the consent sheet's «دانلود». */
     fun startDownload() {
@@ -72,7 +64,7 @@ class MapRuntime private constructor(context: Context) {
         }
     }
 
-    /** «حذف نقشه»: removes the kit (the screen also clears the WebView cache); routes, alerts and both keys stay. */
+    /** «حذف نقشه»: removes the kit (the screen also clears the WebView cache); routes, alerts and the Neshan key stay. */
     fun remove(): Boolean {
         cancelDownload()
         val removed = installer.remove()
@@ -101,10 +93,10 @@ class MapRuntime private constructor(context: Context) {
 class MapRuntimeDownloadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val runtime = MapRuntime.get(applicationContext)
-        if (!NetworkPolicy.allows(NetService.NESHAN_MAP)) return failure(MapRuntime.ERROR_BLOCKED)
+        if (!NetworkPolicy.allows(NetService.OSM_MAP)) return failure(MapRuntime.ERROR_BLOCKED)
         var lastReported = -1L
         return try {
-            val result = runtime.installer.install(NeshanCdnSource) { done, total ->
+            val result = runtime.installer.install(MapCdnSource) { done, total ->
                 // ~10 progress updates per MB at most.
                 if (done - lastReported >= 96 * 1024 || done == total) {
                     lastReported = done
@@ -128,15 +120,16 @@ class MapRuntimeDownloadWorker(context: Context, params: WorkerParameters) : Cor
     private fun failure(reason: String) = Result.failure(workDataOf(MapRuntime.KEY_ERROR to reason))
 }
 
-/** HTTPS GET through the single network gate, as the user-visible «نشان · نقشهٔ ترافیک» service. */
-private object NeshanCdnSource : RuntimeSource {
+/** HTTPS GET through the single network gate, as the user-visible «نقشهٔ OpenStreetMap» service. */
+private object MapCdnSource : RuntimeSource {
     override fun open(url: String): RuntimeResponse {
-        val connection: HttpURLConnection = NetworkPolicy.open(url, explicit = NetService.NESHAN_MAP)
+        val connection: HttpURLConnection = NetworkPolicy.open(url, explicit = NetService.OSM_MAP)
         var status: Int? = null
         try {
             connection.connectTimeout = 15_000
             connection.readTimeout = 30_000
             connection.requestMethod = "GET"
+            connection.setRequestProperty("User-Agent", MapWebViews.APP_AGENT)
             val code = connection.responseCode
             status = code
             val input = if (code == 200) connection.inputStream else null

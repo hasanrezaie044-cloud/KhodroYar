@@ -41,7 +41,7 @@ private fun configured(context: Context, service: NetService, settings: AppSetti
         NetService.FASTOCR -> FastOcrApiKeyStore(context).key() != null
         NetService.NESHAN -> settings.neshanApiKey.isNotBlank()
         NetService.NESHAN_BACKGROUND -> settings.neshanApiKey.isNotBlank()
-        NetService.NESHAN_MAP -> com.khodroyar.app.maps.MapRuntime.get(context).installed()
+        NetService.OSM_MAP -> com.khodroyar.app.maps.MapRuntime.get(context).installed()
     }
 }.getOrDefault(false)
 
@@ -107,7 +107,7 @@ private fun NetworkPrivacyHeader() {
 private fun NetService.icon(): Pair<ImageVector, Tone> = when (this) {
     NetService.NESHAN -> Icons.Outlined.Traffic to Tone.POSITIVE
     NetService.NESHAN_BACKGROUND -> Icons.Outlined.NotificationsActive to Tone.POSITIVE
-    NetService.NESHAN_MAP -> Icons.Outlined.Map to Tone.POSITIVE
+    NetService.OSM_MAP -> Icons.Outlined.Map to Tone.POSITIVE
     NetService.GROQ -> Icons.Outlined.AutoAwesome to Tone.PRIMARY
     NetService.OPENROUTER -> Icons.Outlined.Hub to Tone.SECONDARY
     NetService.OPENROUTER_MODEL_REFRESH -> Icons.Outlined.Sync to Tone.SECONDARY

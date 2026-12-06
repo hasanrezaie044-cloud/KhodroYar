@@ -228,14 +228,14 @@ jobs:
           test -f "app/build/outputs/apk/release/app-release.apk"
           test -s "app/build/outputs/apk/release/app-release.apk"
 
-      - name: Enforce online-only APK size budget (6.3.0)
+      - name: Enforce online-only APK size budget (6.4.0)
         run: |
           APK="android/app/build/outputs/apk/release/app-release.apk"
           BYTES=$(stat -c %s "$APK")
           # 6.2.0 baseline 4,956,241 B + at most ~150 KB for the WebView map page and route management.
-          # The Neshan web kit itself is NOT in the APK; it is downloaded only after consent and SHA-256 pinned.
+          # The map library (MapLibre) is NOT in the APK; it is downloaded only after consent and SHA-256 pinned.
           LIMIT=5109841
-          test "$BYTES" -le "$LIMIT" || { echo "APK $BYTES B exceeds the 6.3.0 budget of $LIMIT B"; exit 1; }
+          test "$BYTES" -le "$LIMIT" || { echo "APK $BYTES B exceeds the 6.4.0 budget of $LIMIT B"; exit 1; }
           test "$BYTES" -lt 30000000 || { echo "APK exceeds the 30 MB online-only budget"; exit 1; }
           echo "::notice title=Signed APK size::$BYTES bytes; limit $LIMIT bytes (6.2.0 baseline 4956241)"
 

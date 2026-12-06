@@ -72,6 +72,7 @@ fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository
     var renameRoute by remember { mutableStateOf<TrafficCorridor?>(null) }
     var confirmRestore by remember { mutableStateOf(false) }
     var mapOpen by rememberSaveable { mutableStateOf(false) }
+    var newRouteOpen by rememberSaveable { mutableStateOf(false) }
 
     fun refresh() {
         if (routes.isEmpty()) return
@@ -107,25 +108,25 @@ fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository
 
     if (mapOpen) {
         androidx.activity.compose.BackHandler { mapOpen = false }
-        ToolHeader(subtitle = "جزء اختیاری  |  نقشهٔ وب نشان")
-        TrafficMapPage(onBack = { mapOpen = false })
+        ToolHeader(subtitle = "رایگان  |  OpenStreetMap")
+        // Colour = this session's result, else the last stored level (background check), else grey.
+        val stored = remember(settings.trafficLastLevels) { com.khodroyar.app.traffic.TrafficLevels.parse(settings.trafficLastLevels) }
+        val mapRoutes = routes.map { c ->
+            com.khodroyar.app.maps.MapRoute(c.id, TrafficRoutes.split(c.title).first, c.originLat, c.originLng, c.destLat, c.destLng,
+                statuses[c.id]?.level?.name ?: stored[c.id])
+        }
+        TrafficMapPage(routes = mapRoutes, onBack = { mapOpen = false })
         return
     }
 
     val hasKey = settings.neshanApiKey.isNotBlank()
     var keyPanel by remember { mutableStateOf(!hasKey) }
     var moreMenu by remember { mutableStateOf(false) }
-    val soon = tr("به‌زودی", "Coming soon")
     val toast = LocalToast.current
-    // Only when the route still exists (it may have been deleted).
-    val zobahan = routes.firstOrNull { it.id == "zobahan" }
-    val openZobahan = {
-        val c = zobahan
-        if (c != null) runCatching {
-            context.startActivity(Intent(Intent.ACTION_VIEW,
-                Uri.parse("https://neshan.org/maps/routing/car/origin/${c.originLat},${c.originLng}/destination/${c.destLat},${c.destLng}")))
-        }
-        Unit
+    /** Live traffic for one route in the Neshan app (or neshan.org): no key, no request from this app. */
+    val openInNeshan = { c: TrafficCorridor ->
+        val ok = runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(TrafficRoutes.neshanLink(c)))) }.isSuccess
+        if (!ok) toast.show("برنامه یا مرورگری برای باز کردن نشان پیدا نشد")
     }
     ToolHeader(subtitle = if (routeList == null) "داده از نشان" else "${routes.size} مسیر  |  داده از نشان") {
         Box {
@@ -135,7 +136,8 @@ fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository
                     moreMenu = false
                     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://platform.neshan.org/"))) }
                 })
-                if (zobahan != null) DropdownMenuItem(text = { Text("باز کردن مسیر ذوب‌آهن در نشان") }, onClick = { moreMenu = false; openZobahan() })
+                DropdownMenuItem(text = { Text("مسیر جدید") }, leadingIcon = { Icon(Icons.Outlined.AddRoad, null) },
+                    onClick = { moreMenu = false; newRouteOpen = true })
                 DropdownMenuItem(text = { Text("بازگردانی مسیرهای پیش‌فرض") }, leadingIcon = { Icon(Icons.Outlined.RestartAlt, null) },
                     modifier = Modifier.testTag("traffic-restore-defaults"), onClick = { moreMenu = false; confirmRestore = true })
             }
@@ -266,7 +268,7 @@ fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository
 
         /* ------------------------------------------------------------------- route cards */
         if (routeList != null && routes.isEmpty()) {
-            EmptyRoutesCard(onNew = { toast.show(soon) }, onRestore = { confirmRestore = true })
+            EmptyRoutesCard(onNew = { newRouteOpen = true }, onRestore = { confirmRestore = true })
         }
         routes.forEach { c ->
             Box(Modifier.testTag("traffic-route-${c.id}")) {
@@ -279,6 +281,8 @@ fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository
                                 Icon(Icons.Outlined.MoreVert, tr("گزینه‌های مسیر", "Route options"), Modifier.size(20.dp))
                             }
                             DropdownMenu(expanded = menuFor == c.id, onDismissRequest = { menuFor = null }) {
+                                DropdownMenuItem(text = { Text("دیدن ترافیک در نشان") }, leadingIcon = { Icon(Icons.Outlined.Traffic, null) },
+                                    modifier = Modifier.testTag("traffic-route-neshan-${c.id}"), onClick = { menuFor = null; openInNeshan(c) })
                                 DropdownMenuItem(text = { Text("تغییر نام") }, leadingIcon = { Icon(Icons.Outlined.Edit, null) },
                                     modifier = Modifier.testTag("traffic-route-rename-${c.id}"), onClick = { menuFor = null; renameRoute = c })
                                 DropdownMenuItem(text = { Text("حذف این مسیر", color = MaterialTheme.colorScheme.error) },
@@ -294,7 +298,7 @@ fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository
         Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
             Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Icon(Icons.Outlined.Shield, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
-                Text("فقط با «به‌روزرسانی» یا «بررسی» (و بررسی خودکار هر ۴ ساعت، اگر اعلان را روشن کنید) مختصات ثابت ابتدا و انتهای مسیرهای همین فهرست به api.neshan.org ارسال می‌شود. موقعیت و GPS شما هرگز خوانده یا ارسال نمی‌شود.",
+                Text("فقط با «به‌روزرسانی» یا «بررسی» (و بررسی خودکار هر ۴ ساعت، اگر اعلان را روشن کنید) مختصات ثابت ابتدا و انتهای مسیرهای همین فهرست به api.neshan.org ارسال می‌شود. موقعیت و GPS شما هرگز خوانده یا ارسال نمی‌شود. «دیدن ترافیک در نشان» فقط برنامهٔ نشان را با همان دو نقطه باز می‌کند.",
                     modifier = Modifier.weight(1f).testTag("traffic-privacy-note"), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -303,7 +307,7 @@ fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp))
     }
         RoundFab(tr("مسیر جدید", "New route"), Modifier.align(Alignment.BottomEnd).padding(16.dp).testTag("traffic-new-route"),
-            icon = Icons.Outlined.AddRoad) { toast.show(soon) }
+            icon = Icons.Outlined.AddRoad) { newRouteOpen = true }
     }
 
     deleteRoute?.let { route ->
@@ -331,6 +335,24 @@ fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository
                     shape = FieldShape, modifier = Modifier.testTag("traffic-delete-yes")) { Text("حذف") }
             },
             dismissButton = { TextButton(onClick = { deleteRoute = null }) { Text("انصراف") } },
+        )
+    }
+
+    if (newRouteOpen) {
+        NewRouteDialog(
+            onDismiss = { newRouteOpen = false },
+            onSave = { name, direction, origin, destination, minutes ->
+                when (val r = repository.addTrafficRoute(name, direction, origin, destination, minutes)) {
+                    is TrafficRoutes.NewRoute.Ok -> {
+                        newRouteOpen = false
+                        toast.show("«${TrafficRoutes.split(r.entity.title).first}» اضافه شد")
+                        null
+                    }
+                    is TrafficRoutes.NewRoute.Invalid -> r.messageFa
+                }
+            },
+            onPreview = { o, d -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW,
+                Uri.parse(TrafficRoutes.neshanLink(o.first, o.second, d.first, d.second)))) } },
         )
     }
 
@@ -377,6 +399,105 @@ fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository
                 }, shape = FieldShape, modifier = Modifier.testTag("traffic-restore-yes")) { Text("بازگردانی") }
             },
             dismissButton = { TextButton(onClick = { confirmRestore = false }) { Text("انصراف") } },
+        )
+    }
+}
+
+/**
+ * «مسیر جدید»: name, optional direction, the two fixed ends (typed, pasted from Neshan/Google/OSM, or tapped on the
+ * free map when it is installed) and an optional normal travel time. [onSave] returns null on success or the
+ * validation message. Nothing leaves the device here; «پیش‌نمایش در نشان» only opens the Neshan app.
+ */
+@Composable
+private fun NewRouteDialog(onDismiss: () -> Unit, onSave: suspend (String, String, String, String, String) -> String?,
+    onPreview: (Pair<Double, Double>, Pair<Double, Double>) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var name by rememberSaveable { mutableStateOf("") }
+    var direction by rememberSaveable { mutableStateOf("") }
+    var origin by rememberSaveable { mutableStateOf("") }
+    var destination by rememberSaveable { mutableStateOf("") }
+    var minutes by rememberSaveable { mutableStateOf("") }
+    var message by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf<String?>(null) } // "o" | "d"
+    val mapUsable = rememberMapUsable()
+    val o = TrafficRoutes.parsePoint(origin)
+    val d = TrafficRoutes.parsePoint(destination)
+    val distanceKm = if (o != null && d != null) TrafficRoutes.distanceMeters(o, d) / 1000 else null
+
+    @Composable
+    fun PointField(value: String, onValue: (String) -> Unit, label: String, which: String, tag: String) {
+        val parsed = TrafficRoutes.parsePoint(value)
+        OutlinedTextField(value, { onValue(it.take(2048)); message = null }, Modifier.fillMaxWidth().testTag(tag),
+            singleLine = true, shape = FieldShape, colors = fieldColors(), label = { Text(label) },
+            placeholder = { Text("32.6539, 51.6660") },
+            isError = value.isNotBlank() && parsed == null,
+            supportingText = {
+                Text(when {
+                    value.isBlank() -> if (mapUsable) "روی نقشه انتخاب کنید یا مختصات/لینک نشان را بچسبانید" else "مختصات یا لینک مکان از نشان / گوگل‌مپ را بچسبانید"
+                    parsed == null -> "مختصات داخل ایران شناخته نشد"
+                    else -> TrafficRoutes.format(parsed)
+                }, maxLines = 2)
+            },
+            trailingIcon = if (mapUsable) { {
+                IconButton(onClick = { picking = which }, modifier = Modifier.testTag("$tag-map")) { Icon(Icons.Outlined.Map, "انتخاب روی نقشه") }
+            } } else null,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!saving) onDismiss() },
+        modifier = Modifier.testTag("traffic-new-route-dialog"),
+        icon = { Icon(Icons.Outlined.AddRoad, null) },
+        title = { Text("مسیر جدید", style = MaterialTheme.typography.titleLarge) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(name, { name = it.take(TrafficRoutes.MAX_TITLE); message = null }, Modifier.fillMaxWidth().testTag("traffic-new-name"),
+                    singleLine = true, shape = FieldShape, colors = fieldColors(), label = { Text("نام مسیر") },
+                    placeholder = { Text("مثلاً خانه تا محل کار") })
+                OutlinedTextField(direction, { direction = it.take(60); message = null }, Modifier.fillMaxWidth().testTag("traffic-new-direction"),
+                    singleLine = true, shape = FieldShape, colors = fieldColors(), label = { Text("جهت (اختیاری)") },
+                    placeholder = { Text("خانه ← کار") })
+                PointField(origin, { origin = it }, "ابتدای مسیر", "o", "traffic-new-origin")
+                PointField(destination, { destination = it }, "انتهای مسیر", "d", "traffic-new-destination")
+                OutlinedTextField(minutes, { minutes = it.filter { c -> c.isDigit() || c == '.' || c == '٫' }.take(5); message = null },
+                    Modifier.fillMaxWidth().testTag("traffic-new-minutes"), singleLine = true, shape = FieldShape, colors = fieldColors(),
+                    label = { Text("زمان عادی بدون ترافیک، دقیقه (اختیاری)") },
+                    supportingText = { Text("خالی = خودکار از طول مسیری که نشان می‌دهد", maxLines = 2) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                if (distanceKm != null) Text(String.format(java.util.Locale("fa"), "فاصلهٔ مستقیم دو نقطه: %.1f کیلومتر", distanceKm),
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (o != null && d != null) TextButton(onClick = { onPreview(o, d) }, modifier = Modifier.testTag("traffic-new-preview")) {
+                    Icon(Icons.Outlined.Traffic, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("پیش‌نمایش مسیر در نشان")
+                }
+                message?.let { Text(it, Modifier.testTag("traffic-new-error"), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+            }
+        },
+        shape = MaterialTheme.shapes.extraLarge,
+        confirmButton = {
+            Button(onClick = {
+                saving = true
+                scope.launch {
+                    message = try { onSave(name, direction, origin, destination, minutes) } finally { saving = false }
+                }
+            }, enabled = !saving && name.isNotBlank() && o != null && d != null, shape = FieldShape,
+                modifier = Modifier.testTag("traffic-new-save")) { Text("افزودن") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !saving) { Text("انصراف") } },
+    )
+
+    picking?.let { which ->
+        MapPointPicker(
+            title = if (which == "o") "ابتدای مسیر" else "انتهای مسیر",
+            start = if (which == "o") o else d,
+            other = if (which == "o") d else o,
+            onPicked = { p ->
+                if (which == "o") origin = TrafficRoutes.format(p) else destination = TrafficRoutes.format(p)
+                message = null
+                picking = null
+            },
+            onDismiss = { picking = null },
         )
     }
 }

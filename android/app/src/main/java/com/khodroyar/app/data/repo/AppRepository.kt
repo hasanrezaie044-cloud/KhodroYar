@@ -1265,6 +1265,22 @@ class AppRepository(context: Context) {
         db.trafficRoutes().rename(id, title) == 1
     }
 
+    /**
+     * «مسیر جدید»: validates and stores a user route, then (re)schedules the background check. Returns the
+     * validation result; on success the route is already in the list (and in the next backup).
+     */
+    suspend fun addTrafficRoute(name: String, direction: String, origin: String, destination: String, minutes: String):
+        com.khodroyar.app.traffic.TrafficRoutes.NewRoute = withContext(io + kotlinx.coroutines.NonCancellable) {
+        val existing = db.trafficRoutes().allOnce()
+        val result = com.khodroyar.app.traffic.TrafficRoutes.newRoute(name, direction, origin, destination, minutes, existing)
+        if (result is com.khodroyar.app.traffic.TrafficRoutes.NewRoute.Ok) {
+            val ids = db.trafficRoutes().insertMissing(listOf(result.entity))
+            if (ids.firstOrNull() == -1L) return@withContext com.khodroyar.app.traffic.TrafficRoutes.NewRoute.Invalid("ذخیرهٔ مسیر ناموفق بود؛ دوباره امتحان کنید")
+            com.khodroyar.app.notifications.TrafficCheckScheduler.syncNow(appContext)
+        }
+        result
+    }
+
     /** Separate, confirmed action only: adds the built-in routes that are missing; existing (renamed) rows win. */
     suspend fun restoreDefaultTrafficRoutes(): Int = withContext(io + kotlinx.coroutines.NonCancellable) {
         val inserted = db.trafficRoutes().insertMissing(com.khodroyar.app.traffic.TrafficRoutes.defaults()).count { it != -1L }

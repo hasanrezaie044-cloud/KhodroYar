@@ -68,8 +68,17 @@ class TrafficRepository(private val transport: AiHttpTransport = UrlConnectionAi
 
         // Keep the 5.5.6 parser: usable leg durations/distances do not depend on
         // overview_polyline, its encoding, snapping or an app-defined road trace.
+        /**
+         * Normal travel time for routes the user added without one (`referenceSec` 0 = automatic), from the route
+         * length Neshan returns: city streets ~35 km/h, ring roads ~50 km/h, intercity ~75 km/h (no traffic).
+         */
+        fun autoReferenceSec(meters: Double): Double {
+            val kmh = when { meters <= 10_000 -> 35.0; meters <= 30_000 -> 50.0; else -> 75.0 }
+            return (meters / (kmh / 3.6)).coerceAtLeast(60.0)
+        }
+
         fun parse(body: String, referenceSec: Double): RouteStatus {
-            require(body.length <= 128 * 1024 && referenceSec > 0)
+            require(body.length <= 128 * 1024 && referenceSec >= 0 && referenceSec.isFinite())
             val legs = JSONObject(body).getJSONArray("routes").getJSONObject(0).getJSONArray("legs")
             require(legs.length() in 1..100)
             var seconds = 0.0
@@ -80,7 +89,11 @@ class TrafficRepository(private val transport: AiHttpTransport = UrlConnectionAi
                 meters += leg.getJSONObject("distance").getDouble("value")
             }
             require(seconds.isFinite() && seconds > 0 && meters.isFinite() && meters >= 0)
-            val ratio = seconds / referenceSec
+            val reference = if (referenceSec > 0) referenceSec else {
+                require(meters > 0)
+                autoReferenceSec(meters)
+            }
+            val ratio = seconds / reference
             val level = when { ratio < 1.25 -> TrafficLevel.SMOOTH; ratio < 1.7 -> TrafficLevel.MODERATE; else -> TrafficLevel.HEAVY }
             val label = when (level) { TrafficLevel.SMOOTH -> "روان"; TrafficLevel.MODERATE -> "نیمه‌سنگین"; TrafficLevel.HEAVY -> "سنگین" }
             return RouteStatus(level, label, "حدود ${(seconds / 60).toInt()} دقیقه · ${String.format(Locale.US, "%.1f", meters / 1000)} کیلومتر")

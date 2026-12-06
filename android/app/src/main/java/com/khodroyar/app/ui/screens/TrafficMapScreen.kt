@@ -5,7 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
@@ -17,8 +16,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
@@ -27,6 +24,7 @@ import com.khodroyar.app.core.net.NetService
 import com.khodroyar.app.core.net.NetworkPolicy
 import com.khodroyar.app.maps.MapDownloadState
 import com.khodroyar.app.maps.MapPageState
+import com.khodroyar.app.maps.MapRoute
 import com.khodroyar.app.maps.MapRuntime
 import com.khodroyar.app.maps.MapRuntimeSpec
 import com.khodroyar.app.maps.MapWebClient
@@ -42,8 +40,8 @@ import java.util.Locale
 private fun mb(bytes: Long): String = String.format(Locale.US, "%.1f", bytes / 1_000_000.0)
 
 /**
- * The optional map inside the «اتصال به نشان» card: not installed (R1) → consent (R4) → progress + cancel (R5) →
- * installed, or a failure with retry (R7). Nothing is downloaded without the consent sheet's «دانلود».
+ * The optional free map (OpenStreetMap via OpenFreeMap, no key): not installed → consent → progress + cancel →
+ * installed, or a failure with retry. Nothing is downloaded without the consent sheet's «دانلود».
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -53,9 +51,13 @@ fun MapRuntimeRow(onOpen: () -> Unit) {
     val download by remember { runtime.downloadState() }.collectAsState(initial = MapDownloadState.Idle)
     // Re-read after every job state change (success installs, «حذف نقشه» removes).
     val installed = remember(download) { runtime.installed() }
+    // 6.4.0: the old Neshan kit (another version directory) is useless now; reclaim its ~1.7 MB once.
+    LaunchedEffect(download is MapDownloadState.Running) {
+        if (download !is MapDownloadState.Running) withContext(Dispatchers.IO) { runtime.installer.pruneOtherVersions() }
+    }
     var consent by remember { mutableStateOf(false) }
     val policy by NetworkPolicy.state.collectAsState()
-    val blocked = policy.blockReason(NetService.NESHAN_MAP)
+    val blocked = policy.blockReason(NetService.OSM_MAP)
 
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         when (val d = download) {
@@ -75,8 +77,8 @@ fun MapRuntimeRow(onOpen: () -> Unit) {
             else -> if (installed) {
                 ShapeIcon(Icons.Outlined.Map, tone = Tone.POSITIVE, shape = ExpressiveShapes.Cookie9, size = 46.dp)
                 Column(Modifier.weight(1f).testTag("map-runtime-installed")) {
-                    Text("نقشهٔ ترافیک", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text("اختیاری  ·  نصب شده", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("نقشهٔ مسیرها", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("رایگان  ·  بدون کلید  ·  نصب شده", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 OutlinedButton(onClick = onOpen, shape = RoundedCornerShape(50), modifier = Modifier.testTag("map-runtime-open")) {
                     Icon(Icons.Outlined.Map, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("باز کردن")
@@ -88,7 +90,7 @@ fun MapRuntimeRow(onOpen: () -> Unit) {
                     Text(if (hash) "فایل نقشه تأیید نشد" else "نقشه دریافت نشد", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text(when (d.reason) {
                         MapRuntime.ERROR_HASH -> "فایل دریافتی پاک شد و استفاده نشد"
-                        MapRuntime.ERROR_BLOCKED -> "اتصال «نشان · نقشهٔ ترافیک» یا حالت حریم خصوصی مانع است"
+                        MapRuntime.ERROR_BLOCKED -> "اتصال «نقشهٔ OpenStreetMap» یا حالت حریم خصوصی مانع است"
                         else -> "اینترنت را بررسی کنید؛ چیزی ذخیره نشد"
                     }, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
                 }
@@ -98,8 +100,8 @@ fun MapRuntimeRow(onOpen: () -> Unit) {
             } else {
                 ShapeIcon(Icons.Outlined.Map, tone = Tone.NEUTRAL, shape = ExpressiveShapes.Cookie9, size = 46.dp)
                 Column(Modifier.weight(1f).testTag("map-runtime-row")) {
-                    Text("نقشهٔ ترافیک", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text(if (runtime.wanted) "در پشتیبان فعال بود  ·  دوباره دریافت کنید" else "اختیاری  ·  دانلود حدود ${mb(MapRuntimeSpec.TOTAL_BYTES)} مگابایت",
+                    Text("نقشهٔ مسیرها", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(if (runtime.wanted) "در پشتیبان فعال بود  ·  دوباره دریافت کنید" else "رایگان و بدون کلید  ·  دانلود حدود ${mb(MapRuntimeSpec.TOTAL_BYTES)} مگابایت",
                         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
                 }
                 OutlinedButton(onClick = { consent = true }, shape = RoundedCornerShape(50), modifier = Modifier.testTag("map-runtime-get")) {
@@ -113,20 +115,21 @@ fun MapRuntimeRow(onOpen: () -> Unit) {
         ModalBottomSheet(onDismissRequest = { consent = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             modifier = Modifier.testTag("map-runtime-consent")) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 28.dp)) {
-                Text("دریافت نقشهٔ ترافیک", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text("نقشه داخل برنامه نیست تا حجم نصب کم بماند. با دریافت آن، نقشهٔ نشان و لایهٔ ترافیک خودِ نشان (اگر در دسترس باشد) نمایش داده می‌شود.",
+                Text("دریافت نقشهٔ رایگان", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text("نقشهٔ OpenStreetMap برای همیشه رایگان است و کلید، حساب یا ثبت‌نام نمی‌خواهد. موتور نمایش نقشه (MapLibre) داخل برنامه نیست تا حجم نصب کم بماند؛ یک بار دریافت می‌شود.",
                     Modifier.padding(top = 4.dp, bottom = 10.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 PaperCard(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
                     KvRow("حجم دانلود", "حدود ${mb(MapRuntimeSpec.TOTAL_BYTES)} مگابایت")
                     KvRow("اینترنت", "لازم است — برای دانلود و هر بار دیدن نقشه")
-                    KvRow("منبع", MapRuntimeSpec.SOURCE_HOST, ltr = true)
+                    KvRow("منبع موتور نقشه", MapRuntimeSpec.SOURCE_HOST, ltr = true)
+                    KvRow("کاشی‌های نقشه", NetService.MAP_TILE_HOST, ltr = true)
                     KvRow("بررسی سلامت فایل", "SHA-256 ثابت داخل برنامه")
                     KvRow("محل ذخیره", "حافظهٔ داخلی برنامه — قابل حذف")
                 }
                 Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
                     Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Outlined.Info, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                        Text("نقشه کلید جداگانهٔ «نقشه وب» نشان می‌خواهد. بقیهٔ بخش‌های برنامه بدون نقشه کار می‌کنند.",
+                        Text("نقشه ترافیک زنده ندارد. مسیرهای شما روی آن با رنگ آخرین بررسی نشان (کلید نشان لازم است) کشیده می‌شوند؛ برای ترافیک زنده «دیدن ترافیک در نشان» را بزنید. هنگام دیدن نقشه فقط محدودهٔ نمایش‌داده‌شده از ${NetService.MAP_TILE_HOST} گرفته می‌شود، نه موقعیت شما.",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
@@ -161,11 +164,11 @@ private fun KvRow(key: String, value: String, ltr: Boolean = false) {
 }
 
 /**
- * R6/R7: the installed kit (re-verified on every open), its separate «نقشه وب» key, «باز کردن نقشه» and «حذف نقشه».
- * The map itself is a sandboxed WebView (see [MapWebClient]); it shows only what Neshan's style delivers.
+ * The installed kit (re-verified on every open), «باز کردن نقشه» and «حذف نقشه». The map itself is a sandboxed
+ * WebView (see [MapWebClient]) that shows free OpenStreetMap tiles and the user's routes; there is no key.
  */
 @Composable
-fun TrafficMapPage(onBack: () -> Unit) {
+fun TrafficMapPage(routes: List<MapRoute>, onBack: () -> Unit) {
     val context = LocalContext.current
     val runtime = remember { MapRuntime.get(context) }
     val toast = LocalToast.current
@@ -174,21 +177,20 @@ fun TrafficMapPage(onBack: () -> Unit) {
     LaunchedEffect(Unit) { verified = withContext(Dispatchers.IO) { runtime.installer.verifyAll() } }
     val chrome = remember { MapWebViews.chromeMajor(context) }
     val supported = chrome != null && chrome >= MapWebViews.MIN_CHROME
-    var hasKey by remember { mutableStateOf(runtime.hasMapKey()) }
-    var keyEdit by remember { mutableStateOf(!hasKey) }
-    var keyDraft by remember { mutableStateOf("") }
-    var keyMsg by remember { mutableStateOf<String?>(null) }
     var showMap by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf(false) }
     var pageState by remember { mutableStateOf(MapPageState()) }
     val policy by NetworkPolicy.state.collectAsState()
-    val blocked = policy.blockReason(NetService.NESHAN_MAP)
+    val blocked = policy.blockReason(NetService.OSM_MAP)
+    val dark = LocalDarkTheme.current
 
-    if (showMap && verified == true && supported && hasKey && blocked == null) {
+    if (showMap && verified == true && supported && blocked == null) {
         androidx.activity.compose.BackHandler { showMap = false }
         Column(Modifier.fillMaxSize()) {
-            MapStatusLine(pageState)
-            NeshanMap(runtime, dark = LocalDarkTheme.current, onState = { pageState = it }, modifier = Modifier.weight(1f).fillMaxWidth())
+            MapStatusLine(pageState, routes.isNotEmpty())
+            RouteMapView(runtime, remember(routes, dark) { MapWebViews.config(dark, routes) }, onState = { pageState = it },
+                modifier = Modifier.weight(1f).fillMaxWidth())
+            MapLegend()
         }
         return
     }
@@ -198,12 +200,12 @@ fun TrafficMapPage(onBack: () -> Unit) {
             .padding(start = AppDimens.screenPadding, end = AppDimens.screenPadding, top = 8.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("نقشهٔ ترافیک", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text("نقشهٔ مسیرها", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         PaperCard(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
             Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 ShapeIcon(Icons.Outlined.Map, tone = if (verified == false) Tone.ERROR else Tone.POSITIVE, shape = ExpressiveShapes.Cookie9, size = 46.dp)
                 Column(Modifier.weight(1f)) {
-                    Text("کیت نقشهٔ وب نشان", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("نقشهٔ OpenStreetMap · رایگان", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text("${MapRuntimeSpec.VERSION} · ${MapRuntimeSpec.LICENSE}", style = MaterialTheme.typography.labelMedium.copy(textDirection = TextDirection.Ltr),
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -213,6 +215,8 @@ fun TrafficMapPage(onBack: () -> Unit) {
                     false -> TonePill("تأیید نشد", tone = Tone.ERROR, icon = Icons.Outlined.GppBad, modifier = Modifier.testTag("map-runtime-invalid"))
                 }
             }
+            KvRow("کلید / حساب", "لازم نیست")
+            KvRow("کاشی‌های نقشه", NetService.MAP_TILE_HOST, ltr = true)
             KvRow("فضای اشغال‌شده", "${mb(runtime.installer.usedBytes())} مگابایت")
             runtime.installer.installedAt()?.let { KvRow("دریافت‌شده در", java.text.SimpleDateFormat("yyyy/MM/dd", Locale.US).format(java.util.Date(it)), ltr = true) }
             KvRow("آخرین بررسی فایل", "هنگام باز کردن نقشه")
@@ -227,57 +231,20 @@ fun TrafficMapPage(onBack: () -> Unit) {
                     ShapeIcon(Icons.Outlined.PhonelinkErase, tone = Tone.NEUTRAL, shape = ExpressiveShapes.Cookie9, size = 46.dp)
                     Column(Modifier.weight(1f)) {
                         Text("این گوشی نقشه را پشتیبانی نمی‌کند", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text("نیاز به WebGL2 و Android System WebView نسخهٔ ${MapWebViews.MIN_CHROME} به بالا. بقیهٔ دستیار ترافیک بدون نقشه کار می‌کند.",
+                        Text("نیاز به WebGL و Android System WebView نسخهٔ ${MapWebViews.MIN_CHROME} به بالا. بقیهٔ دستیار ترافیک بدون نقشه کار می‌کند.",
                             style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
         }
 
-        /* ----------------------------------------------- separate «نقشه وب» key (Keystore, never shown again) */
-        PaperCard(Modifier.testTag("map-key-card"), contentPadding = PaddingValues(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                ShapeIcon(Icons.Outlined.Key, tone = Tone.PRIMARY, shape = ExpressiveShapes.Cookie9, size = 46.dp)
-                Column(Modifier.weight(1f)) {
-                    Text("کلید نقشهٔ وب نشان", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text(if (hasKey) "کلید ذخیره شده  ·  نمایش داده نمی‌شود" else "کلید تنظیم نشده",
-                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                if (hasKey && !keyEdit) OutlinedButton(onClick = { keyEdit = true }, shape = RoundedCornerShape(50)) {
-                    Icon(Icons.Outlined.Edit, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("تعویض")
-                }
-            }
-            if (keyEdit) {
-                Text("در platform.neshan.org یک کلید از نوع «نقشه وب» بسازید (کلید «سرویس» فعلی برای نقشه کار نمی‌کند). اگر پنل فهرست دامنهٔ مجاز خواست، " +
-                    "${MapWebClient.ASSET_HOST} را اضافه کنید. کلید با Android Keystore رمزنگاری می‌شود و در پشتیبان نمی‌آید.",
-                    Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedTextField(keyDraft, { keyDraft = it; keyMsg = null }, Modifier.fillMaxWidth().padding(top = 10.dp).testTag("map-key-field"),
-                    singleLine = true, shape = FieldShape, colors = fieldColors(), label = { Text("کلید نقشه وب") },
-                    visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii))
-                Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(onClick = {
-                        val ok = runtime.saveMapKey(keyDraft)
-                        keyMsg = if (ok) "کلید رمزنگاری و ذخیره شد" else "کلید معتبر نیست یا ذخیرهٔ امن ممکن نشد"
-                        keyDraft = ""
-                        hasKey = runtime.hasMapKey(); if (ok) keyEdit = false
-                    }, enabled = keyDraft.isNotBlank(), modifier = Modifier.testTag("map-key-save")) { Text("ذخیره کلید") }
-                    TextButton(onClick = { MapWebViews.openExternal(context, "https://platform.neshan.org/") }) { Text("دریافت کلید") }
-                    if (hasKey) TextButton(onClick = {
-                        keyMsg = if (runtime.clearMapKey()) "کلید نقشه حذف شد" else "حذف کلید انجام نشد"
-                        hasKey = runtime.hasMapKey(); keyEdit = !hasKey; showMap = false
-                    }) { Text("حذف کلید") }
-                }
-            }
-            keyMsg?.let { Text(it, Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium) }
-        }
-
         blocked?.let {
-            Text(it.messageFa + " برای استفاده، «نشان · نقشهٔ ترافیک» را در «تنظیمات › اتصالات اینترنت و حریم خصوصی» روشن کنید.",
+            Text(it.messageFa + " برای استفاده، «نقشهٔ OpenStreetMap» را در «تنظیمات › اتصالات اینترنت و حریم خصوصی» روشن کنید.",
                 color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("map-runtime-blocked"))
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilledTonalButton(onClick = { pageState = MapPageState(); showMap = true },
-                enabled = verified == true && supported && hasKey && blocked == null, shape = RoundedCornerShape(50),
+                enabled = verified == true && supported && blocked == null, shape = RoundedCornerShape(50),
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("map-runtime-show")) {
                 Icon(Icons.Outlined.Map, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("باز کردن نقشه", maxLines = 1)
             }
@@ -287,8 +254,7 @@ fun TrafficMapPage(onBack: () -> Unit) {
                 Icon(Icons.Outlined.Delete, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("حذف نقشه", maxLines = 1)
             }
         }
-        Text("نقشه و لایهٔ ترافیک: © نشان و مشارکت‌کنندگان OpenStreetMap. کیت نقشه: مجوز ISC (Neshan Maps Platform) شامل MapLibre GL JS (BSD-3-Clause).",
-            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(MAP_CREDITS, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 
     if (confirmRemove) {
@@ -297,7 +263,7 @@ fun TrafficMapPage(onBack: () -> Unit) {
             modifier = Modifier.testTag("map-runtime-remove-confirm"),
             title = { Text("حذف نقشه؟", style = MaterialTheme.typography.titleLarge) },
             text = {
-                Text("${mb(runtime.installer.usedBytes())} مگابایت آزاد می‌شود. مسیرها، اعلان‌ها و کلیدها دست نمی‌خورند و هر وقت خواستید می‌توانید دوباره دریافت کنید.",
+                Text("${mb(runtime.installer.usedBytes())} مگابایت آزاد می‌شود. مسیرها، اعلان‌ها و کلید نشان دست نمی‌خورند و هر وقت خواستید می‌توانید دوباره دریافت کنید.",
                     style = MaterialTheme.typography.bodyLarge)
             },
             shape = MaterialTheme.shapes.extraLarge,
@@ -315,22 +281,22 @@ fun TrafficMapPage(onBack: () -> Unit) {
     }
 }
 
-/** One honest line above the map: loading, ready, key problems, or whether Neshan's traffic layer is there. */
+internal const val MAP_CREDITS = "نقشه: OpenFreeMap © OpenMapTiles · داده‌ها © مشارکت‌کنندگان OpenStreetMap (ODbL). " +
+    "موتور نقشه: MapLibre GL JS (BSD-3-Clause) و افزونهٔ متن راست‌به‌چپ (BSD-2-Clause)."
+
+/** One honest line above the map: loading, ready, or why it failed. There is never a live traffic claim. */
 @Composable
-private fun MapStatusLine(state: MapPageState) {
+private fun MapStatusLine(state: MapPageState, hasRoutes: Boolean) {
     val (text, error) = when {
-        state.error == "webgl" || state.error == "webview" -> "این گوشی نقشه را پشتیبانی نمی‌کند (WebGL2 / WebView قدیمی). بقیهٔ دستیار ترافیک کار می‌کند." to true
-        state.error == "kit" -> "کیت نقشه بارگذاری نشد؛ آن را حذف و دوباره دریافت کنید." to true
-        state.status == 483 -> "این کلید از نوع «نقشه وب» نیست (خطای 483)." to true
-        state.status == 484 -> "دامنهٔ ${MapWebClient.ASSET_HOST} در فهرست مجاز کلید نیست (خطای 484)." to true
-        state.status == 485 -> "سرویس نقشه برای این کلید فعال نیست (خطای 485)." to true
-        state.status == 401 || state.status == 403 -> "کلید نقشه پذیرفته نشد (${state.status})." to true
-        state.error.isNotBlank() && state.phase != "ready" -> "نقشه بارگذاری نشد؛ اینترنت و کلید نقشه را بررسی کنید." to true
+        state.error == "webgl" || state.error == "webview" -> "این گوشی نقشه را پشتیبانی نمی‌کند (WebGL / WebView قدیمی). بقیهٔ دستیار ترافیک کار می‌کند." to true
+        state.error == "kit" -> "موتور نقشه بارگذاری نشد؛ نقشه را حذف و دوباره دریافت کنید." to true
+        state.error == "style" || state.error == "network" -> (if (state.status == 429) "سرور نقشهٔ رایگان شلوغ است؛ کمی بعد دوباره امتحان کنید."
+            else "سرور نقشهٔ رایگان (${NetService.MAP_TILE_HOST}) در دسترس نیست؛ اینترنت را بررسی کنید.") to true
+        state.error.isNotBlank() && state.phase != "ready" -> "نقشه بارگذاری نشد؛ اینترنت را بررسی کنید." to true
         state.phase != "ready" -> "در حال بارگذاری نقشه…" to false
-        state.trafficLayer == "absent" -> "لایهٔ ترافیک در سبک نقشهٔ نشان نیست؛ ترافیک روی نقشه نمایش داده نمی‌شود." to true
-        state.trafficTiles == "error" -> "لایهٔ ترافیک نشان در دسترس نیست." to true
-        state.trafficTiles == "loaded" -> "لایهٔ ترافیک نشان نمایش داده می‌شود." to false
-        else -> "نقشه آماده است؛ لایهٔ ترافیک از نشان بارگذاری می‌شود." to false
+        state.tiles == "error" -> "کاشی‌های نقشه دریافت نشد؛ اینترنت را بررسی کنید." to true
+        !hasRoutes -> "نقشه آماده است. مسیری در فهرست نیست." to false
+        else -> "خط‌چین = ابتدا و انتهای هر مسیر، با رنگ آخرین بررسی نشان. ترافیک زنده: «دیدن ترافیک در نشان»." to false
     }
     Surface(color = if (error) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
         Text(text, Modifier.padding(horizontal = 16.dp, vertical = 10.dp).testTag("map-status"), style = MaterialTheme.typography.bodySmall,
@@ -338,9 +304,25 @@ private fun MapStatusLine(state: MapPageState) {
     }
 }
 
-/** The sandboxed WebView. The key is handed to the page once (evaluateJavascript); the state is polled. */
 @Composable
-private fun NeshanMap(runtime: MapRuntime, dark: Boolean, onState: (MapPageState) -> Unit, modifier: Modifier) {
+private fun MapLegend() {
+    val items = listOf("روان" to androidx.compose.ui.graphics.Color(0xFF2E7D32), "نیمه‌سنگین" to androidx.compose.ui.graphics.Color(0xFFE68A00),
+        "سنگین" to androidx.compose.ui.graphics.Color(0xFFC62828), "بررسی نشده" to androidx.compose.ui.graphics.Color(0xFF607D8B))
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth().testTag("map-legend")) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            items.forEach { (label, color) ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Box(Modifier.size(width = 16.dp, height = 4.dp).background(color, RoundedCornerShape(50)))
+                    Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+/** The sandboxed WebView. The configuration is handed to the page once (evaluateJavascript); the state is polled. */
+@Composable
+internal fun RouteMapView(runtime: MapRuntime, config: String, onState: (MapPageState) -> Unit, modifier: Modifier) {
     var view by remember { mutableStateOf<WebView?>(null) }
     var failed by remember { mutableStateOf(false) }
     if (failed) {
@@ -355,8 +337,7 @@ private fun NeshanMap(runtime: MapRuntime, dark: Boolean, onState: (MapPageState
             if (created == null) { failed = true; android.view.View(ctx) } else {
                 created.webViewClient = object : MapWebClient(ctx.applicationContext, runtime.installer) {
                     override fun onPageFinished(v: WebView, url: String?) {
-                        val key = runtime.mapKey() ?: return
-                        v.evaluateJavascript(MapWebViews.startScript(key, dark), null)
+                        v.evaluateJavascript(MapWebViews.startScript(config), null)
                     }
                 }
                 created.loadUrl(MapWebClient.PAGE_URL)
@@ -369,9 +350,55 @@ private fun NeshanMap(runtime: MapRuntime, dark: Boolean, onState: (MapPageState
     LaunchedEffect(view) {
         val v = view ?: return@LaunchedEffect
         while (true) {
-            delay(1_000)
+            delay(700)
             v.evaluateJavascript(MapWebViews.STATE_SCRIPT) { raw -> MapPageState.fromJsResult(raw)?.let(onState) }
         }
     }
     DisposableEffect(Unit) { onDispose { view?.let { MapWebViews.dispose(it) } } }
+}
+
+/** True when the map can be shown right now (kit installed, WebView new enough, connection allowed). */
+@Composable
+fun rememberMapUsable(): Boolean {
+    val context = LocalContext.current
+    val runtime = remember { MapRuntime.get(context) }
+    val policy by NetworkPolicy.state.collectAsState()
+    val supported = remember { (MapWebViews.chromeMajor(context) ?: 0) >= MapWebViews.MIN_CHROME }
+    return remember(policy) { runtime.installed() } && supported && policy.blockReason(NetService.OSM_MAP) == null
+}
+
+/**
+ * «انتخاب روی نقشه»: a full-screen map; one tap places the point, «تأیید» returns it. [other] is the opposite end
+ * (shown grey) and [start] the current value, so the map opens where the user is working.
+ */
+@Composable
+fun MapPointPicker(title: String, start: Pair<Double, Double>?, other: Pair<Double, Double>?,
+    onPicked: (Pair<Double, Double>) -> Unit, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val runtime = remember { MapRuntime.get(context) }
+    val dark = LocalDarkTheme.current
+    var state by remember { mutableStateOf(MapPageState()) }
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize().testTag("map-picker"), color = MaterialTheme.colorScheme.surface) {
+            Column(Modifier.fillMaxSize()) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, "بستن") }
+                    Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    val pick = state.pickLat?.let { lat -> state.pickLng?.let { lng -> lat to lng } }
+                    Button(onClick = { pick?.let(onPicked) }, enabled = pick != null, shape = RoundedCornerShape(50),
+                        modifier = Modifier.testTag("map-picker-ok")) { Text("تأیید") }
+                }
+                if (state.phase != "ready" || state.error.isNotBlank()) MapStatusLine(state, hasRoutes = true)
+                else {
+                    Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+                        Text("روی نقشه بزنید تا نقطه انتخاب شود. با دو انگشت بزرگ‌نمایی کنید.", Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                RouteMapView(runtime, remember(dark) { MapWebViews.config(dark, emptyList(), pick = true, pickHint = start, other = other) },
+                    onState = { state = it }, modifier = Modifier.weight(1f).fillMaxWidth())
+            }
+        }
+    }
 }

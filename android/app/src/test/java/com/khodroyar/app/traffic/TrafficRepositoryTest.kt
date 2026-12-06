@@ -125,4 +125,15 @@ class TrafficRepositoryTest {
             " ".repeat(128 * 1024 + 1),
         )) assertTrue(runCatching { TrafficRepository.parse(reply, 1000.0) }.isFailure)
     }
+
+    @Test fun aUserRouteWithoutANormalTimeUsesItsLengthAsTheReference() {
+        // body(): 42 km → intercity speed (75 km/h) → reference 2016 s.
+        assertEquals(2016.0, TrafficRepository.autoReferenceSec(42_000.0), 0.5)
+        assertEquals(TrafficLevel.SMOOTH, TrafficRepository.parse(body(2100.0), 0.0).level)
+        assertEquals(TrafficLevel.MODERATE, TrafficRepository.parse(body(3000.0), 0.0).level)
+        assertEquals(TrafficLevel.HEAVY, TrafficRepository.parse(body(3600.0), 0.0).level)
+        assertEquals("city streets are slower", 5_000 / (35.0 / 3.6), TrafficRepository.autoReferenceSec(5_000.0), 0.5)
+        assertEquals("never under a minute", 60.0, TrafficRepository.autoReferenceSec(100.0), 0.0)
+        assertTrue(runCatching { TrafficRepository.parse(body(100.0), -1.0) }.isFailure)
+    }
 }

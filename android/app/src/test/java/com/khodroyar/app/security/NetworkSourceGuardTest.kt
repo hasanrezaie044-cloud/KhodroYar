@@ -51,6 +51,17 @@ class NetworkSourceGuardTest {
         val assets = main.resolve("assets/map").listFiles().orEmpty().map { it.name }.toSet()
         assertEquals(setOf("index.html", "map.css", "app.js"), assets)
         assertTrue(main.resolve("assets").walkTopDown().none { it.name.contains("maplibre") })
+        assertTrue("only the small page is bundled", main.resolve("assets/map").listFiles().orEmpty().all { it.length() < 32_000 })
+        // 6.4.0: the page loads code only from the app origin and talks only to the free tile host; no key anywhere.
+        val html = main.resolve("assets/map/index.html").readText()
+        assertEquals(listOf("/runtime/maplibre-gl.js", "/map/app.js"),
+            Regex("""<script[^>]*src="([^"]+)"""").findAll(html).map { it.groupValues[1] }.toList())
+        val js = main.resolve("assets/map/app.js").readText()
+        assertEquals(setOf("tiles.openfreemap.org", "appassets.androidplatform.net"),
+            Regex("""https://([a-z0-9.-]+)""").findAll(js + html).map { it.groupValues[1] }.toSet())
+        assertFalse(Regex("""(?i)api[-_]?key|neshan""").containsMatchIn(js + html))
+        assertTrue("OpenStreetMap attribution stays visible", Regex("""attributionControl:\s*\{\s*compact:\s*false""").containsMatchIn(js))
+        assertTrue(web.contains("NetService.OSM_MAP") && !web.contains("NESHAN"))
     }
 
     @Test fun autoBackupNeverWritesPlaintextToSharedStorage() {

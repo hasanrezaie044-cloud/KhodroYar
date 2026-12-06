@@ -194,4 +194,25 @@ class Round5UiTest {
         waitForTag("traffic-new-route")
         compose.onAllNodesWithTag("traffic-last-updated").assertCountEquals(0)
     }
+
+    /** 6.4.0: «مسیر جدید» really adds a route (it was a «به‌زودی» toast). */
+    @Test fun trafficNewRouteIsSavedAndListed() {
+        darkMode = false
+        render { TrafficAssistantScreen(repository) }
+        waitForTag("traffic-route-shiraz")
+        compose.onNodeWithTag("traffic-new-route").performClick()
+        waitForTag("traffic-new-route-dialog")
+        compose.onNodeWithTag("traffic-new-save").assertIsNotEnabled()
+        compose.onNodeWithTag("traffic-new-name").performTextInput("مسیر آزمایشی")
+        compose.onNodeWithTag("traffic-new-origin").performTextInput("۳۲٫۶۵۳۹، ۵۱٫۶۶۶")
+        compose.onNodeWithTag("traffic-new-destination").performTextInput("https://www.openstreetmap.org/#map=16/32.6150/51.5750")
+        compose.onNodeWithTag("traffic-new-save").assertIsEnabled().performClick()
+        compose.waitUntil(15_000) { compose.onAllNodesWithTag("traffic-new-route-dialog").fetchSemanticsNodes().isEmpty() }
+        compose.waitUntil(15_000) { compose.onAllNodesWithText("مسیر آزمایشی").fetchSemanticsNodes().isNotEmpty() }
+        shot("r6-traffic-new-route")
+        val added = runBlocking { repository.trafficRoutesOnce() }.single { it.title == "مسیر آزمایشی" }
+        assertEquals(32.6539, added.originLat, 1e-9)
+        assertEquals(51.575, added.destLng, 1e-9)
+        assertTrue(runBlocking { repository.deleteTrafficRoute(added.id) })
+    }
 }

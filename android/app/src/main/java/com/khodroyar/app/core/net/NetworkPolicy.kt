@@ -55,10 +55,10 @@ enum class NetService(
         "بررسی ترافیک در پس‌زمینه برای هشدار و قوانین خودکار دستیار",
         "همان مختصات ثابت مسیرها؛ بدون GPS",
         "پس‌زمینه (هر ۴ ساعت)، فقط اگر هشدار ترافیک یا قانون خودکار ترافیک را روشن کرده باشید", parent = NESHAN),
-    NESHAN_MAP("neshan_map", "نشان · نقشهٔ ترافیک (اختیاری)", "static.neshan.org",
-        "دریافت یک‌بارهٔ کیت نقشهٔ وب نشان (با تأیید شما) و نمایش کاشی‌های نقشه و لایهٔ ترافیک",
-        "فقط درخواست فایل‌های کیت و کاشی‌های ناحیهٔ دیده‌شدهٔ نقشه با کلید «نقشه وب»؛ بدون GPS و موقعیت شما",
-        "فقط با دکمهٔ «دانلود» یا وقتی خودتان نقشه را باز کنید");
+    OSM_MAP("osm_map", "نقشهٔ OpenStreetMap · رایگان (اختیاری)", "tiles.openfreemap.org",
+        "نمایش نقشهٔ رایگان OpenFreeMap (دادهٔ OpenStreetMap) با مسیرهای شما؛ و دریافت یک‌بارهٔ کتابخانهٔ نقشه با تأیید شما",
+        "فقط درخواست کاشی‌ها و فونت‌های ناحیهٔ دیده‌شدهٔ نقشه؛ بدون کلید، حساب، GPS یا موقعیت شما",
+        "فقط با دکمهٔ «دریافت» یا وقتی خودتان نقشه را باز کنید");
 
     val background: Boolean get() = parent != null
 
@@ -70,12 +70,17 @@ enum class NetService(
             "openrouter.ai" -> OPENROUTER
             "api.fastocr.org" -> FASTOCR
             "api.neshan.org" -> NESHAN
-            "static.neshan.org" -> NESHAN_MAP
+            MAP_TILE_HOST -> OSM_MAP
             else -> null
         }
 
-        /** The optional web map talks to Neshan's own hosts only (kit, styles, sprites, tiles). */
-        fun isNeshanHost(host: String): Boolean = host.lowercase().let { it == "neshan.org" || it.endsWith(".neshan.org") }
+        /** Map data, style, sprites and fonts of the free OpenFreeMap instance (no key, no account). */
+        const val MAP_TILE_HOST = "tiles.openfreemap.org"
+        /**
+         * npm CDN mirrors for the one-time, user-approved library download (MapLibre GL JS + RTL text plugin).
+         * Reachable only as an explicit [OSM_MAP] download; every file is pinned by size and SHA-256.
+         */
+        val MAP_KIT_HOSTS = setOf("cdn.jsdelivr.net", "unpkg.com")
     }
 }
 
@@ -235,8 +240,8 @@ object NetworkPolicy {
         val base = when {
             // FastOCR hands out presigned storage URLs on other hosts; reachable only from the FastOCR client.
             explicit == NetService.FASTOCR -> NetService.FASTOCR
-            // The optional web map (kit download and WebView requests) may reach any *.neshan.org host, nothing else.
-            explicit == NetService.NESHAN_MAP -> if (NetService.isNeshanHost(host)) NetService.NESHAN_MAP
+            // The optional free map: its tile host, plus the npm CDN mirrors for the one-time verified library download.
+            explicit == NetService.OSM_MAP -> if (host.lowercase() == NetService.MAP_TILE_HOST || host.lowercase() in NetService.MAP_KIT_HOSTS) NetService.OSM_MAP
                 else throw NetworkBlockedException(explicit, BlockReason.HOST_NOT_ALLOWED)
             explicit != null && byHost != explicit -> throw NetworkBlockedException(explicit, BlockReason.HOST_NOT_ALLOWED)
             else -> byHost ?: throw NetworkBlockedException(null, BlockReason.HOST_NOT_ALLOWED)
@@ -260,8 +265,8 @@ object NetworkPolicy {
         val uri = runCatching { URI(url) }.getOrNull() ?: return false
         if (!"https".equals(uri.scheme, ignoreCase = true) || uri.userInfo != null) return false
         val host = uri.host ?: return false
-        val owner = if (explicit == NetService.NESHAN_MAP) NetService.NESHAN_MAP.takeIf { NetService.isNeshanHost(host) }
-            else NetService.forHost(host)?.takeIf { it == explicit }
+        // The map WebView may reach only the tile host; the CDN mirrors are for the verified download alone.
+        val owner = NetService.forHost(host)?.takeIf { it == explicit }
         return owner != null && _state.value.allows(owner)
     }
 
