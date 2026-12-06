@@ -54,7 +54,7 @@ def digest(path):
 
 
 # Room schema of the audited release; MIGRATION_7_8 added the per-service delivery status.
-ROOM_VERSION = 8
+ROOM_VERSION = 9
 
 
 def verified_proof(apk, verification, expected_head):

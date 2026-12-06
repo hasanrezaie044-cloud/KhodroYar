@@ -26,7 +26,7 @@ class PublicationFixtures(unittest.TestCase):
         self.path = self.root / 'verification.json'
         self.proof = dict(bytes=self.apk.stat().st_size, sha256=publication.digest(self.apk), head_sha=HEAD,
             package='com.khodroyar.app', certificate_sha256=publication.CERTIFICATE, debuggable=False,
-            baseline=publication.BASELINE, room_version=8, version_name='5.5.8', version_code=75,
+            baseline=publication.BASELINE, room_version=9, version_name='5.5.8', version_code=75,
             zipalign_16kb='passed', zip_crc='passed', ocr_mode='online-only', offline_model_assets='absent (online-only)', offline_native_engine='absent',
             bundled_notices_fonts='all hashes verified', native_64_bit_16kb_alignment='passed', signed_runtime=dict(passed=True, target_debuggable=False,
                 target_package='com.khodroyar.app', instrumentation_package='com.khodroyar.app.releasesmoke',
