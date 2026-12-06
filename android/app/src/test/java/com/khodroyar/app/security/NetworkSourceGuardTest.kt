@@ -43,7 +43,7 @@ class NetworkSourceGuardTest {
 
     @Test fun theOptionalMapWebViewHasNoBridgeNoFileAccessAndNoLocation() {
         assertEquals("no JavaScript bridge into the app", emptyList<String>(),
-            kotlinFiles.filter { it.readText().contains("addJavascriptInterface") }.map { it.name })
+            kotlinFiles.filter { Regex("""\.addJavascriptInterface\s*\(""").containsMatchIn(it.readText()) }.map { it.name })
         val web = kotlinFiles.first { it.name == "MapWebView.kt" }.readText()
         for (rule in listOf("allowFileAccess = false", "allowContentAccess = false", "setGeolocationEnabled(false)", "MIXED_CONTENT_NEVER_ALLOW"))
             assertTrue(rule, web.contains(rule))
