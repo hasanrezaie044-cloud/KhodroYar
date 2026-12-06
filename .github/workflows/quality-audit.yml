@@ -62,15 +62,26 @@ jobs:
           python3 - <<'PY'
           import glob, os, xml.etree.ElementTree as ET
           files = glob.glob('android/app/build/reports/lint-results*.xml')
-          counts, top = {}, []
+          counts, top, flat = {}, [], []
+          rank = {'Fatal': 0, 'Error': 1, 'Warning': 2, 'Information': 3}
+          issues = []
           for f in files:
               for issue in ET.parse(f).getroot().iter('issue'):
-                  sev = issue.get('severity', '?')
-                  counts[sev] = counts.get(sev, 0) + 1
-                  if sev in ('Fatal', 'Error') and len(top) < 30:
-                      loc = issue.find('location')
-                      where = f"{loc.get('file','?')}:{loc.get('line','?')}" if loc is not None else '?'
-                      top.append(f"| {sev} | {issue.get('id')} | `{where.split('/android/')[-1]}` | {issue.get('message','')[:140]} |")
+                  loc = issue.find('location')
+                  where = f"{loc.get('file','?')}:{loc.get('line','?')}" if loc is not None else '?'
+                  issues.append((issue.get('severity', '?'), issue.get('id'), where.split('/android/')[-1], issue.get('message', '')[:140]))
+          issues.sort(key=lambda i: (rank.get(i[0], 9), i[1], i[2]))
+          for sev, iid, where, msg in issues:
+              counts[sev] = counts.get(sev, 0) + 1
+              if sev in ('Fatal', 'Error') and len(top) < 30:
+                  top.append(f"| {sev} | {iid} | `{where}` | {msg} |")
+              if len(flat) < 80:
+                  flat.append(f"{sev} {iid} {where} {msg}")
+          # Artifact downloads are not always reachable; the same list as one check annotation.
+          if flat:
+              enc = lambda t: t.replace('%', '%25').replace('\r', '').replace('\n', ' ')
+              print('::notice title=Android Lint findings (' + ', '.join(f'{k}: {v}' for k, v in sorted(counts.items())) + ')::'
+                    + '%0A'.join(enc(l) for l in flat))
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
               out.write('## Android Lint\n\n')
               out.write('No lint XML report found.\n' if not files else ', '.join(f'{k}: {v}' for k, v in sorted(counts.items())) + '\n\n')

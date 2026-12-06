@@ -51,8 +51,19 @@ class ReleaseApkSmokeTest {
         fun find(selector: BySelector, timeout: Long = 30000): UiObject2 = device.wait(Until.findObject(selector), timeout)
             ?: throw AssertionError("UI element not found: $selector; stages=$stages")
         fun tagged(value: String, timeout: Long = 30000) = find(By.res(value), timeout)
-        fun safeScroll(list: UiObject2, direction: Direction, percent: Float): Boolean =
-            try { list.scroll(direction, percent) } catch (_: androidx.test.uiautomator.StaleObjectException) { device.waitForIdle(); true }
+        // What the container currently shows: its visible descendants and where they are.
+        fun visibleSignature(container: String): String = try {
+            device.findObject(By.res(container))?.findObjects(By.res(Pattern.compile(".+")))
+                ?.joinToString("|") { it.resourceName + it.visibleBounds.toShortString() }.orEmpty()
+        } catch (_: androidx.test.uiautomator.StaleObjectException) { "" }
+        // UiObject2.scroll() reports "end reached" for ANY TYPE_VIEW_SCROLLED event whose scrollY equals
+        // maxScrollY, and Compose also emits such events for unrelated nodes (both are 0 by default). Only a
+        // swipe that changes nothing on screen is the real end of the list.
+        fun safeScroll(list: UiObject2, direction: Direction, percent: Float): Boolean = try {
+            val container = list.resourceName ?: return list.scroll(direction, percent)
+            val before = visibleSignature(container)
+            list.scroll(direction, percent) || run { device.waitForIdle(); visibleSignature(container) != before }
+        } catch (_: androidx.test.uiautomator.StaleObjectException) { device.waitForIdle(); true }
         fun scrollTo(selector: BySelector, container: String): UiObject2 {
             var scan = Direction.DOWN
             var turned = false

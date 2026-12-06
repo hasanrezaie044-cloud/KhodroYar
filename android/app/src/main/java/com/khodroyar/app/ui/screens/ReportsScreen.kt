@@ -224,8 +224,11 @@ fun ReportsScreen(
     ) { saveTo(it, false) }
     fun save(pdf: Boolean, build: () -> ExportDocument) {
         pending = build
-        val name = build().fileStem
-        if (pdf) savePdf.launch("$name.pdf") else saveExcel.launch("$name.xlsx")
+        // Even the file name comes from the built document; build it off the main thread.
+        scope.launch {
+            val name = runCatching { withContext(Dispatchers.Default) { build().fileStem } }.getOrDefault("khodroyar-report")
+            if (pdf) savePdf.launch("$name.pdf") else saveExcel.launch("$name.xlsx")
+        }
     }
 
     val serviceFilterLabel = state.serviceType?.let { "نوع: ${ReportBuilder.typeLabel(it)}" } ?: "همهٔ انواع"
@@ -491,7 +494,7 @@ private fun TypeDetail(
             IconButton(onClick = onShare, modifier = Modifier.testTag("report-detail-share")) { Icon(Icons.Outlined.IosShare, tr("اشتراک", "Share")) }
         }
         LazyColumn(
-            Modifier.weight(1f),
+            Modifier.weight(1f).testTag("report-detail-list"),
             contentPadding = PaddingValues(start = AppDimens.screenPadding, end = AppDimens.screenPadding, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {

@@ -27,7 +27,7 @@ jobs:
         ports: ['8000:8000']
         env:
           MOBSF_DISABLE_AUTHENTICATION: '1'
-          MOBSF_API_KEY: khodroyar-ci-local-only
+          MOBSF_API_KEY: ${{ github.run_id }}-local
     steps:
       - name: Download the release APK
         env:
@@ -40,15 +40,20 @@ jobs:
           fi
           ls -la apk
       - name: Wait for MobSF
+        env:
+          MOBSF_KEY: ${{ github.run_id }}-local
         run: |
-          for i in $(seq 1 60); do curl -sf http://localhost:8000/api/v1/scans -H 'Authorization: khodroyar-ci-local-only' >/dev/null && exit 0; sleep 5; done
+          # Ephemeral key of the throwaway local container (not a secret; it dies with the job).
+          for i in $(seq 1 60); do curl -sf http://localhost:8000/api/v1/scans -H "Authorization: $MOBSF_KEY" >/dev/null && exit 0; sleep 5; done
           echo "::warning title=MobSF::Server did not start"; exit 1
       - name: Upload, scan and fetch reports
+        env:
+          MOBSF_KEY: ${{ github.run_id }}-local
         run: |
           set -e
           APK=$(ls apk/*.apk 2>/dev/null | head -1)
           [ -n "$APK" ] || exit 0
-          AUTH='Authorization: khodroyar-ci-local-only'
+          AUTH="Authorization: $MOBSF_KEY"
           HASH=$(curl -sf -H "$AUTH" -F "file=@$APK" http://localhost:8000/api/v1/upload | python3 -c 'import json,sys; print(json.load(sys.stdin)["hash"])')
           curl -sf -H "$AUTH" -d "hash=$HASH" http://localhost:8000/api/v1/scan > /dev/null
           curl -sf -H "$AUTH" -d "hash=$HASH" http://localhost:8000/api/v1/report_json -o mobsf-report.json
