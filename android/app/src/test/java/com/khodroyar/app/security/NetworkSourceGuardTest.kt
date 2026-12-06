@@ -59,7 +59,7 @@ class NetworkSourceGuardTest {
         val js = main.resolve("assets/map/app.js").readText()
         assertEquals(setOf("tiles.openfreemap.org", "appassets.androidplatform.net"),
             Regex("""https://([a-z0-9.-]+)""").findAll(js + html).map { it.groupValues[1] }.toSet())
-        assertFalse(Regex("""(?i)api[-_]?key|neshan""").containsMatchIn(js + html))
+        assertTrue(!Regex("""(?i)api[-_]?key|neshan""").containsMatchIn(js + html))
         assertTrue("OpenStreetMap attribution stays visible", Regex("""attributionControl:\s*\{\s*compact:\s*false""").containsMatchIn(js))
         assertTrue(web.contains("NetService.OSM_MAP") && !web.contains("NESHAN"))
     }
