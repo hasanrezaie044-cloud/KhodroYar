@@ -79,7 +79,7 @@ class PublicationFixtures(unittest.TestCase):
         with patch.object(publication, 'audit_actual_apk'):
             publication.prepare(self.apk, self.path, output, HEAD)
         notes = (output / 'test-summary.md').read_text()
-        for term in ('دقیقاً سه سامانه', 'OpenRouter', 'Groq', 'دستیار آفلاین', 'کلید API هرگز در پشتیبان نیست', 'سیاست حریم خصوصی۷', 'Room 8', 'بازخوانی'):
+        for term in ('دقیقاً سه سامانه', 'OpenRouter', 'Groq', 'دستیار آفلاین', 'کلید API هرگز در پشتیبان نیست', 'سیاست حریم خصوصی۷', 'Room 9', 'بازخوانی'):
             self.assertIn(term, notes)
         self.assertNotIn('هفت اتصال', notes)
         self.assertTrue((output / 'KhodroYar-5.8.0-release-signed.apk').is_file())
