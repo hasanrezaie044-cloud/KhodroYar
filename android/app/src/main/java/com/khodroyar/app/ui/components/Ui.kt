@@ -102,6 +102,17 @@ fun String.toLatinDigits(): String {
 fun String.asDouble(): Double =
     toLatinDigits().replace(",", "").replace("٬", "").replace("٫", ".").trim().toDoubleOrNull() ?: 0.0
 
+/**
+ * Cleans typed decimal input: Persian/Arabic digits become Latin, the Persian decimal
+ * separator «٫» becomes '.', and only the first '.' is kept, so «۷٫۵» → "7.5" and
+ * «8.2.5» → "8.25". Used by every decimal field (hours, km, litres).
+ */
+fun String.decimalInput(): String {
+    val raw = toLatinDigits().replace('٫', '.').filter { it.isDigit() || it == '.' }
+    val dot = raw.indexOf('.')
+    return if (dot < 0) raw else raw.substring(0, dot + 1) + raw.substring(dot + 1).replace(".", "")
+}
+
 fun String.asInt(): Int =
     toLatinDigits().replace(",", "").replace("٬", "").trim().toDoubleOrNull()?.toInt() ?: 0
 
@@ -572,7 +583,7 @@ fun NumberField(
         colors = fieldColors(),
         value = value,
         onValueChange = { raw ->
-            val cleaned = raw.toLatinDigits().filter { it.isDigit() || it == '.' }
+            val cleaned = raw.decimalInput()
             onValue(cleaned)
         },
         modifier = modifier.fillMaxWidth(),
@@ -776,7 +787,7 @@ fun SuggestField(
     val matches = remember(value, suggestions) {
         suggestions.filter { it.isNotBlank() && (value.isBlank() || it.contains(value, true)) && it != value }.take(6)
     }
-    val onChange: (String) -> Unit = { onValue(if (numeric) it.toLatinDigits().filter { c -> c.isDigit() || c == '.' } else it) }
+    val onChange: (String) -> Unit = { onValue(if (numeric) it.decimalInput() else it) }
     val options = KeyboardOptions(keyboardType = if (numeric) KeyboardType.Decimal else KeyboardType.Text, imeAction = imeAction)
     val chips: @Composable (Modifier) -> Unit = { m ->
         if (matches.isNotEmpty()) FlowRow(

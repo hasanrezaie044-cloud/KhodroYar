@@ -375,6 +375,10 @@ class OrbitUiSmokeTest {
     @Test fun versionThreeAcceptanceCannotBypassAutomaticModelPolicy() = assertPreviousPolicy(3)
     @Test fun versionFourAcceptanceCannotBypassMultiProviderCostAndDataPolicy() = assertPreviousPolicy(4)
 
+    /** Exact value of a text field (placeholder text excluded). */
+    private fun editableText(value: String) =
+        SemanticsMatcher.expectValue(SemanticsProperties.EditableText, androidx.compose.ui.text.AnnotatedString(value))
+
     private fun assertPreviousPolicy(previous: Int) {
         val settings = SettingsStore.get(context)
         val pin = com.khodroyar.app.security.PinStore(context)
@@ -462,6 +466,12 @@ class OrbitUiSmokeTest {
         compose.onNodeWithContentDescription("افزایش پایان").performClick()
         compose.onNodeWithContentDescription("ساعت شروع: 07:00").assertExists()
         compose.onNodeWithContentDescription("ساعت پایان: 17:00").assertExists()
+        // 6.1.0: hours are manual only — start/end never fill or change them.
+        compose.onNodeWithTag("wizard-hours").assert(editableText(""))
+        compose.onNodeWithTag("wizard-hours").performTextInput("7.5")
+        compose.onNodeWithContentDescription("افزایش پایان").performClick()
+        compose.onNodeWithContentDescription("ساعت پایان: 17:15").assertExists()
+        compose.onNodeWithTag("wizard-hours").assert(editableText("7.5"))
         compose.onNodeWithTag("wizard-type-mission").performClick()
         shot("r5-wizard-1")
         compose.onNodeWithTag("wizard-next").performClick()
@@ -483,7 +493,9 @@ class OrbitUiSmokeTest {
         val saved = runBlocking { AppDatabase.get(context).services().allOnce() }.first { it.id !in (0..5).map { m -> "ui-service-$m" } }
         assertEquals("mission", saved.type)
         assertEquals(90.0, saved.km, 0.0)
-        assertEquals(10.0, saved.hours, 0.0)
+        assertEquals(7.5, saved.hours, 0.0)
+        assertEquals(7.5, saved.workHours, 0.0)
+        assertEquals("17:15", saved.endTime)
         assertEquals("مبارکه", saved.origin)
         assertEquals("اصفهان", saved.destination)
         // Tab mode starts a fresh entry on step 1.
@@ -501,6 +513,13 @@ class OrbitUiSmokeTest {
         compose.onNodeWithTag("wizard-back").performClick()
         compose.onNodeWithText("مسیر و کارکرد").assertIsDisplayed()
         compose.onNodeWithContentDescription("کیلومتر: 80").assertExists()
+        // Editing keeps the stored manual hours (3.5) even though start/end are 08:00–11:30.
+        compose.onNodeWithTag("wizard-back").performClick()
+        compose.onNodeWithTag("wizard-hours").assert(editableText("3.5"))
+        compose.onNodeWithContentDescription("افزایش پایان").performClick()
+        compose.onNodeWithTag("wizard-hours").assert(editableText("3.5"))
+        compose.onNodeWithTag("wizard-next").performClick()
+        compose.onNodeWithText("مسیر و کارکرد").assertIsDisplayed()
         // «همه در یک صفحه» carries the record into the one-page form, still as an edit.
         compose.onNodeWithTag("wizard-one-page").performClick()
         compose.onNodeWithText("ویرایش سرویس").assertIsDisplayed()

@@ -191,13 +191,9 @@ private fun ServiceWizardBody(
         ?: if (!manualResolved) ServiceType.fromWire(editing?.type) else (detectedType ?: ServiceType.NIGHT)
     val effectiveRequest = if (type == ServiceType.FIXED) "" else requestNumber.trim()
 
-    // «ساعت کارکرد … خودکار | قابل ویرایش»: follows start/end until the driver edits it; never rewrites a saved value.
-    val spanHours = remember(startTime, endTime) {
-        val a = TimeRates.timeToMinutes(startTime); val b = TimeRates.timeToMinutes(endTime)
-        if (a == null || b == null || a == b) null else (((b - a) + 1440) % 1440) / 60.0
-    }
-    var hoursAuto by remember { mutableStateOf(editing == null || editing.hours <= 0.0) }
-    LaunchedEffect(spanHours) { if (hoursAuto && spanHours != null) hours = spanHours.trimNumber() }
+    // 6.1.0: «ساعت کارکرد» is typed by the driver only. Start/end never fill, suggest or overwrite it, and an
+    // edited record keeps exactly the value it was saved with. Start/end still drive type detection and the
+    // night/dawn split inside IncomeCalculator, which scales those brackets to this manual value.
 
     // Photo: picked files are tracked and removed unless they become the saved photo (or move to the one-page form).
     val sessionFiles = remember { mutableListOf<String>() }
@@ -222,6 +218,7 @@ private fun ServiceWizardBody(
     val suggestPassengers by repository.suggestions("passengers").collectAsState(initial = emptyList())
     val suggestKm by repository.suggestions("km").collectAsState(initial = emptyList())
     val suggestToll by repository.suggestions("tollCount").collectAsState(initial = emptyList())
+    val suggestHours by repository.suggestions("hours").collectAsState(initial = emptyList())
     val presets = remember(settings.servicePresetsJson) { ServicePresets.parse(settings.servicePresetsJson) }
 
     val breakdown = remember(type, km, hours, startTime, endTime, tollCount, missionFood, missionToll, missionFine, rates) {
@@ -295,7 +292,6 @@ private fun ServiceWizardBody(
 
     // Dialog state
     var timeDialog by remember { mutableStateOf<Boolean?>(null) } // true = start, false = end
-    var hoursDialog by remember { mutableStateOf(false) }
     var kmDialog by remember { mutableStateOf(false) }
     var tollDialog by remember { mutableStateOf(false) }
     var passengerDialog by remember { mutableStateOf(false) }
@@ -326,14 +322,14 @@ private fun ServiceWizardBody(
                         color = scheme.onSurfaceVariant)
                     Text(
                         when (step) { 1 -> "کِی و چه نوع سرویسی؟"; 2 -> "مسیر و کارکرد"; else -> "جزئیات و تأیید" },
-                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 21.sp, lineHeight = 30.sp), fontWeight = FontWeight.Bold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("wizard-title"),
+                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp, lineHeight = 26.sp), fontWeight = FontWeight.Bold,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("wizard-title"),
                     )
                 }
                 if (step < 3) TextButton(onClick = {
                     keepFlag[0] = attachmentPath.takeIf { it.isNotBlank() }
                     onOnePage(draft(), manualType)
-                }, modifier = Modifier.testTag("wizard-one-page")) {
+                }, modifier = Modifier.testTag("wizard-one-page"), contentPadding = PaddingValues(horizontal = 8.dp)) {
                     Text("همه در یک صفحه", fontWeight = FontWeight.Bold, maxLines = 1)
                 }
             }
@@ -372,6 +368,16 @@ private fun ServiceWizardBody(
                         ) { dateDialog = true }
                     }
                     Spacer(Modifier.height(12.dp))
+                    WizardHoursCard(
+                        value = hours, onValue = { hours = it.decimalInput() },
+                        suggestions = suggestHours.filter { it.isNotBlank() && it != hours }.take(4),
+                        fixedAmount = type in ServiceType.FIXED_AMOUNT_TYPES,
+                    )
+                    Row(Modifier.padding(top = 14.dp, bottom = 6.dp, start = 2.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("ساعت شروع و پایان", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text("— اختیاری", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+                    }
                     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(true, false).forEach { isStart ->
                             val value = if (isStart) startTime else endTime
@@ -392,19 +398,12 @@ private fun ServiceWizardBody(
                             }
                         }
                     }
-                    Row(Modifier.padding(top = 10.dp, start = 2.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Surface(onClick = { hoursDialog = true }, shape = RoundedCornerShape(50), color = scheme.secondaryContainer,
-                            contentColor = scheme.onSecondaryContainer, modifier = Modifier.testTag("wizard-hours")) {
-                            Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Icon(Icons.Outlined.Timer, null, Modifier.size(16.dp))
-                                Text("ساعت کارکرد: " + (if (hours.asDouble() > 0) "${hours.asDouble().trimNumber()} ساعت" else "—"),
-                                    style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1)
-                            }
-                        }
-                        Text(if (hoursAuto) "خودکار  |  قابل ویرایش" else "دستی  |  قابل ویرایش", style = MaterialTheme.typography.labelMedium,
-                            color = scheme.onSurfaceVariant, maxLines = 1)
+                    Row(Modifier.fillMaxWidth().padding(top = 8.dp).background(scheme.surfaceContainerLow, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp).testTag("wizard-time-note"),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Outlined.Info, null, Modifier.size(16.dp), tint = scheme.onSurfaceVariant)
+                        Text("شروع/پایان فقط برای تشخیص نوع سرویس و درصد شب/سحر استفاده می‌شود؛ ساعت کارکرد را تغییر نمی‌دهد.",
+                            style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
                     }
                     Text("نوع سرویس", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(top = 16.dp, bottom = 8.dp, start = 2.dp))
@@ -714,10 +713,6 @@ private fun ServiceWizardBody(
             },
         )
     }
-    if (hoursDialog) NumberDialog("ساعت کارکرد", hours, "ساعت", onDismiss = { hoursDialog = false }) {
-        hours = it; hoursAuto = it.isBlank(); hoursDialog = false
-        if (hoursAuto && spanHours != null) hours = spanHours.trimNumber()
-    }
     if (kmDialog) NumberDialog("کیلومتر", km, "کم", onDismiss = { kmDialog = false }) { km = it; kmDialog = false }
     if (tollDialog) NumberDialog("تعداد عوارضی", tollCount, "", onDismiss = { tollDialog = false }) {
         tollCount = it.asInt().takeIf { n -> n > 0 }?.toString() ?: ""; tollDialog = false
@@ -935,6 +930,63 @@ private fun MiniMoney(label: String, value: String, onValue: (String) -> Unit, m
             colors = tileFieldColors(),
             modifier = Modifier.fillMaxWidth(),
         )
+    }
+}
+
+/**
+ * R6 (6.1.0) manual working-hours card: the only source of a service's hours. Decimal input (7.5, 8.25),
+ * the driver's own previous values as one-tap chips, and no link to start/end at all.
+ */
+@Composable
+private fun WizardHoursCard(value: String, onValue: (String) -> Unit, suggestions: List<String>, fixedAmount: Boolean) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(shape = RoundedCornerShape(20.dp), color = scheme.surfaceContainerLow, border = BorderStroke(1.5.dp, scheme.primary),
+        modifier = Modifier.fillMaxWidth().testTag("wizard-hours-card")) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Outlined.Timer, null, Modifier.size(20.dp), tint = scheme.primary)
+                Text("ساعت کارکرد", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.weight(1f))
+                Surface(shape = RoundedCornerShape(50), color = scheme.primaryContainer, contentColor = scheme.onPrimaryContainer) {
+                    Text("دستی", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp))
+                }
+            }
+            val big = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold, color = scheme.onSurface)
+            Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.foundation.text.BasicTextField(
+                    value = value, onValueChange = onValue, singleLine = true, textStyle = big,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(scheme.primary),
+                    modifier = Modifier.weight(1f).testTag("wizard-hours"),
+                    decorationBox = { inner ->
+                        Box(contentAlignment = Alignment.CenterStart) {
+                            if (value.isEmpty()) Text("مثلاً ۸٫۵", style = big.copy(color = scheme.outline, fontWeight = FontWeight.Medium))
+                            inner()
+                        }
+                    },
+                )
+                Text("ساعت", style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant)
+            }
+            Text(
+                when {
+                    fixedAmount -> "برای این نوع، مبلغ ثابت است و ساعت در درآمد اثری ندارد."
+                    value.isBlank() -> "ساعت کارکرد را خودتان وارد کنید؛ از شروع و پایان حساب نمی‌شود. اعشار مجاز است (مثلاً ۷٫۵)."
+                    else -> "فقط همین عدد ذخیره می‌شود و هرگز خودکار عوض نمی‌شود."
+                },
+                style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp),
+            )
+            if (suggestions.isNotEmpty()) Row(Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("مقادیر قبلی شما:", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+                suggestions.forEachIndexed { k, v ->
+                    Surface(onClick = { onValue(v) }, shape = RoundedCornerShape(50), color = scheme.surface,
+                        border = BorderStroke(1.dp, scheme.outlineVariant), modifier = Modifier.testTag("wizard-hours-suggestion-$k")) {
+                        Text(v, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+                    }
+                }
+            }
+        }
     }
 }
 

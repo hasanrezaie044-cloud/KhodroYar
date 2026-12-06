@@ -37,7 +37,6 @@ import com.khodroyar.app.core.rates.IncomeCalculator
 import com.khodroyar.app.core.rates.RatesByYear
 import com.khodroyar.app.core.rates.ServiceType
 import com.khodroyar.app.core.rates.ServiceTypeDetector
-import com.khodroyar.app.core.rates.TimeRates
 import com.khodroyar.app.data.attachments.Attachments
 import com.khodroyar.app.data.db.ServiceEntity
 import com.khodroyar.app.data.prefs.ServicePreset
@@ -469,21 +468,11 @@ private fun ServiceFormBody(
             val kmAverage = remember(allServices) {
                 allServices.take(30).map { it.km }.filter { it > 0 }.takeIf { it.isNotEmpty() }?.average()
             }
-            // Board 03: hours offered from the start/end times. Only a suggestion chip — never written
-            // silently, so a saved service's hours (and income) stay exactly what the driver entered.
-            val spanHours = remember(startTime, endTime) {
-                val a = TimeRates.timeToMinutes(startTime); val b = TimeRates.timeToMinutes(endTime)
-                if (a == null || b == null || a == b) null else (((b - a) + 1440) % 1440) / 60.0
-            }
-            val hoursFromSpan = spanHours != null && hours.asDouble() == spanHours
-            val hoursSuggestions = remember(suggestHours, spanHours) {
-                val span = spanHours?.trimNumber()
-                if (span == null) suggestHours else listOf(span) + suggestHours.filter { it != span }
-            }
+            // 6.1.0: working hours are entered manually only — no value or suggestion is derived from start/end.
+            // Suggestions are the driver's own previously typed values; decimals such as 7.5 or 8.25 are accepted.
             FieldPair(
-                { SuggestField("ساعت کارکرد", hours, { hours = it }, hoursSuggestions, numeric = true, look = FieldLook.TILE, icon = Icons.Outlined.Timer,
-                    badge = if (hoursFromSpan) "خودکار" else null,
-                    supporting = if (hoursFromSpan) "از روی شروع و پایان" else null,
+                { SuggestField("ساعت کارکرد", hours, { hours = it }, suggestHours, numeric = true, look = FieldLook.TILE, icon = Icons.Outlined.Timer,
+                    supporting = "دستی، مثلاً ۷٫۵",
                     onDeleteSuggestion = { item -> scope.launch { repository.deleteSuggestion("hours", item) } }) },
                 { SuggestField("کیلومتر", km, { km = it }, suggestKm, numeric = true, look = FieldLook.TILE, icon = Icons.Outlined.Speed,
                     supporting = kmAverage?.let { "میانگین شما: ${money(it)}" },
