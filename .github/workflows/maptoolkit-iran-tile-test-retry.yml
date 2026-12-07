@@ -1,0 +1,67 @@
+name: Temporary Maptoolkit Iran Tile Test Retry
+
+on:
+  push:
+    branches:
+      - arena/c66aaad2-khodroyar-v4-1-0-jdk25-phase1
+    paths:
+      - .github/workflows/maptoolkit-iran-tile-test-retry.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-map-tiles:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Maptoolkit style for Isfahan
+        shell: bash
+        run: |
+          set -euo pipefail
+          STYLE_URL="https://styles.maptoolkit.org/summer.json"
+          echo "Checking style endpoint..."
+          curl --fail --silent --show-error --location "$STYLE_URL" -o /tmp/style.json
+          jq -e '.version == 8 and (.sources | length > 0)' /tmp/style.json >/dev/null
+          echo "STYLE_OK: style JSON is valid and contains map sources."
+          jq -r '.metadata // {} | tostring' /tmp/style.json > /tmp/metadata.txt
+          echo "Attribution metadata:"
+          head -c 1000 /tmp/metadata.txt
+          echo
+      - name: Check vector tile coverage around Isfahan
+        shell: bash
+        run: |
+          set -euo pipefail
+          SOURCE_URL="$(jq -r '.sources | to_entries[0].value.url // empty' /tmp/style.json)"
+          if [ -z "$SOURCE_URL" ]; then
+            SOURCE_URL="$(jq -r '.sources | to_entries[0].value.tiles[0] // empty' /tmp/style.json)"
+          fi
+          if [ -z "$SOURCE_URL" ]; then
+            echo "Could not locate a vector tile source in the style."
+            jq '.sources' /tmp/style.json
+            exit 1
+          fi
+          if [[ "$SOURCE_URL" == *.json ]]; then
+            echo "Fetching TileJSON: $SOURCE_URL"
+            curl --fail --silent --show-error --location "$SOURCE_URL" -o /tmp/tilejson.json
+            TILE_TEMPLATE="$(jq -r '.tiles[0] // empty' /tmp/tilejson.json)"
+          else
+            TILE_TEMPLATE="$SOURCE_URL"
+          fi
+          if [ -z "$TILE_TEMPLATE" ]; then
+            echo "Could not resolve a tile URL template."
+            jq '.' /tmp/tilejson.json 2>/dev/null || true
+            exit 1
+          fi
+          TILE_URL="${TILE_TEMPLATE//\{z\}/12}"
+          TILE_URL="${TILE_URL//\{x\}/2635}"
+          TILE_URL="${TILE_URL//\{y\}/1654}"
+          TILE_URL="${TILE_URL//\{ratio\}/}"
+          echo "Requesting Isfahan vector tile z12/x2635/y1654..."
+          HTTP_CODE="$(curl --silent --show-error --location --output /tmp/isfahan.tile --write-out '%{http_code}' "$TILE_URL")"
+          echo "TILE_HTTP_STATUS=$HTTP_CODE"
+          if [ "$HTTP_CODE" != "200" ] || [ ! -s /tmp/isfahan.tile ]; then
+            echo "Tile request failed or returned an empty body."
+            exit 1
+          fi
+          echo "TILE_OK: received $(wc -c < /tmp/isfahan.tile) bytes."
