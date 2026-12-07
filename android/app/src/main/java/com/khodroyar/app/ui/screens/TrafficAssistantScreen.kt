@@ -418,7 +418,7 @@ private fun NewRouteDialog(onDismiss: () -> Unit, onSave: suspend (String, Strin
     var minutes by rememberSaveable { mutableStateOf("") }
     var message by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
-    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val clipContext = androidx.compose.ui.platform.LocalContext.current
     val o = TrafficRoutes.parsePoint(origin)
     val d = TrafficRoutes.parsePoint(destination)
     val distanceKm = if (o != null && d != null) TrafficRoutes.distanceMeters(o, d) / 1000 else null
@@ -439,7 +439,9 @@ private fun NewRouteDialog(onDismiss: () -> Unit, onSave: suspend (String, Strin
             },
             trailingIcon = {
                 IconButton(onClick = {
-                    clipboard.getText()?.text?.takeIf { it.isNotBlank() }?.let { onValue(it.trim().take(2048)); message = null }
+                    val clip = (clipContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager)?.primaryClip
+                    clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(clipContext)?.toString()?.takeIf { it.isNotBlank() }
+                        ?.let { onValue(it.trim().take(2048)); message = null }
                 }, modifier = Modifier.testTag("$tag-paste")) { Icon(Icons.Outlined.ContentPaste, "چسباندن $label") }
             },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),

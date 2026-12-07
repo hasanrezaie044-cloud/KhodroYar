@@ -682,24 +682,15 @@ private fun ServiceWizardBody(
         val value = if (isStart) startTime else endTime
         val minutes = TimeRates.timeToMinutes(value) ?: if (isStart) 7 * 60 else 17 * 60
         val state = rememberTimePickerState(initialHour = (minutes / 60).coerceIn(0, 23), initialMinute = (minutes % 60).coerceIn(0, 59), is24Hour = true)
-        var keyboardMode by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { timeDialog = null },
             modifier = Modifier.testTag("time-dialog"),
-            title = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (isStart) "ساعت شروع" else "ساعت پایان", Modifier.weight(1f))
-                    IconButton(onClick = { keyboardMode = !keyboardMode }, modifier = Modifier.testTag("time-mode")) {
-                        Icon(if (keyboardMode) Icons.Outlined.Schedule else Icons.Outlined.Keyboard,
-                            if (keyboardMode) "انتخاب با ساعت" else "وارد کردن با صفحه‌کلید")
-                    }
-                }
-            },
+            title = { Text(if (isStart) "ساعت شروع" else "ساعت پایان") },
             // Clock digits are laid out left-to-right in both languages.
             text = {
                 androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr) {
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        if (keyboardMode) TimeInput(state = state) else TimePicker(state = state)
+                        TimePicker(state = state)
                     }
                 }
             },
