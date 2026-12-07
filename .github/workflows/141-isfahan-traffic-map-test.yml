@@ -1,0 +1,99 @@
+name: Temporary 141 Isfahan Traffic Map Test
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - arena/c66aaad2-khodroyar-v4-1-0-jdk25-phase1
+    paths:
+      - ".github/workflows/141-isfahan-traffic-map-test.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test-141-traffic-map:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fetch Isfahan traffic map from 141
+        id: test
+        shell: bash
+        run: |
+          python -m pip install --quiet curl_cffi pillow
+          python <<'PY'
+          import json, os, sys
+          from urllib.parse import urljoin
+          from curl_cffi import requests
+          from PIL import Image
+          from io import BytesIO
+
+          base = "https://api.141.ir"
+          headers = {
+              "Accept": "application/json, text/plain, */*",
+              "Accept-Language": "fa-IR,fa;q=0.9,en;q=0.8",
+              "Origin": "https://141.ir",
+              "Referer": "https://141.ir/",
+              "sec-fetch-site": "same-site",
+              "sec-fetch-mode": "cors",
+              "sec-fetch-dest": "empty",
+          }
+          s = requests.Session(impersonate="chrome", headers=headers, timeout=25)
+          p = s.get(base + "/provinces")
+          print("PROVINCES_HTTP:", p.status_code)
+          p.raise_for_status()
+          data = p.json()["data"]["provinces"]
+          hits = [x for x in data if x.get("name_fa", "").replace("ك","ک").replace("ي","ی") == "اصفهان"]
+          if len(hits) != 1:
+              raise SystemExit(f"Could not uniquely resolve Isfahan province: {len(hits)} matches")
+          province_id = hits[0]["id"]
+          print("PROVINCE_ID:", province_id)
+
+          r = s.get(base + "/trafficimage", params={"id": province_id})
+          print("TRAFFIC_API_HTTP:", r.status_code)
+          r.raise_for_status()
+          payload = r.json()
+          image_url = payload.get("data")
+          if not isinstance(image_url, str) or not image_url.strip():
+              raise SystemExit("141 returned no traffic map image URL")
+          image_url = urljoin("https://141.ir/", image_url)
+          print("IMAGE_URL_HOST:", image_url.split("/")[2])
+
+          img_response = s.get(image_url, headers={
+              "Accept": "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+              "Referer": "https://141.ir/",
+          })
+          print("IMAGE_HTTP:", img_response.status_code)
+          print("IMAGE_CONTENT_TYPE:", img_response.headers.get("content-type", ""))
+          print("IMAGE_BYTES:", len(img_response.content))
+          img_response.raise_for_status()
+          try:
+              im = Image.open(BytesIO(img_response.content))
+              im.verify()
+              im = Image.open(BytesIO(img_response.content))
+              print("IMAGE_FORMAT:", im.format)
+              print("IMAGE_SIZE:", f"{im.width}x{im.height}")
+              ext = {"PNG":"png", "JPEG":"jpg", "WEBP":"webp"}.get(im.format, "img")
+              path = f"isfahan-141-traffic-map.{ext}"
+              with open(path, "wb") as f:
+                  f.write(img_response.content)
+              with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+                  f.write(f"artifact_file={path}\n")
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+                  f.write("## ۱۴۱ – نقشه ترافیک استان اصفهان\n\n")
+                  f.write(f"- شناسه استان: {province_id}\n")
+                  f.write(f"- پاسخ API: HTTP {r.status_code}\n")
+                  f.write(f"- دریافت تصویر: HTTP {img_response.status_code}\n")
+                  f.write(f"- ابعاد تصویر: {im.width}×{im.height}\n")
+                  f.write(f"- حجم: {len(img_response.content):,} bytes\n")
+                  f.write("\nتصویر خام برای بررسی دستی به‌صورت Artifact ذخیره شد.\n")
+          except Exception as e:
+              raise SystemExit(f"Response is not a valid raster image: {e}")
+          PY
+      - name: Upload map image for visual inspection
+        uses: actions/upload-artifact@v4
+        with:
+          name: 141-isfahan-traffic-map
+          path: isfahan-141-traffic-map.*
+          if-no-files-found: error
+          retention-days: 3
