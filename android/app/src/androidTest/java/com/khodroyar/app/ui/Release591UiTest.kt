@@ -196,7 +196,7 @@ class Release591UiTest {
         waitForTag("search-hit-d_ins-valid")
         compose.onNodeWithTag("search-hit-d_ins-valid").performClick()
         waitForTag("record-details")
-        compose.onNodeWithText("بیمه شخص ثالث", substring = true).assertExists()
+        compose.onNodeWithTag("record-details-title").assertTextContains("بیمه شخص ثالث")
     }
 
     @Test fun reportFilterButtonOpensAWorkingFilterSheet() {
