@@ -79,6 +79,7 @@ private fun HistoryList(repository: AppRepository, onEditService: (ServiceEntity
     val prefix = "$year/${month.toString().padStart(2, '0')}"
     val notCurrentMonth = year != start.year || month != start.month
     var monthOpen by rememberSaveable { mutableStateOf(false) }
+    var drillOpen by remember { mutableStateOf(false) }
     val monthSeen = remember { mutableIntStateOf(monthRequests) }
     LaunchedEffect(monthRequests) { if (monthRequests != monthSeen.intValue) { monthSeen.intValue = monthRequests; monthOpen = !monthOpen } }
     val today = remember { Jalali.todayString() }
@@ -103,7 +104,8 @@ private fun HistoryList(repository: AppRepository, onEditService: (ServiceEntity
         if (monthOpen || notCurrentMonth) item(key = "month") {
             MonthNavigator(year, month,
                 onPrevious = { if (month == 1) { month = 12; year -= 1 } else month -= 1 },
-                onNext = { if (month == 12) { month = 1; year += 1 } else month += 1 })
+                onNext = { if (month == 12) { month = 1; year += 1 } else month += 1 },
+                onTitleClick = { drillOpen = true })
         }
         item(key = "filters") {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.testTag("history-filters")) {
@@ -163,6 +165,8 @@ private fun HistoryList(repository: AppRepository, onEditService: (ServiceEntity
         }
     }
 
+    if (drillOpen) JalaliDrillPickerDialog(initialYear = year, initialMonth = month, pickDay = false,
+        title = tr("انتخاب ماه", "Choose a month"), onDismiss = { drillOpen = false }) { y, m, _ -> year = y; month = m; drillOpen = false }
     detailKey?.let { key ->
         RecordDetailsPage(
             repository = repository,
@@ -175,6 +179,7 @@ private fun HistoryList(repository: AppRepository, onEditService: (ServiceEntity
                     RecordKind.SERVICE -> services.firstOrNull { it.id == k.id }?.let(onEditService)
                     RecordKind.FUEL -> onOpenTool(ToolDestination.FUEL)
                     RecordKind.MAINTENANCE -> onOpenTool(ToolDestination.MAINTENANCE)
+                    RecordKind.INSURANCE -> onOpenTool(ToolDestination.INSURANCE)
                     else -> onOpenTool(ToolDestination.FINANCE)
                 }
             },

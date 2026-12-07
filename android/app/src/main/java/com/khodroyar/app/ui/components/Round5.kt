@@ -10,8 +10,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.ChevronLeft
-import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.draw.clip
@@ -319,18 +319,30 @@ fun shortDayLabel(date: String, time: String = ""): String {
     return if (time.isNotBlank()) "$day $time" else day
 }
 
-/** «‹ آذر ۱۴۰۵ ›» month pill. In RTL the start (right) chevron goes forward in time, as on the boards. */
+/**
+ * «‹ آذر ۱۴۰۵ ›» month pill. 6.5.0: chronological like every other month header in the app — the start-side
+ * (right in Persian) button goes back in time and points outward, the end-side (left) button goes forward.
+ * The arrows are auto-mirrored, so English (LTR) reads the same way. Tapping the label opens [onPickMonth].
+ */
 @Composable
-fun MonthPill(label: String, onPrevious: () -> Unit, onNext: () -> Unit, modifier: Modifier = Modifier) {
+fun MonthPill(label: String, onPrevious: () -> Unit, onNext: () -> Unit, modifier: Modifier = Modifier, onPickMonth: (() -> Unit)? = null) {
     val scheme = MaterialTheme.colorScheme
     Surface(modifier, shape = RoundedCornerShape(50), color = scheme.surfaceContainer) {
         Row(Modifier.padding(5.dp), verticalAlignment = Alignment.CenterVertically) {
-            Surface(onClick = onNext, shape = CircleShape, color = scheme.surfaceContainerLowest, modifier = Modifier.size(36.dp)) {
-                Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.ChevronLeft, tr("ماه بعد", "Next month"), Modifier.size(20.dp)) }
+            Surface(onClick = onPrevious, shape = CircleShape, color = scheme.surfaceContainerLowest, modifier = Modifier.size(36.dp).testTag("month-pill-prev")) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, tr("ماه قبل", "Previous month"), Modifier.size(20.dp))
+                }
             }
-            Text(label, Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
-            Surface(onClick = onPrevious, shape = CircleShape, color = scheme.surfaceContainerLowest, modifier = Modifier.size(36.dp)) {
-                Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.ChevronRight, tr("ماه قبل", "Previous month"), Modifier.size(20.dp)) }
+            val labelModifier = Modifier.padding(horizontal = 4.dp).then(
+                if (onPickMonth != null) Modifier.clip(RoundedCornerShape(50)).clickable(onClickLabel = tr("انتخاب ماه و سال", "Choose month and year"), onClick = onPickMonth)
+                else Modifier
+            ).padding(horizontal = 8.dp, vertical = 6.dp).testTag("month-pill-label")
+            Text(label, labelModifier, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
+            Surface(onClick = onNext, shape = CircleShape, color = scheme.surfaceContainerLowest, modifier = Modifier.size(36.dp).testTag("month-pill-next")) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, tr("ماه بعد", "Next month"), Modifier.size(20.dp))
+                }
             }
         }
     }
@@ -338,7 +350,9 @@ fun MonthPill(label: String, onPrevious: () -> Unit, onNext: () -> Unit, modifie
 
 /** Round-5 segmented tabs: a pill track with the selected tab as a raised white pill (مالی). */
 @Composable
-fun <T> PillSegmented(options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit, modifier: Modifier = Modifier) {
+fun <T> PillSegmented(options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit, modifier: Modifier = Modifier,
+                      /** 6.5.0: icon-only tabs (مالی); the label stays the accessible name of each tab. */
+                      icon: ((T) -> ImageVector)? = null) {
     val scheme = MaterialTheme.colorScheme
     Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(50), color = scheme.surfaceContainer) {
         Row(Modifier.selectableGroup().padding(5.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -346,12 +360,15 @@ fun <T> PillSegmented(options: List<T>, selected: T, label: (T) -> String, onSel
                 val on = option == selected
                 Surface(
                     modifier = Modifier.weight(1f).heightIn(min = 46.dp).clip(RoundedCornerShape(50))
-                        .selectable(selected = on, role = Role.Tab, onClick = { onSelect(option) }),
+                        .selectable(selected = on, role = Role.Tab, onClick = { onSelect(option) })
+                        .then(if (icon != null) Modifier.semantics { contentDescription = label(option) } else Modifier),
                     shape = RoundedCornerShape(50),
                     color = if (on) scheme.surfaceContainerLowest else Color.Transparent,
                     shadowElevation = if (on) 1.dp else 0.dp,
                 ) {
-                    Box(Modifier.padding(horizontal = 4.dp, vertical = 10.dp), contentAlignment = Alignment.Center) {
+                    if (icon != null) Box(Modifier.padding(horizontal = 4.dp, vertical = 10.dp), contentAlignment = Alignment.Center) {
+                        Icon(icon(option), null, Modifier.size(24.dp), tint = if (on) scheme.primary else scheme.onSurfaceVariant)
+                    } else Box(Modifier.padding(horizontal = 4.dp, vertical = 10.dp), contentAlignment = Alignment.Center) {
                         Text(label(option), style = MaterialTheme.typography.labelLarge, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
                             color = if (on) scheme.primary else scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center)

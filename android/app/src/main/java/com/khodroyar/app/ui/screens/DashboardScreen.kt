@@ -66,6 +66,11 @@ fun DashboardScreen(
     onOpenNotifications: () -> Unit = {},
     onOpenFinance: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
+    /** 6.5.0: the «ثبت سریع» type cookies (moved here from the old ＋ sheet). */
+    onQuickPick: (QuickAddTarget) -> Unit = {},
+    /** Set by the bottom bar's «ثبت»: scroll to and briefly highlight «ثبت سریع», then [onQuickFocused]. */
+    focusQuick: Boolean = false,
+    onQuickFocused: () -> Unit = {},
 ) {
     val today = remember { Jalali.todayString() }
     val ymd = remember(today) { Jalali.parse(today) ?: Jalali.today() }
@@ -95,8 +100,22 @@ fun DashboardScreen(
     val goal = settings.monthlyIncomeGoal
     var vehicleDialog by rememberSaveable { mutableStateOf(false) }
 
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    var quickHighlight by remember { mutableStateOf(false) }
+    LaunchedEffect(focusQuick) {
+        if (focusQuick) {
+            // chips, hero and KPI grid come first; the Quick Registration area is the fourth item.
+            listState.animateScrollToItem(3)
+            quickHighlight = true
+            onQuickFocused() // ends this effect (its key changes); the highlight clears below
+        }
+    }
+    LaunchedEffect(quickHighlight) {
+        if (quickHighlight) { kotlinx.coroutines.delay(1600); quickHighlight = false }
+    }
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
+            state = listState,
             modifier = Modifier.testTag("dashboard-list"),
             contentPadding = PaddingValues(start = AppDimens.screenPadding, end = AppDimens.screenPadding, top = 2.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -149,11 +168,16 @@ fun DashboardScreen(
                     }
                 }
             }
+            // 6.5.0: the Quick Registration area — the existing shortcut row, then every option of the former ＋ sheet.
             item(key = "home-shortcuts") {
-                Shortcuts(onAddService, onOpenMaintenance, onOpenAssistant, onOpenCalendar)
+                Column(verticalArrangement = Arrangement.spacedBy(AppDimens.gap)) {
+                    Shortcuts(onAddService, onOpenMaintenance, onOpenAssistant, onOpenCalendar)
+                    QuickRegistrationSection(repository, highlighted = quickHighlight, onPick = onQuickPick)
+                }
             }
             recentEntry?.let { entry -> item(key = "home-recent") { RecentQuickEntryCard(entry, onEditQuick, onUndoQuick) } }
-            if (!settings.privacyMode) {
+            // 6.5.0: hidden unless turned on in Settings › App appearance; when off it takes no space at all.
+            if (settings.showHomeTrend && !settings.privacyMode) {
                 item(key = "home-trend") {
                     TrendSection(dailyRows = dailyTrendRows, today = today, onOpenReports = onOpenReports, monthlyGoal = goal)
                 }

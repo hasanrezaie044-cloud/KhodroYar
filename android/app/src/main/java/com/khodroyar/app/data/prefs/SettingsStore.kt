@@ -59,6 +59,8 @@ data class AppSettings(
     val textScale: Float = 1f,
     /** Board 26: short, spring-free animations. */
     val reduceMotion: Boolean = false,
+    /** 6.5.0: the home «روند عملکرد» chart; hidden by default (Settings › App appearance). */
+    val showHomeTrend: Boolean = false,
     val monthlyIncomeGoal: Double = 0.0,
     // reminder switches — each independently switchable
     val remindDailySummary: Boolean = false,
@@ -224,6 +226,7 @@ class SettingsStore private constructor(context: Context) {
         privacyMode = prefs.getBoolean(K_PRIVACY, false),
         textScale = prefs.getFloat(K_TEXT_SCALE, 1f).let { if (it.isFinite()) it.coerceIn(0.85f, 1.3f) else 1f },
         reduceMotion = prefs.getBoolean(K_REDUCE_MOTION, false),
+        showHomeTrend = prefs.getBoolean(K_HOME_TREND, false),
         monthlyIncomeGoal = prefs.getFloat(K_GOAL, 0f).toDouble(),
         remindDailySummary = prefs.getBoolean(K_R_DAILY, false),
         remindWeeklySummary = prefs.getBoolean(K_R_WEEKLY, false),
@@ -288,6 +291,7 @@ class SettingsStore private constructor(context: Context) {
             .putBoolean(K_PRIVACY, s.privacyMode)
             .putFloat(K_TEXT_SCALE, s.textScale)
             .putBoolean(K_REDUCE_MOTION, s.reduceMotion)
+            .putBoolean(K_HOME_TREND, s.showHomeTrend)
             .putFloat(K_GOAL, s.monthlyIncomeGoal.toFloat())
             .putBoolean(K_R_DAILY, s.remindDailySummary)
             .putBoolean(K_R_WEEKLY, s.remindWeeklySummary)
@@ -452,6 +456,7 @@ class SettingsStore private constructor(context: Context) {
             "\"privacyMode\":" + b(s.privacyMode) + "," +
             "\"textScale\":" + s.textScale + "," +
             "\"reduceMotion\":" + b(s.reduceMotion) + "," +
+            "\"showHomeTrend\":" + b(s.showHomeTrend) + "," +
             "\"monthlyIncomeGoal\":" + s.monthlyIncomeGoal + "," +
             "\"remindDailySummary\":" + b(s.remindDailySummary) + "," +
             "\"remindWeeklySummary\":" + b(s.remindWeeklySummary) + "," +
@@ -490,7 +495,7 @@ class SettingsStore private constructor(context: Context) {
         userFirstName: String? = null, userLastName: String? = null,
         vehicleName: String? = null, vehiclePlate: String? = null,
         oilCurrentKm: Double?, oilNextKm: Double?, privacyMode: Boolean?,
-        textScale: Double? = null, reduceMotion: Boolean? = null,
+        textScale: Double? = null, reduceMotion: Boolean? = null, showHomeTrend: Boolean? = null,
         monthlyIncomeGoal: Double?,
         vehicleCurrentKm: Double? = null, isRental: Boolean? = null,
         beltCurrentKm: Double? = null, beltNextKm: Double? = null,
@@ -538,6 +543,7 @@ class SettingsStore private constructor(context: Context) {
             privacyMode = privacyMode ?: c.privacyMode,
             textScale = textScale?.toFloat()?.takeIf { it.isFinite() }?.coerceIn(0.85f, 1.3f) ?: c.textScale,
             reduceMotion = reduceMotion ?: c.reduceMotion,
+            showHomeTrend = showHomeTrend ?: c.showHomeTrend,
             monthlyIncomeGoal = monthlyIncomeGoal ?: c.monthlyIncomeGoal,
             remindDailySummary = remindDailySummary ?: c.remindDailySummary,
             remindWeeklySummary = remindWeeklySummary ?: c.remindWeeklySummary,
@@ -593,6 +599,7 @@ class SettingsStore private constructor(context: Context) {
         private const val K_PRIVACY = "privacyMode"
         private const val K_TEXT_SCALE = "textScale"
         private const val K_REDUCE_MOTION = "reduceMotion"
+        private const val K_HOME_TREND = "showHomeTrend"
         private const val K_GOAL = "monthlyIncomeGoal"
         private const val K_R_DAILY = "remindDailySummary"
         private const val K_R_WEEKLY = "remindWeeklySummary"

@@ -71,7 +71,6 @@ fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository
     var deleteRoute by remember { mutableStateOf<TrafficCorridor?>(null) }
     var renameRoute by remember { mutableStateOf<TrafficCorridor?>(null) }
     var confirmRestore by remember { mutableStateOf(false) }
-    var mapOpen by rememberSaveable { mutableStateOf(false) }
     var diagnosticsOpen by remember { mutableStateOf(false) }
     var newRouteOpen by rememberSaveable { mutableStateOf(false) }
 
@@ -113,19 +112,6 @@ fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository
 
     // 5.9.2: no request when the screen opens; only «به‌روزرسانی»/«بررسی» reach api.neshan.org from here.
     // 6.3.0: the on-screen 15-minute loop is gone; the only automatic check is the 4-hour background job.
-
-    if (mapOpen) {
-        androidx.activity.compose.BackHandler { mapOpen = false }
-        ToolHeader(subtitle = "رایگان  |  OpenStreetMap")
-        // Colour = this session's result, else the last stored level (background check), else grey.
-        val stored = remember(settings.trafficLastLevels) { com.khodroyar.app.traffic.TrafficLevels.parse(settings.trafficLastLevels) }
-        val mapRoutes = routes.map { c ->
-            com.khodroyar.app.maps.MapRoute(c.id, TrafficRoutes.split(c.title).first, c.originLat, c.originLng, c.destLat, c.destLng,
-                statuses[c.id]?.level?.name ?: stored[c.id])
-        }
-        TrafficMapPage(routes = mapRoutes, onBack = { mapOpen = false })
-        return
-    }
 
     val hasKey = settings.neshanApiKey.isNotBlank()
     var keyPanel by remember { mutableStateOf(!hasKey) }
@@ -274,8 +260,6 @@ fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository
                     Text(if (loading) "در حال بررسی…" else "به‌روزرسانی", fontWeight = FontWeight.Bold, maxLines = 1)
                 }
             }
-            HorizontalDivider(Modifier.padding(vertical = 14.dp), color = MaterialTheme.colorScheme.outlineVariant)
-            MapRuntimeRow(onOpen = { mapOpen = true })
         }
         neshanBlock?.let {
             Text(it.messageFa + " برای استفاده، آن را از «تنظیمات › اتصالات اینترنت و حریم خصوصی» روشن کنید.",
@@ -313,17 +297,8 @@ fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository
             }
         }
 
-        /* ------------------------------------------------------------------- privacy */
-        Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Icon(Icons.Outlined.Shield, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
-                Text("فقط با «به‌روزرسانی» یا «بررسی» (و بررسی خودکار هر ۴ ساعت، اگر اعلان را روشن کنید) مختصات ثابت ابتدا و انتهای مسیرهای همین فهرست به api.neshan.org ارسال می‌شود. موقعیت و GPS شما هرگز خوانده یا ارسال نمی‌شود. «دیدن ترافیک در نشان» فقط برنامهٔ نشان را با همان دو نقطه باز می‌کند.",
-                    modifier = Modifier.weight(1f).testTag("traffic-privacy-note"), style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        Text("مختصات مسیرها: © مشارکت‌کنندگان OpenStreetMap · ODbL",
-            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp))
+        // 6.5.0: the explanatory privacy note and the OSM attribution under the routes were removed (user request);
+        // the same facts stay in «تنظیمات › اتصالات اینترنت و حریم خصوصی».
     }
         RoundFab(tr("مسیر جدید", "New route"), Modifier.align(Alignment.BottomEnd).padding(16.dp).testTag("traffic-new-route"),
             icon = Icons.Outlined.AddRoad) { newRouteOpen = true }
@@ -428,8 +403,8 @@ fun TrafficAssistantScreen(repository: AppRepository, traffic: TrafficRepository
 }
 
 /**
- * «مسیر جدید»: name, optional direction, the two fixed ends (typed, pasted from Neshan/Google/OSM, or tapped on the
- * free map when it is installed) and an optional normal travel time. [onSave] returns null on success or the
+ * «مسیر جدید»: name, optional direction, the two fixed ends (typed, or pasted from a Neshan / Google Maps location
+ * link — one tap on the paste icon) and an optional normal travel time. [onSave] returns null on success or the
  * validation message. Nothing leaves the device here; «پیش‌نمایش در نشان» only opens the Neshan app.
  */
 @Composable
@@ -443,8 +418,7 @@ private fun NewRouteDialog(onDismiss: () -> Unit, onSave: suspend (String, Strin
     var minutes by rememberSaveable { mutableStateOf("") }
     var message by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
-    var picking by remember { mutableStateOf<String?>(null) } // "o" | "d"
-    val mapUsable = rememberMapUsable()
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val o = TrafficRoutes.parsePoint(origin)
     val d = TrafficRoutes.parsePoint(destination)
     val distanceKm = if (o != null && d != null) TrafficRoutes.distanceMeters(o, d) / 1000 else null
@@ -458,14 +432,16 @@ private fun NewRouteDialog(onDismiss: () -> Unit, onSave: suspend (String, Strin
             isError = value.isNotBlank() && parsed == null,
             supportingText = {
                 Text(when {
-                    value.isBlank() -> if (mapUsable) "روی نقشه انتخاب کنید یا مختصات/لینک نشان را بچسبانید" else "مختصات یا لینک مکان از نشان / گوگل‌مپ را بچسبانید"
+                    value.isBlank() -> "مختصات یا لینک مکان از نشان / گوگل‌مپ را بچسبانید"
                     parsed == null -> "مختصات داخل ایران شناخته نشد"
                     else -> TrafficRoutes.format(parsed)
                 }, maxLines = 2)
             },
-            trailingIcon = if (mapUsable) { {
-                IconButton(onClick = { picking = which }, modifier = Modifier.testTag("$tag-map")) { Icon(Icons.Outlined.Map, "انتخاب روی نقشه") }
-            } } else null,
+            trailingIcon = {
+                IconButton(onClick = {
+                    clipboard.getText()?.text?.takeIf { it.isNotBlank() }?.let { onValue(it.trim().take(2048)); message = null }
+                }, modifier = Modifier.testTag("$tag-paste")) { Icon(Icons.Outlined.ContentPaste, "چسباندن $label") }
+            },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
         )
     }
@@ -511,19 +487,6 @@ private fun NewRouteDialog(onDismiss: () -> Unit, onSave: suspend (String, Strin
         dismissButton = { TextButton(onClick = onDismiss, enabled = !saving) { Text("انصراف") } },
     )
 
-    picking?.let { which ->
-        MapPointPicker(
-            title = if (which == "o") "ابتدای مسیر" else "انتهای مسیر",
-            start = if (which == "o") o else d,
-            other = if (which == "o") d else o,
-            onPicked = { p ->
-                if (which == "o") origin = TrafficRoutes.format(p) else destination = TrafficRoutes.format(p)
-                message = null
-                picking = null
-            },
-            onDismiss = { picking = null },
-        )
-    }
 }
 
 /** R3: every route deleted. The background check is cancelled until a route exists again. */

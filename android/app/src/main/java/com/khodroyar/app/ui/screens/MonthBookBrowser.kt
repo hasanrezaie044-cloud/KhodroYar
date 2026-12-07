@@ -16,6 +16,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -64,11 +65,18 @@ fun MonthBookBrowser(
             MonthGrid(pages, showLiters, tagPrefix) { openMonth = it }
         } else {
             val page = pages.getOrNull(month - 1) ?: MonthBook.Page(year, month, 0, 0.0, 0.0)
+            var picker by remember { mutableStateOf(false) }
             MonthHeader(page, onBack = { openMonth = null }, onShift = { delta ->
                 val (y, m) = MonthBook.shift(year, month, delta)
                 if (y != year) onYearChange(y)
                 openMonth = m
-            }, tagPrefix = tagPrefix)
+            }, tagPrefix = tagPrefix, onPick = { picker = true })
+            if (picker) JalaliDrillPickerDialog(initialYear = year, initialMonth = month, pickDay = false,
+                title = tr("انتخاب ماه", "Choose a month"), onDismiss = { picker = false }) { y, m, _ ->
+                picker = false
+                if (y != year) onYearChange(y)
+                openMonth = m
+            }
             MonthSummary(page, totalLabel, showLiters)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { monthRecords(page.prefix) }
         }
@@ -165,7 +173,7 @@ private fun MonthPage(page: MonthBook.Page, showLiters: Boolean, modifier: Modif
 }
 
 @Composable
-private fun MonthHeader(page: MonthBook.Page, onBack: () -> Unit, onShift: (Int) -> Unit, tagPrefix: String) {
+private fun MonthHeader(page: MonthBook.Page, onBack: () -> Unit, onShift: (Int) -> Unit, tagPrefix: String, onPick: () -> Unit = {}) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp).testTag("$tagPrefix-month-back")) {
             Icon(Icons.AutoMirrored.Outlined.ArrowBack, null, Modifier.size(18.dp))
@@ -177,7 +185,9 @@ private fun MonthHeader(page: MonthBook.Page, onBack: () -> Unit, onShift: (Int)
             Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, tr("ماه قبل", "Previous month"))
         }
         Text("${page.name} ${page.year}", style = MaterialTheme.typography.titleMedium, maxLines = 1,
-            modifier = Modifier.semantics { heading() }.testTag("$tagPrefix-month-title"))
+            modifier = Modifier.semantics { heading() }.clip(RoundedCornerShape(50))
+                .clickable(onClickLabel = tr("انتخاب ماه و سال", "Choose month and year"), onClick = onPick)
+                .padding(horizontal = 8.dp, vertical = 4.dp).testTag("$tagPrefix-month-title"))
         IconButton(onClick = { onShift(1) }, modifier = Modifier.testTag("$tagPrefix-month-next")) {
             Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, tr("ماه بعد", "Next month"))
         }

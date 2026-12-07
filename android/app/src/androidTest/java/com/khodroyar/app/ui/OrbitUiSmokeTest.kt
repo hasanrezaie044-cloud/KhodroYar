@@ -80,6 +80,8 @@ class OrbitUiSmokeTest {
         check(SettingsStore.get(context).pendingQuickMileage.isNullOrBlank()) { "An earlier journal test did not finish recovery" }
         repository = AppRepository(context)
         repository.updateSettings { AppSettings(userFirstName = "آرمان", userLastName = "آزمایشی", monthlyIncomeGoal = 20_000_000.0,
+            // 6.5.0: the home trend chart is off by default; the chart tests here turn it on (see homeTrendIsOffByDefault…).
+            showHomeTrend = true,
             acceptedTermsVersion = TermsOfUse.VERSION, remindInstallments = false, remindOilChange = false, remindBodyInsurance = false,
             remindVehicleInsurance = false, remindInspection = false, remindBackup = false, autoBackupEnabled = false) }
         AiSettingsStore(context).save(AiSettings())
@@ -166,6 +168,23 @@ class OrbitUiSmokeTest {
             publishSyntheticEvidence(context, "KhodroYar-UI-Smoke", "ime-$stage.txt", "text/plain", dump.toByteArray())
             throw AssertionError("Actual software keyboard did not reach expected state: $evidence", error)
         }
+    }
+
+    @Test fun homeTrendIsOffByDefaultAndTheQuickRegistrationOptionsLiveOnHome() {
+        assertEquals("a fresh install hides the chart", false, AppSettings().showHomeTrend)
+        repository.updateSettings { it.copy(showHomeTrend = false) }
+        render { CarManagerRoot(repository) }
+        compose.waitUntil(15_000) { compose.onAllNodesWithTag("dashboard-list").fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodesWithTag("home-trend").assertCountEquals(0)
+        compose.onNodeWithTag("nav-SERVICES").performClick()
+        compose.waitUntil(15_000) { compose.onAllNodesWithTag("quick-add-type-loan").fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodesWithTag("quick-add-sheet").assertCountEquals(0)
+        for (t in listOf("service", "fuel", "maintenance", "purchase", "income", "installment", "insurance", "loan"))
+            compose.onNodeWithTag("dashboard-list").performScrollToNode(hasTestTag("quick-add-type-$t"))
+        // The loan cookie opens the new-loan form, exactly as the old sheet did.
+        compose.onNodeWithTag("quick-add-type-loan").performClick()
+        compose.waitUntil(15_000) { compose.onAllNodesWithTag("quick-add-type-loan").fetchSemanticsNodes().isEmpty() }
+        shot("650-home-quick-registration-loan")
     }
 
     @Test fun applicationNavigationPrivacyAndToolScreens() {
@@ -420,6 +439,8 @@ class OrbitUiSmokeTest {
     }
 
     @Test fun homeTimelineMovesRightInPersianForBothChartTypes() {
+        // 6.5.0: the trend is hidden by default; this test turns it on as the appearance switch would.
+        repository.updateSettings { it.copy(showHomeTrend = true) }
         render { CarManagerRoot(repository) }
         compose.waitUntil(15_000) { compose.onAllNodesWithText("2,750,000").fetchSemanticsNodes().isNotEmpty() }
         val list = compose.onNodeWithTag("dashboard-list")
@@ -467,8 +488,9 @@ class OrbitUiSmokeTest {
         openServiceFromQuickAdd()
         compose.onNodeWithText("کِی و چه نوع سرویسی؟").assertIsDisplayed()
         compose.onNodeWithText("گام 1 از 3").assertIsDisplayed()
-        compose.onNodeWithContentDescription("افزایش شروع").performClick()
-        compose.onNodeWithContentDescription("افزایش پایان").performClick()
+        // 6.5.0: start/end open a real time picker (no ＋/− steppers); its default is 07:00 / 17:00.
+        pickTime("wizard-start")
+        pickTime("wizard-end")
         compose.onNodeWithContentDescription("ساعت شروع: 07:00").assertExists()
         compose.onNodeWithContentDescription("ساعت پایان: 17:00").assertExists()
         // 6.1.0: hours are manual only — start/end never fill or change them.
@@ -476,8 +498,8 @@ class OrbitUiSmokeTest {
         compose.onNodeWithTag("wizard-hours").performTextInput("7.5")
         // Done closes the keyboard so the later steps are laid out without the IME.
         compose.onNodeWithTag("wizard-hours").performImeAction()
-        compose.onNodeWithContentDescription("افزایش پایان").performClick()
-        compose.onNodeWithContentDescription("ساعت پایان: 17:15").assertExists()
+        pickTime("wizard-end")
+        compose.onNodeWithContentDescription("ساعت پایان: 17:00").assertExists()
         compose.onNodeWithTag("wizard-hours").assert(editableText("7.5"))
         // The manual-hours card makes step 1 taller; bring the chip on screen so the tap really lands on it.
         compose.onNodeWithTag("wizard-type-mission").performScrollTo().performClick()
@@ -503,7 +525,7 @@ class OrbitUiSmokeTest {
         assertEquals(90.0, saved.km, 0.0)
         assertEquals(7.5, saved.hours, 0.0)
         assertEquals(7.5, saved.workHours, 0.0)
-        assertEquals("17:15", saved.endTime)
+        assertEquals("17:00", saved.endTime)
         assertEquals("مبارکه", saved.origin)
         assertEquals("اصفهان", saved.destination)
         // Tab mode starts a fresh entry on step 1.
@@ -524,7 +546,7 @@ class OrbitUiSmokeTest {
         // Editing keeps the stored manual hours (3.5) even though start/end are 08:00–11:30.
         compose.onNodeWithTag("wizard-back").performClick()
         compose.onNodeWithTag("wizard-hours").assert(editableText("3.5"))
-        compose.onNodeWithContentDescription("افزایش پایان").performClick()
+        pickTime("wizard-end")
         compose.onNodeWithTag("wizard-hours").assert(editableText("3.5"))
         compose.onNodeWithTag("wizard-next").performClick()
         compose.onNodeWithText("مسیر و کارکرد").assertIsDisplayed()
@@ -610,7 +632,7 @@ class OrbitUiSmokeTest {
         }
         compose.onNodeWithTag("nav-SERVICES").performClick()
         openServiceFromQuickAdd()
-        // Round 7: ＋ opens «ثبت جدید»; «سرویس» opens the wizard and «همه در یک صفحه» is the one-page form with the IME-safe actions.
+        // Round 7 (6.5.0: on Home): «ثبت جدید»'s «سرویس» opens the wizard and «همه در یک صفحه» is the one-page form with the IME-safe actions.
         compose.onNodeWithTag("wizard-one-page").performClick()
         val km = compose.onNode(hasText("کیلومتر") and hasSetTextAction())
         km.performScrollTo().performClick()
@@ -662,7 +684,10 @@ class OrbitUiSmokeTest {
         repository.updateSettings { it.copy(neshanApiKey = "synthetic-neshan-compatibility-key", trafficNotifyEnabled = false) }
         render { TrafficAssistantScreen(repository, traffic) }
         // 5.9.2: opening the screen sends nothing; only the user's refresh reaches Neshan.
-        compose.onNodeWithTag("traffic-privacy-note").performScrollTo().assertIsDisplayed()
+        // 6.5.0: the explanatory note under the routes is gone (Neshan only, no map provider row either).
+        compose.onNodeWithTag("traffic-refresh").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("traffic-privacy-note").assertDoesNotExist()
+        compose.onAllNodesWithTag("map-runtime-get").assertCountEquals(0)
         // A saved key collapses the connection card; expanding it shows only a "saved" note, never the key.
         compose.onNodeWithText("کلید ذخیره شده").performScrollTo().assertIsDisplayed().performClick()
         compose.onNodeWithTag("traffic-key-saved").performScrollTo().assertIsDisplayed()
@@ -1042,11 +1067,21 @@ class OrbitUiSmokeTest {
         writeTextArtifact("performance-12000.json", """{"environment":"API36 x86_64 debug emulator; not a phone benchmark","records":12000,"aggregateQueryMs":$queryMs,"homeFirstDataMs":$renderMs,"mileageRows":${daily.size}}""")
     }
 
-    /** Board 02: ＋ opens the «ثبت جدید» sheet; its «سرویس» cookie opens the service wizard. */
+    /** 6.5.0: opens the start/end time picker of the wizard and confirms its current value. */
+    private fun pickTime(tag: String) {
+        compose.onNodeWithTag(tag).performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("time-confirm").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("time-confirm").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("time-dialog").fetchSemanticsNodes().isEmpty() }
+    }
+
+    /** 6.5.0: «ثبت» brings Home's Quick Registration area (the former sheet); its «سرویس» cookie opens the wizard. */
     private fun openServiceFromQuickAdd() {
         compose.waitUntil(15_000) { compose.onAllNodesWithTag("quick-add-type-service").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForIdle()
+        compose.onNodeWithTag("dashboard-list").performScrollToNode(hasTestTag("quick-add-type-service"))
         compose.onNodeWithTag("quick-add-type-service").performClick()
-        compose.waitUntil(15_000) { compose.onAllNodesWithTag("quick-add-sheet").fetchSemanticsNodes().isEmpty() }
+        compose.waitUntil(15_000) { compose.onAllNodesWithTag("quick-add-type-service").fetchSemanticsNodes().isEmpty() }
     }
 
     private fun pressSystemBack() {

@@ -15,8 +15,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -33,7 +31,7 @@ import com.khodroyar.app.data.repo.AppRepository
 import com.khodroyar.app.ui.components.*
 import kotlinx.coroutines.launch
 
-/** Board 02 «انتخاب نوع»: what each of the eight type cookies opens. */
+/** «انتخاب نوع» (6.5.0: on Home's «ثبت سریع»): what each of the eight type cookies opens. */
 enum class QuickAddTarget(val label: String, val icon: ImageVector, val tone: Tone) {
     SERVICE("سرویس", Icons.Outlined.Route, Tone.PRIMARY),
     FUEL("سوخت", Icons.Outlined.LocalGasStation, Tone.SECONDARY),
@@ -75,12 +73,12 @@ internal fun oneTouchIncome(t: OneTouch, rates: Rates): Long = IncomeCalculator.
 )
 
 /**
- * Board 02 «ثبت جدید»: the sheet opened by the centre ＋. One-touch cards save immediately (with the same
- * income engine as the wizard, at today's rates); the type cookies open the matching form.
+ * 6.5.0 «ثبت سریع» on Home: everything the old «ثبت جدید» sheet offered now lives here — the eight type cookies
+ * (each opens the same form as before) and the one-touch cards (last service / presets, saved for today with the
+ * wizard's income engine). The centre «ثبت» of the bottom bar brings the user to this section.
  */
-@OptIn(ExperimentalMaterial3Api::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
-fun QuickAddSheet(repository: AppRepository, onDismiss: () -> Unit, onPick: (QuickAddTarget) -> Unit) {
+fun QuickRegistrationSection(repository: AppRepository, highlighted: Boolean, onPick: (QuickAddTarget) -> Unit, modifier: Modifier = Modifier) {
     val scope = rememberCoroutineScope()
     val toast = LocalToast.current
     val scheme = MaterialTheme.colorScheme
@@ -102,26 +100,42 @@ fun QuickAddSheet(repository: AppRepository, onDismiss: () -> Unit, onPick: (Qui
         }
     }
     var saving by remember { mutableStateOf<String?>(null) }
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = scheme.surfaceContainerLowest,
-        modifier = Modifier.testTag("quick-add-sheet")) {
-        // The sheet is its own window, so it re-enables tag → resource-id for the UiAutomator release smoke.
-        Column(Modifier.fillMaxWidth().semantics { testTagsAsResourceId = true }.navigationBarsPadding().padding(bottom = 16.dp)) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("ثبت جدید", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    Text("چه چیزی را می‌خواهید ثبت کنید؟", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+    val border by androidx.compose.animation.animateColorAsState(
+        if (highlighted) scheme.primary else scheme.outlineVariant, label = "quick-highlight")
+    val dark = com.khodroyar.app.ui.theme.LocalDarkTheme.current
+    Surface(modifier.fillMaxWidth().testTag("home-quick-section"), shape = RoundedCornerShape(if (dark) 22.dp else 18.dp),
+        color = scheme.surfaceContainerLowest,
+        border = androidx.compose.foundation.BorderStroke(if (highlighted) 2.dp else 1.dp, border)) {
+        Column(Modifier.padding(vertical = 12.dp)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.AddCircleOutline, null, Modifier.size(20.dp), tint = scheme.primary)
+                Spacer(Modifier.width(6.dp))
+                Text("ثبت جدید", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text("چه چیزی را می‌خواهید ثبت کنید؟", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant, maxLines = 1)
+            }
+            Spacer(Modifier.height(8.dp))
+            QuickAddTarget.entries.chunked(4).forEach { row ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
+                    row.forEach { target ->
+                        Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
+                            .clickable(onClickLabel = target.label, role = androidx.compose.ui.semantics.Role.Button) { onPick(target) }
+                            .padding(vertical = 8.dp).testTag("quick-add-type-${target.name.lowercase()}"),
+                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ShapeIcon(target.icon, tone = target.tone, shape = cookieFor(target), size = 48.dp)
+                            Text(target.label, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center)
+                        }
+                    }
                 }
-                FilledTonalIconButton(onClick = onDismiss, modifier = Modifier.testTag("quick-add-close")) { Icon(Icons.Outlined.Close, "بستن") }
             }
             if (cards.isNotEmpty()) {
-                Row(Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("با یک لمس", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.width(8.dp))
-                    Text("پریست‌ها و تکرار آخرین ثبت", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+                    Text("پریست‌ها و تکرار آخرین ثبت", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                LazyRow(contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(cards, key = { it.key }) { card ->
                         OneTouchCard(card, oneTouchIncome(card, rates), busy = saving != null) {
                             saving = card.key
@@ -130,31 +144,16 @@ fun QuickAddSheet(repository: AppRepository, onDismiss: () -> Unit, onPick: (Qui
                                     .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.isSuccess
                                 saving = null
                                 toast.show(if (ok) "سرویس «${card.type.label}» برای امروز ثبت شد" else "ثبت انجام نشد")
-                                if (ok) onDismiss()
                             }
                         }
                     }
                 }
-            }
-            Text("انتخاب نوع", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 8.dp))
-            QuickAddTarget.entries.chunked(4).forEach { row ->
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-                    row.forEach { target ->
-                        Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).clickable { onPick(target) }
-                            .padding(vertical = 8.dp).testTag("quick-add-type-${target.name.lowercase()}"),
-                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            ShapeIcon(target.icon, tone = target.tone, shape = cookieFor(target), size = 58.dp)
-                            Text(target.label, style = MaterialTheme.typography.labelLarge, maxLines = 1, textAlign = TextAlign.Center)
-                        }
-                    }
+                if (cards.any { it.key == "last" }) Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.TouchApp, null, Modifier.size(16.dp), tint = scheme.onSurfaceVariant)
+                    Spacer(Modifier.width(6.dp))
+                    Text("نگه‌داشتن دکمهٔ «ثبت» = تکرار آخرین سرویس", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
                 }
-            }
-            if (cards.any { it.key == "last" }) Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.TouchApp, null, Modifier.size(16.dp), tint = scheme.onSurfaceVariant)
-                Spacer(Modifier.width(6.dp))
-                Text("نگه‌داشتن دکمهٔ «ثبت» = تکرار آخرین سرویس", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
             }
         }
     }

@@ -41,27 +41,14 @@ class NetworkSourceGuardTest {
         assertTrue("FileProvider must not expose the whole files dir", !Regex("""<files-path[^>]*path="(\.|/)?"""").containsMatchIn(paths))
     }
 
-    @Test fun theOptionalMapWebViewHasNoBridgeNoFileAccessAndNoLocation() {
+    @Test fun noWebViewBridgeAndNoMapProviderBesidesNeshan() {
         assertEquals("no JavaScript bridge into the app", emptyList<String>(),
             kotlinFiles.filter { Regex("""\.addJavascriptInterface\s*\(""").containsMatchIn(it.readText()) }.map { it.name })
-        val web = kotlinFiles.first { it.name == "MapWebView.kt" }.readText()
-        for (rule in listOf("allowFileAccess = false", "allowContentAccess = false", "setGeolocationEnabled(false)", "MIXED_CONTENT_NEVER_ALLOW"))
-            assertTrue(rule, web.contains(rule))
-        // The map kit is downloaded, never bundled: the APK carries only the small local page.
-        val assets = main.resolve("assets/map").listFiles().orEmpty().map { it.name }.toSet()
-        assertEquals(setOf("index.html", "map.css", "app.js"), assets)
-        assertTrue(main.resolve("assets").walkTopDown().none { it.name.contains("maplibre") })
-        assertTrue("only the small page is bundled", main.resolve("assets/map").listFiles().orEmpty().all { it.length() < 32_000 })
-        // 6.4.0: the page loads code only from the app origin and talks only to the free tile host; no key anywhere.
-        val html = main.resolve("assets/map/index.html").readText()
-        assertEquals(listOf("/runtime/maplibre-gl.js", "/map/app.js"),
-            Regex("""<script[^>]*src="([^"]+)"""").findAll(html).map { it.groupValues[1] }.toList())
-        val js = main.resolve("assets/map/app.js").readText()
-        assertEquals(setOf("tiles.openfreemap.org", "appassets.androidplatform.net"),
-            Regex("""https://([a-z0-9.-]+)""").findAll(js + html).map { it.groupValues[1] }.toSet())
-        assertTrue(!Regex("""(?i)api[-_]?key|neshan""").containsMatchIn(js + html))
-        assertTrue("OpenStreetMap attribution stays visible", Regex("""attributionControl:\s*\{\s*compact:\s*false""").containsMatchIn(js))
-        assertTrue(web.contains("NetService.OSM_MAP") && !web.contains("NESHAN"))
+        // 6.5.0: Neshan is the only traffic provider — no map WebView, no bundled map page, no tile/CDN hosts.
+        assertEquals(emptyList<String>(), kotlinFiles.filter { Regex("""\bandroid\.webkit\.WebView\b|\bWebView\s*\(""").containsMatchIn(it.readText()) }.map { it.name })
+        assertTrue("no bundled map assets", !main.resolve("assets/map").exists())
+        val hosts = Regex(""""https://([a-z0-9.-]+)""").findAll(kotlinFiles.joinToString("\n") { it.readText() }).map { it.groupValues[1] }.toSet()
+        assertTrue(hosts.toString(), hosts.none { it.contains("openfreemap") || it.contains("openstreetmap") || it == "unpkg.com" || it == "cdn.jsdelivr.net" })
     }
 
     @Test fun autoBackupNeverWritesPlaintextToSharedStorage() {

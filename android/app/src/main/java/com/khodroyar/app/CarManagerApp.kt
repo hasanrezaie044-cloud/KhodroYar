@@ -38,6 +38,10 @@ class CarManagerApp : Application(), Configuration.Provider {
         // Source reports, drafts, credentials and service records are untouched.
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
             runCatching { java.io.File(noBackupFilesDir, "offline-ocr").deleteRecursively() }
+            // 6.5.0: the optional OpenStreetMap map was removed (Neshan only); reclaim its downloaded kit (~1.3 MB)
+            // and its tiny preference file. Nothing else is touched; a no-op on installs that never had it.
+            runCatching { java.io.File(filesDir, "map-runtime").deleteRecursively() }
+            runCatching { deleteSharedPreferences("khodroyar_map_runtime") }
             // Stale share/export staging copies (backups, reports, camera) never linger in cache.
             runCatching { com.khodroyar.app.data.backup.BackupFiles.cleanStaleExports(this@CarManagerApp) }
         }

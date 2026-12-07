@@ -19,10 +19,6 @@ import androidx.compose.ui.unit.dp
 import com.khodroyar.app.BuildConfig
 import com.khodroyar.app.core.net.NetService
 import com.khodroyar.app.core.net.NetworkPolicy
-import com.khodroyar.app.maps.MapCdnSource
-import com.khodroyar.app.maps.MapRuntime
-import com.khodroyar.app.maps.MapRuntimeSpec
-import com.khodroyar.app.maps.MapWebViews
 import com.khodroyar.app.notifications.Notifications
 import com.khodroyar.app.security.NeshanApiKey
 import com.khodroyar.app.traffic.TrafficCorridor
@@ -32,25 +28,14 @@ import com.khodroyar.app.ui.components.FieldShape
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.withContext
 
 /** One line of the report: null [ok] = information only (no pass/fail). */
 internal data class DiagLine(val title: String, val ok: Boolean?, val detail: String)
 
-/** Persian reason for a failed map/CDN probe (never the URL's query or any key). */
-internal fun mapProbeErrorFa(e: Throwable, host: String): String = when (e) {
-    is com.khodroyar.app.core.net.NetworkBlockedException -> e.reason.messageFa
-    is java.net.UnknownHostException -> "نام $host پیدا نشد (DNS)؛ احتمالاً فیلتر است یا اینترنت وصل نیست."
-    is java.net.SocketTimeoutException -> "پاسخ $host نرسید (timeout)؛ احتمالاً فیلتر یا اینترنت ضعیف."
-    is javax.net.ssl.SSLException -> "اتصال امن به $host برقرار نشد؛ احتمالاً فیلتر/پروکسی."
-    is java.net.ConnectException, is java.net.NoRouteToHostException -> "به $host وصل نشد."
-    else -> "${e.javaClass.simpleName}"
-}
-
 /**
  * «عیب‌یابی اتصال»: checks, on the user's tap only, every link the traffic tab depends on and shows the real reason
- * of each failure. One request to Neshan (first route) and one header-only request to each map host; nothing is
- * stored and no key is shown or copied.
+ * of each failure. One request to Neshan (first route); nothing is stored and no key is shown or copied.
+ * (6.5.0: the map host / map engine checks left with the OpenStreetMap map.)
  */
 internal suspend fun runTrafficDiagnostics(context: Context, routes: List<TrafficCorridor>, apiKey: String, notifyOn: Boolean): List<DiagLine> = coroutineScope {
     val policy = NetworkPolicy.state.value
@@ -60,8 +45,6 @@ internal suspend fun runTrafficDiagnostics(context: Context, routes: List<Traffi
     lines += DiagLine("اجازهٔ اتصال «نشان · وضعیت ترافیک»", privacy == null, privacy?.messageFa ?: "مجاز")
     val bg = policy.blockReason(NetService.NESHAN_BACKGROUND)
     lines += DiagLine("اجازهٔ اتصال پس‌زمینه (هشدار ترافیک)", bg == null, bg?.messageFa ?: "مجاز")
-    val mapBlock = policy.blockReason(NetService.OSM_MAP)
-    lines += DiagLine("اجازهٔ اتصال «نقشهٔ OpenStreetMap»", mapBlock == null, mapBlock?.messageFa ?: "مجاز")
 
     val key = NeshanApiKey.normalize(apiKey)
     lines += when {
@@ -74,7 +57,7 @@ internal suspend fun runTrafficDiagnostics(context: Context, routes: List<Traffi
     }
     lines += DiagLine("مسیرها", routes.isNotEmpty(), if (routes.isEmpty()) "مسیری در فهرست نیست." else "${routes.size} مسیر")
 
-    // Network checks run in parallel.
+    // The one network check (Neshan, first route).
     val neshan = async(Dispatchers.IO) {
         when {
             key == null || routes.isEmpty() -> DiagLine("پاسخ سرور نشان", null, "آزمایش نشد (کلید یا مسیر نیست).")
@@ -91,22 +74,7 @@ internal suspend fun runTrafficDiagnostics(context: Context, routes: List<Traffi
             }
         }
     }
-    fun probe(title: String, url: String) = async(Dispatchers.IO) {
-        val host = java.net.URI(url).host
-        if (mapBlock != null) DiagLine(title, false, mapBlock.messageFa) else try {
-            val status = MapCdnSource.probe(url)
-            DiagLine(title, status == 200, if (status == 200) "در دسترس (HTTP 200)" else "HTTP $status")
-        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-            DiagLine(title, false, mapProbeErrorFa(e, host))
-        }
-    }
-    val tiles = probe("سرور نقشه (${NetService.MAP_TILE_HOST})", "https://${NetService.MAP_TILE_HOST}/styles/positron")
-    val runtime = MapRuntime.get(context)
-    val installed = withContext(Dispatchers.IO) { runtime.installed() }
-    val cdn = if (installed) null else MapRuntimeSpec.FILES.first().urls.map { url -> probe("دانلود موتور نقشه (${java.net.URI(url).host})", url) }
-
     lines += neshan.await()
-    val chrome = MapWebViews.chromeMajor(context)
     lines += DiagLine("بررسی خودکار هر ۴ ساعت", if (!notifyOn) null else key != null && routes.isNotEmpty() && bg == null,
         when {
             !notifyOn -> "خاموش است (کلید «اعلان خودکار ترافیک»)."
@@ -114,16 +82,11 @@ internal suspend fun runTrafficDiagnostics(context: Context, routes: List<Traffi
             else -> "روشن"
         })
     lines += DiagLine("اجازهٔ اعلان", Notifications.canPost(context), if (Notifications.canPost(context)) "مجاز" else "اعلان برنامه در تنظیمات اندروید خاموش است.")
-    lines += DiagLine("موتور نقشه روی گوشی", installed, if (installed) "نصب شده (${MapRuntimeSpec.VERSION})" else "دریافت نشده")
-    lines += DiagLine("WebView گوشی", chrome != null && chrome >= MapWebViews.MIN_CHROME,
-        chrome?.let { "Chrome $it${if (it < MapWebViews.MIN_CHROME) " — قدیمی است؛ Android System WebView را از بازار/گوگل‌پلی به‌روز کنید" else ""}" } ?: "در دسترس نیست")
-    lines += tiles.await()
-    cdn?.forEach { d -> lines.add(d.await()) }
     lines
 }
 
 internal fun diagnosticsReport(lines: List<DiagLine>): String = buildString {
-    appendLine("عیب‌یابی خودرویار — ترافیک و نقشه")
+    appendLine("عیب‌یابی خودرویار — ترافیک (نشان)")
     lines.forEach { l -> appendLine("${when (l.ok) { true -> "✓"; false -> "✗"; null -> "•" }} ${l.title}: ${l.detail}") }
 }
 
@@ -147,7 +110,7 @@ fun TrafficDiagnosticsDialog(routes: List<TrafficCorridor>, apiKey: String, noti
             if (current == null) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-                    Text("در حال بررسی نشان و سرورهای نقشه…", style = MaterialTheme.typography.bodyMedium)
+                    Text("در حال بررسی اتصال به نشان…", style = MaterialTheme.typography.bodyMedium)
                 }
             } else {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {

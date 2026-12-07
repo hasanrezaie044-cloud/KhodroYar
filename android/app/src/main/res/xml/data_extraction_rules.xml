@@ -6,9 +6,8 @@
   are bound to this phone's Keystore (car_secure_prefs, khodroyar_*_credentials,
   khodroyar_neshan_credentials) and cannot travel, so a transferred database would open on the
   new phone without the PIN lock. Moving to another phone = the password-encrypted manual
-  backup (.kyb). Auto-backups live in no_backup/ and never transfer either. 6.3.0: the
-  downloaded map kit (files/map-runtime, khodroyar_map_runtime) is excluded too; a restore only
-  remembers "had the map" and the user downloads it again after consent.
+  backup (.kyb). Auto-backups live in no_backup/ and never transfer either. (6.5.0: the
+  optional map kit of 6.3.0–6.4.x was removed; its leftovers are deleted at app start.)
 -->
 <data-extraction-rules>
     <cloud-backup>

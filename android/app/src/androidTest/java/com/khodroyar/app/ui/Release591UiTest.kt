@@ -28,6 +28,7 @@ import com.khodroyar.app.data.prefs.AppSettings
 import com.khodroyar.app.data.prefs.SettingsStore
 import com.khodroyar.app.data.repo.AppRepository
 import com.khodroyar.app.data.repo.QuickEntries
+import com.khodroyar.app.ui.components.JalaliDrillPickerDialog
 import com.khodroyar.app.ui.components.LocalLanguage
 import com.khodroyar.app.ui.components.PersistedUiState
 import com.khodroyar.app.ui.screens.*
@@ -144,7 +145,7 @@ class Release591UiTest {
     // ------------------------------------------------------------------ finance scroll
 
     private fun purchasesHeaderScrollsWithTheList(shotName: String?) {
-        compose.onNode(hasText("خرید شخصی") and isSelectable()).performClick()
+        compose.onNode(hasContentDescription("خرید شخصی") and isSelectable()).performClick()
         waitForTag("purchases-list")
         val month = Jalali.parse(today)!!.month
         // Round 5 (B-08): the year total, category donut and latest purchases sit above the month booklet.
@@ -176,6 +177,69 @@ class Release591UiTest {
         if (shotName != null) shot("$shotName-top")
         // Data and totals are untouched: all 28 rows of this month are still listed.
         assertEquals(28, runBlocking { db.personalExpenses().allOnce().size })
+    }
+
+    /* ------------------------------------------------------------------ 6.5.0 */
+
+    @Test fun everySearchHitOpensTheDetailsOfThatExactRecord() {
+        render { SearchScreen(repository, onEditService = {}, onOpenTool = {}, onOpenPerson = {}, onClose = {}) }
+        compose.onNodeWithTag("search-field").performTextInput("فرودگاه")
+        waitForTag("search-hit-s_cal-b")
+        compose.onAllNodesWithTag("search-hit-s_cal-a").assertCountEquals(0)
+        compose.onNodeWithTag("search-hit-s_cal-b").performClick()
+        waitForTag("record-details")
+        compose.onNodeWithTag("record-details").assertIsDisplayed()
+        compose.onNodeWithTag("record-details-back").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("record-details").fetchSemanticsNodes().isEmpty() }
+        // Insurance (and every other kind) is a real hit too; Persian digits match the stored Latin ones.
+        compose.onNodeWithTag("search-field").performTextReplacement("TP-۱۴۰۵")
+        waitForTag("search-hit-d_ins-valid")
+        compose.onNodeWithTag("search-hit-d_ins-valid").performClick()
+        waitForTag("record-details")
+        compose.onNodeWithText("بیمه شخص ثالث", substring = true).assertExists()
+    }
+
+    @Test fun reportFilterButtonOpensAWorkingFilterSheet() {
+        var requests by mutableIntStateOf(0)
+        val ymd = Jalali.parse(today)!!
+        val month = Jalali.monthRange(ymd.year, ymd.month)
+        val state = ReportUiState(month.first, month.second)
+        render { ReportsScreen(repository, filterRequests = requests, state = state) }
+        compose.runOnIdle { requests = 1 }
+        waitForTag("report-filter-sheet")
+        compose.onNodeWithTag("report-filter-range-year").performScrollTo().performClick()
+        compose.runOnIdle { assertTrue(state.from.endsWith("/01/01") && state.to.contains("/12/")) }
+        compose.onNodeWithTag("report-filter-option-night").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals("night", state.serviceType) }
+        compose.onNodeWithTag("report-filter-reset").performClick()
+        compose.runOnIdle { assertEquals(null, state.serviceType) }
+        compose.onNodeWithTag("report-filter-apply").performScrollTo().performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("report-filter-sheet").fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test fun drillPickerReachesAnyYearAndMonth() {
+        var picked: Triple<Int, Int, Int>? = null
+        render { JalaliDrillPickerDialog(initialYear = 1405, initialMonth = 9, pickDay = false, onDismiss = {}) { y, m, d -> picked = Triple(y, m, d) } }
+        compose.onNodeWithTag("drill-years").performScrollToNode(hasTestTag("drill-year-1372"))
+        compose.onNodeWithTag("drill-year-1372").performClick()
+        compose.onNodeWithTag("drill-month-3").performClick()
+        compose.runOnIdle { assertEquals(Triple(1372, 3, 1), picked) }
+    }
+
+    @Test fun holdingALoanCardFiveSecondsSettlesItAndAShortTapDoesNot() {
+        val id = runBlocking { repository.addLoan("وام نگه‌داشتن", 6_000_000.0, 0.0, "1405/01/01", 6) }
+        runBlocking { repository.toggleInstallment(id, 1) }
+        render { FinanceScreen(repository, quickAction = "installment") }
+        waitForTag("loan-row-$id")
+        compose.onNodeWithTag("loan-row-$id").performClick() // a tap only opens the card
+        compose.waitForIdle()
+        assertEquals(5, runBlocking { db.loanInstallments().forLoanOnce(id) }.count { it.paidDate.isBlank() })
+        compose.onNodeWithTag("loan-row-$id").performTouchInput { down(center) }
+        compose.waitUntil(30_000) { runBlocking { db.loanInstallments().forLoanOnce(id) }.all { it.paidDate.isNotBlank() } }
+        compose.onNodeWithTag("loan-row-$id").performTouchInput { up() }
+        val rows = runBlocking { db.loanInstallments().forLoanOnce(id) }
+        assertEquals(today, rows.first { it.number == 6 }.paidDate)
+        assertEquals((1..6).joinToString(","), runBlocking { db.loans().byId(id)!!.paidInstallments })
     }
 
     @Test fun financePurchasesHeaderScrollsAwayAndBackOnAPhone() {

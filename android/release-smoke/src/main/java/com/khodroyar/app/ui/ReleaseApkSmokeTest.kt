@@ -183,8 +183,9 @@ class ReleaseApkSmokeTest {
             // Real form submissions, not run-as/DB injection or an alternate
             // target. The company parser must never manufacture rows from them.
             tagged("nav-SERVICES").click()
-            // Board 02: ＋ opens the «ثبت جدید» sheet; «سرویس» opens the wizard.
-            tagged("quick-add-type-service").click(); device.waitForIdle()
+            // 6.5.0: «ثبت» scrolls Home to the Quick Registration area (the former sheet); «سرویس» opens the wizard.
+            tagged("quick-add-type-service"); device.waitForIdle()
+            scrollTo(By.res("quick-add-type-service"), "dashboard-list").click(); device.waitForIdle()
             repeat(3) {
                 val dateButton = scrollTo(By.res("service-date"), "service-form-list")
                 val shown = normalized(dateButton.contentDescription.orEmpty())

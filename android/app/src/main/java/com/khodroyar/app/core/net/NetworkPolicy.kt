@@ -54,11 +54,9 @@ enum class NetService(
     NESHAN_BACKGROUND("neshan_bg", "هشدار ترافیک و کارهای خودکار", "api.neshan.org",
         "بررسی ترافیک در پس‌زمینه برای هشدار و قوانین خودکار دستیار",
         "همان مختصات ثابت مسیرها؛ بدون GPS",
-        "پس‌زمینه (هر ۴ ساعت)، فقط اگر هشدار ترافیک یا قانون خودکار ترافیک را روشن کرده باشید", parent = NESHAN),
-    OSM_MAP("osm_map", "نقشهٔ OpenStreetMap · رایگان (اختیاری)", "tiles.openfreemap.org",
-        "نمایش نقشهٔ رایگان OpenFreeMap (دادهٔ OpenStreetMap) با مسیرهای شما؛ و دریافت یک‌بارهٔ کتابخانهٔ نقشه با تأیید شما",
-        "فقط درخواست کاشی‌ها و فونت‌های ناحیهٔ دیده‌شدهٔ نقشه؛ بدون کلید، حساب، GPS یا موقعیت شما",
-        "فقط با دکمهٔ «دریافت» یا وقتی خودتان نقشه را باز کنید");
+        "پس‌زمینه (هر ۴ ساعت)، فقط اگر هشدار ترافیک یا قانون خودکار ترافیک را روشن کرده باشید", parent = NESHAN);
+    // 6.5.0: the optional OpenStreetMap/OpenFreeMap map (6.4.0) was removed at the user's request — Neshan is the
+    // only traffic provider. A stored "enabled_osm_map" flag or "osm_map" history row is simply ignored.
 
     val background: Boolean get() = parent != null
 
@@ -70,17 +68,8 @@ enum class NetService(
             "openrouter.ai" -> OPENROUTER
             "api.fastocr.org" -> FASTOCR
             "api.neshan.org" -> NESHAN
-            MAP_TILE_HOST -> OSM_MAP
             else -> null
         }
-
-        /** Map data, style, sprites and fonts of the free OpenFreeMap instance (no key, no account). */
-        const val MAP_TILE_HOST = "tiles.openfreemap.org"
-        /**
-         * npm CDN mirrors for the one-time, user-approved library download (MapLibre GL JS + RTL text plugin).
-         * Reachable only as an explicit [OSM_MAP] download; every file is pinned by size and SHA-256.
-         */
-        val MAP_KIT_HOSTS = setOf("cdn.jsdelivr.net", "unpkg.com")
     }
 }
 
@@ -240,9 +229,6 @@ object NetworkPolicy {
         val base = when {
             // FastOCR hands out presigned storage URLs on other hosts; reachable only from the FastOCR client.
             explicit == NetService.FASTOCR -> NetService.FASTOCR
-            // The optional free map: its tile host, plus the npm CDN mirrors for the one-time verified library download.
-            explicit == NetService.OSM_MAP -> if (host.lowercase() == NetService.MAP_TILE_HOST || host.lowercase() in NetService.MAP_KIT_HOSTS) NetService.OSM_MAP
-                else throw NetworkBlockedException(explicit, BlockReason.HOST_NOT_ALLOWED)
             explicit != null && byHost != explicit -> throw NetworkBlockedException(explicit, BlockReason.HOST_NOT_ALLOWED)
             else -> byHost ?: throw NetworkBlockedException(null, BlockReason.HOST_NOT_ALLOWED)
         }
@@ -255,19 +241,6 @@ object NetworkPolicy {
             throw NetworkBlockedException(effective, reason)
         }
         return effective
-    }
-
-    /**
-     * Same decision as [resolve] for requests the map WebView makes by itself (tiles, styles), without writing
-     * one history row per tile. Pure: no I/O, nothing recorded.
-     */
-    fun permits(url: String, explicit: NetService): Boolean {
-        val uri = runCatching { URI(url) }.getOrNull() ?: return false
-        if (!"https".equals(uri.scheme, ignoreCase = true) || uri.userInfo != null) return false
-        val host = uri.host ?: return false
-        // The map WebView may reach only the tile host; the CDN mirrors are for the verified download alone.
-        val owner = NetService.forHost(host)?.takeIf { it == explicit }
-        return owner != null && _state.value.allows(owner)
     }
 
     /**

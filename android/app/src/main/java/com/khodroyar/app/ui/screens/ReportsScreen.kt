@@ -265,8 +265,11 @@ fun ReportsScreen(
             openSheet(SECTION_KINDS[state.section], state.serviceType?.let { setOf(it) })
         }
     }
+    // 6.5.0: the header «فیلتر» (top-left, beside export) opens the report filter sheet. Before, it only scrolled
+    // the list to the top, which looked like a dead button.
+    var filterSheet by remember { mutableStateOf(false) }
     LaunchedEffect(filterRequests) {
-        if (filterRequests != filterSeen.intValue) { filterSeen.intValue = filterRequests; listState.animateScrollToItem(0) }
+        if (filterRequests != filterSeen.intValue) { filterSeen.intValue = filterRequests; state.detail = null; filterSheet = true }
     }
     BackHandler(enabled = state.detail != null) { state.detail = null }
 
@@ -378,6 +381,22 @@ fun ReportsScreen(
         }
     }
 
+    if (filterSheet) ReportFilterSheet(
+        state = state, presets = presets, currentYear = ymd.year,
+        serviceOptions = buildList {
+            add(Triple<String?, String, Int>(null, "همه", services.options.sumOf { it.count }))
+            services.options.forEach { add(Triple(it.key, it.label, it.count)) }
+        },
+        incomeOptions = buildList {
+            add(Triple<String?, String, Int>(null, "همه", income.options.filter { it.key == ReportBuilder.ALL_SERVICES || it.key == ReportBuilder.ALL_PERSONAL }.sumOf { it.count }))
+            income.options.forEach { add(Triple(it.key, it.label, it.count)) }
+        },
+        expenseOptions = buildList {
+            add(Triple<String?, String, Int>(null, "همه", expense.options.filter { o -> ExpenseCategory.entries.any { it.key == o.key } }.sumOf { it.count }))
+            expense.options.forEach { add(Triple(it.key, shortCategory(it.key, it.label), it.count)) }
+        },
+        onDismiss = { filterSheet = false; scope.launch { listState.animateScrollToItem(0) } },
+    )
     sheet?.let { kind ->
         ExportSheet(
             repository = repository, initialKind = kind, initialTypes = sheetTypes, initialFrom = state.from, initialTo = state.to,
@@ -1264,6 +1283,86 @@ private fun RangeSegment(label: String?, selected: Boolean, modifier: Modifier, 
                 Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (trailing != null) { Spacer(Modifier.width(2.dp)); Icon(trailing, null, Modifier.size(16.dp)) }
+            }
+        }
+    }
+}
+
+
+/**
+ * 6.5.0 «فیلتر گزارش»: what the header filter icon was meant to do — one sheet for the report's section, date
+ * range and the type / category filter of that section. Every choice applies at once (the screen behind updates);
+ * «پاک کردن فیلترها» returns to this month, all records.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ReportFilterSheet(
+    state: ReportUiState,
+    presets: List<Pair<String, Pair<String, String>>>,
+    currentYear: Int,
+    serviceOptions: List<Triple<String?, String, Int>>,
+    incomeOptions: List<Triple<String?, String, Int>>,
+    expenseOptions: List<Triple<String?, String, Int>>,
+    onDismiss: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = scheme.surfaceContainerLowest,
+        modifier = Modifier.testTag("report-filter-sheet")) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp).padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Tune, null, tint = scheme.primary)
+                Spacer(Modifier.width(8.dp))
+                Text("فیلتر گزارش", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                TextButton(onClick = {
+                    val month = presets.first { it.first == "month" }.second
+                    state.from = month.first; state.to = month.second
+                    state.serviceType = null; state.incomeFilter = null; state.expenseFilter = null
+                }, modifier = Modifier.testTag("report-filter-reset")) { Text("پاک کردن فیلترها") }
+            }
+            Text("بخش", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            SectionTabs(state.section) { state.section = it }
+
+            Text("بازهٔ زمانی", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            val labels = mapOf("week" to "این هفته", "month" to "این ماه", "previous" to "ماه قبل")
+            val yearRange = Jalali.format(currentYear, 1, 1) to Jalali.format(currentYear, 12, Jalali.monthLength(currentYear, 12))
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                presets.forEach { (key, r) ->
+                    RangeSegment(labels.getValue(key), state.from == r.first && state.to == r.second,
+                        Modifier.weight(1f).fillMaxHeight().testTag("report-filter-range-$key")) { state.from = r.first; state.to = r.second }
+                }
+                RangeSegment("امسال", state.from == yearRange.first && state.to == yearRange.second,
+                    Modifier.weight(1f).fillMaxHeight().testTag("report-filter-range-year")) { state.from = yearRange.first; state.to = yearRange.second }
+            }
+            DateFields(state.from, state.to, { state.from = it }, { state.to = it }, Modifier.testTag("report-filter-dates"))
+
+            val (title, options, selected) = when (state.section) {
+                1 -> Triple("نوع درآمد", incomeOptions, state.incomeFilter)
+                2 -> Triple("دستهٔ هزینه", expenseOptions, state.expenseFilter)
+                else -> Triple("نوع سرویس", serviceOptions, state.serviceType)
+            }
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Column(Modifier.selectableGroup().testTag("report-filter-options"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                options.forEach { (key, label, count) ->
+                    val on = selected == key
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                        .background(if (on) scheme.secondaryContainer else Color.Transparent)
+                        .selectable(on, role = Role.RadioButton) {
+                            when (state.section) { 1 -> state.incomeFilter = key; 2 -> state.expenseFilter = key; else -> state.serviceType = key }
+                        }
+                        .heightIn(min = 48.dp).padding(horizontal = 10.dp).testTag("report-filter-option-${key ?: "all"}"),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = on, onClick = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(money(count), style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
+                    }
+                }
+            }
+            Button(onClick = onDismiss, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                .testTag("report-filter-apply")) {
+                Icon(Icons.Outlined.Check, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("نمایش نتیجه")
             }
         }
     }

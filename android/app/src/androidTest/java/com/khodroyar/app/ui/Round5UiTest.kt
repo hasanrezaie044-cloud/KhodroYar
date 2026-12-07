@@ -160,14 +160,14 @@ class Round5UiTest {
     }
 
     @Test fun loansB07() = both("loans", { FinanceScreen(repository) }) {
-        compose.onNode(hasText("وام و اقساط") and isSelectable()).performClick()
+        compose.onNode(hasContentDescription("وام و اقساط") and isSelectable()).performClick()
         waitForTag("loans-hero")
         waitForTag("loan-row-r5-loan-a")
         waitForTag("loan-add")
     }
 
     @Test fun purchasesB08() = both("purchases", { FinanceScreen(repository) }) {
-        compose.onNode(hasText("خرید شخصی") and isSelectable()).performClick()
+        compose.onNode(hasContentDescription("خرید شخصی") and isSelectable()).performClick()
         waitForTag("purchases-donut")
         waitForTag("purchase-latest-r5-p0")
         waitForTag("purchase-add")

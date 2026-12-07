@@ -305,6 +305,8 @@ private fun ServiceWizardBody(
     var kmDialog by remember { mutableStateOf(false) }
     var tollDialog by remember { mutableStateOf(false) }
     var passengerDialog by remember { mutableStateOf(false) }
+    var hoursDialog by remember { mutableStateOf(false) }
+    var routeHistory by remember { mutableStateOf<String?>(null) } // "origin" | "destination"
     var presetDialog by remember { mutableStateOf(false) }
     var dateDialog by remember { mutableStateOf(false) }
     var customRoute by rememberSaveable { mutableStateOf(false) }
@@ -372,34 +374,17 @@ private fun ServiceWizardBody(
                     Spacer(Modifier.height(12.dp))
                     WizardHoursCard(
                         value = hours, onValue = { hours = it.decimalInput() },
-                        suggestions = suggestHours.filter { it.isNotBlank() && it != hours }.take(4),
                         fixedAmount = type in ServiceType.FIXED_AMOUNT_TYPES,
+                        onAdd = { hoursDialog = true },
                     )
                     Row(Modifier.padding(top = 14.dp, bottom = 6.dp, start = 2.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("ساعت شروع و پایان", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                         Text("— اختیاری", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
                     }
-                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(true, false).forEach { isStart ->
-                            val value = if (isStart) startTime else endTime
-                            val set: (String) -> Unit = { if (isStart) startTime = it else endTime = it }
-                            val base = TimeRates.timeToMinutes(value)
-                            val fallback = if (isStart) 7 * 60 else 17 * 60
-                            StepperCard(
-                                label = if (isStart) "شروع" else "پایان",
-                                value = value.ifBlank { "--:--" },
-                                valueSize = 28.sp,
-                                onPlus = { set(TimeRates.minutesToTime(if (base == null) fallback else (base + 15) % 1440)) },
-                                onMinus = { set(TimeRates.minutesToTime(if (base == null) fallback else (base - 15 + 1440) % 1440)) },
-                                onValueClick = { timeDialog = isStart },
-                                modifier = Modifier.weight(1f).fillMaxHeight().testTag(if (isStart) "wizard-start" else "wizard-end"),
-                                valueDescription = "${if (isStart) "ساعت شروع" else "ساعت پایان"}: ${value.ifBlank { "—" }}",
-                            ) {
-                                Text("± ۱۵ دقیقه", style = MaterialTheme.typography.labelSmall, color = scheme.outline)
-                            }
-                        }
-                    }
+                    // 6.5.0: a real time picker on tap (dial or keyboard), no ＋/− steppers. The span is informational only:
+                    // «ساعت کارکرد» above stays manual and is never filled from start/end.
+                    TimeRangeCard(startTime, endTime, onStart = { timeDialog = true }, onEnd = { timeDialog = false })
                     Text("نوع سرویس", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(top = 16.dp, bottom = 8.dp, start = 2.dp))
                     val options = WizardTypes.filter { it.first in availableServiceTypes }
@@ -461,12 +446,22 @@ private fun ServiceWizardBody(
                             WizardCard(Modifier.fillMaxWidth().testTag("wizard-route-custom")) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
-                                        SuggestField("مبدأ", origin, { origin = it }, suggestOrigin, look = FieldLook.BARE, icon = Icons.Outlined.TripOrigin,
-                                            onDeleteSuggestion = { item -> scope.launch { repository.deleteSuggestion("origin", item) } })
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Box(Modifier.weight(1f)) {
+                                                SuggestField("مبدأ", origin, { origin = it }, suggestOrigin, look = FieldLook.BARE, icon = Icons.Outlined.TripOrigin,
+                                                    onDeleteSuggestion = { item -> scope.launch { repository.deleteSuggestion("origin", item) } })
+                                            }
+                                            AddPreviousButton("wizard-origin-add") { routeHistory = "origin" }
+                                        }
                                         HorizontalDivider(Modifier.padding(start = 16.dp), color = scheme.outlineVariant)
-                                        SuggestField("مقصد", destination, { destination = it }, suggestDestination, look = FieldLook.BARE, icon = Icons.Outlined.Place,
-                                            imeAction = ImeAction.Done,
-                                            onDeleteSuggestion = { item -> scope.launch { repository.deleteSuggestion("destination", item) } })
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Box(Modifier.weight(1f)) {
+                                                SuggestField("مقصد", destination, { destination = it }, suggestDestination, look = FieldLook.BARE, icon = Icons.Outlined.Place,
+                                                    imeAction = ImeAction.Done,
+                                                    onDeleteSuggestion = { item -> scope.launch { repository.deleteSuggestion("destination", item) } })
+                                            }
+                                            AddPreviousButton("wizard-destination-add") { routeHistory = "destination" }
+                                        }
                                     }
                                     val swapLabel = tr("جابه‌جایی مبدأ و مقصد", "Swap origin and destination")
                                     FilledTonalIconButton(onClick = { val o = origin; origin = destination; destination = o },
@@ -533,11 +528,7 @@ private fun ServiceWizardBody(
                                 Text(passengers.ifBlank { "—" }, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            OutlinedButton(onClick = { passengerDialog = true }, shape = RoundedCornerShape(12.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp), modifier = Modifier.heightIn(min = 40.dp)) {
-                                Icon(Icons.Outlined.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(4.dp))
-                                Text("افزودن", maxLines = 1)
-                            }
+                            AddPreviousButton("wizard-passengers-add") { passengerDialog = true }
                         }
                     }
                 }
@@ -691,15 +682,32 @@ private fun ServiceWizardBody(
         val value = if (isStart) startTime else endTime
         val minutes = TimeRates.timeToMinutes(value) ?: if (isStart) 7 * 60 else 17 * 60
         val state = rememberTimePickerState(initialHour = (minutes / 60).coerceIn(0, 23), initialMinute = (minutes % 60).coerceIn(0, 59), is24Hour = true)
+        var keyboardMode by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { timeDialog = null },
-            title = { Text(if (isStart) "ساعت شروع" else "ساعت پایان") },
-            text = { TimePicker(state = state) },
+            modifier = Modifier.testTag("time-dialog"),
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (isStart) "ساعت شروع" else "ساعت پایان", Modifier.weight(1f))
+                    IconButton(onClick = { keyboardMode = !keyboardMode }, modifier = Modifier.testTag("time-mode")) {
+                        Icon(if (keyboardMode) Icons.Outlined.Schedule else Icons.Outlined.Keyboard,
+                            if (keyboardMode) "انتخاب با ساعت" else "وارد کردن با صفحه‌کلید")
+                    }
+                }
+            },
+            // Clock digits are laid out left-to-right in both languages.
+            text = {
+                androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr) {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        if (keyboardMode) TimeInput(state = state) else TimePicker(state = state)
+                    }
+                }
+            },
             confirmButton = { TextButton(onClick = {
                 val t = TimeRates.minutesToTime(state.hour * 60 + state.minute)
                 if (isStart) startTime = t else endTime = t
                 timeDialog = null
-            }) { Text("تأیید") } },
+            }, modifier = Modifier.testTag("time-confirm")) { Text("تأیید") } },
             dismissButton = {
                 Row {
                     if (value.isNotBlank()) TextButton(onClick = { if (isStart) startTime = "" else endTime = ""; timeDialog = null }) { Text("پاک کردن") }
@@ -728,6 +736,20 @@ private fun ServiceWizardBody(
             confirmButton = { TextButton(onClick = { passengers = text; personnelIds = ids; passengerDialog = false }) { Text("تأیید") } },
             dismissButton = { TextButton(onClick = { passengerDialog = false }) { Text("انصراف") } },
         )
+    }
+    if (hoursDialog) PreviousValuesDialog(
+        title = "ساعت کارکرد", initial = hours, values = suggestHours, numeric = true, suffix = "ساعت",
+        onDelete = { item -> scope.launch { repository.deleteSuggestion("hours", item) } },
+        onDismiss = { hoursDialog = false },
+    ) { hours = it.decimalInput(); hoursDialog = false }
+    routeHistory?.let { field ->
+        val isOrigin = field == "origin"
+        PreviousValuesDialog(
+            title = if (isOrigin) "مبدأ" else "مقصد", initial = if (isOrigin) origin else destination,
+            values = if (isOrigin) suggestOrigin else suggestDestination, numeric = false, suffix = "",
+            onDelete = { item -> scope.launch { repository.deleteSuggestion(field, item) } },
+            onDismiss = { routeHistory = null },
+        ) { if (isOrigin) origin = it.trim() else destination = it.trim(); routeHistory = null }
     }
     if (presetDialog) {
         var name by remember { mutableStateOf("") }
@@ -933,52 +955,131 @@ private fun MiniMoney(label: String, value: String, onValue: (String) -> Unit, m
 }
 
 /**
- * R6 (6.1.0) manual working-hours card: the only source of a service's hours. Decimal input (7.5, 8.25),
- * the driver's own previous values as one-tap chips, and no link to start/end at all.
+ * R6 (6.1.0) manual working-hours field, 6.5.0 compact: the same one-line card as «سرنشین». The value is typed in
+ * place (decimal: 7.5, 8.25) and «افزودن» opens the driver's previous values. Never linked to start/end.
  */
 @Composable
-private fun WizardHoursCard(value: String, onValue: (String) -> Unit, suggestions: List<String>, fixedAmount: Boolean) {
+private fun WizardHoursCard(value: String, onValue: (String) -> Unit, fixedAmount: Boolean, onAdd: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    Surface(shape = RoundedCornerShape(20.dp), color = scheme.surfaceContainerLow, border = BorderStroke(1.5.dp, scheme.primary),
-        modifier = Modifier.fillMaxWidth().testTag("wizard-hours-card")) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(Icons.Outlined.Timer, null, Modifier.size(20.dp), tint = scheme.primary)
-                Text("ساعت کارکرد", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.weight(1f))
-                Surface(shape = RoundedCornerShape(50), color = scheme.primaryContainer, contentColor = scheme.onPrimaryContainer) {
-                    Text("دستی", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp))
+    WizardCard(Modifier.fillMaxWidth().testTag("wizard-hours-card")) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Icon(Icons.Outlined.Timer, null, tint = scheme.primary)
+            Column(Modifier.weight(1f)) {
+                Text("ساعت کارکرد", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+                val big = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold, color = scheme.onSurface)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.foundation.text.BasicTextField(
+                        value = value, onValueChange = onValue, singleLine = true, textStyle = big,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(scheme.primary),
+                        modifier = Modifier.weight(1f).testTag("wizard-hours"),
+                        decorationBox = { inner ->
+                            Box(contentAlignment = Alignment.CenterStart) {
+                                if (value.isEmpty()) Text("مثلاً ۸٫۵", style = big.copy(color = scheme.outline, fontWeight = FontWeight.Medium))
+                                inner()
+                            }
+                        },
+                    )
+                    Text("ساعت", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
                 }
+                if (fixedAmount) Text("برای این نوع، مبلغ ثابت است و ساعت در درآمد اثری ندارد.",
+                    style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
             }
-            val big = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold, color = scheme.onSurface)
-            Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                androidx.compose.foundation.text.BasicTextField(
-                    value = value, onValueChange = onValue, singleLine = true, textStyle = big,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
-                    cursorBrush = androidx.compose.ui.graphics.SolidColor(scheme.primary),
-                    modifier = Modifier.weight(1f).testTag("wizard-hours"),
-                    decorationBox = { inner ->
-                        Box(contentAlignment = Alignment.CenterStart) {
-                            if (value.isEmpty()) Text("مثلاً ۸٫۵", style = big.copy(color = scheme.outline, fontWeight = FontWeight.Medium))
-                            inner()
+            AddPreviousButton("wizard-hours-add", onAdd)
+        }
+    }
+}
+
+/** «افزودن»: the passenger-style button that opens the previously entered values of a field. */
+@Composable
+private fun AddPreviousButton(tag: String, onClick: () -> Unit) {
+    OutlinedButton(onClick = onClick, shape = RoundedCornerShape(12.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp), modifier = Modifier.heightIn(min = 40.dp).testTag(tag)) {
+        Icon(Icons.Outlined.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(4.dp))
+        Text("افزودن", maxLines = 1)
+    }
+}
+
+/**
+ * 6.5.0 «مقادیر واردشده»: a free-text field plus the field's previously saved values (most used first), each one
+ * tap to fill and removable, as in the passenger picker.
+ */
+@Composable
+private fun PreviousValuesDialog(
+    title: String, initial: String, values: List<String>, numeric: Boolean, suffix: String,
+    onDelete: (String) -> Unit, onDismiss: () -> Unit, onConfirm: (String) -> Unit,
+) {
+    var text by remember { mutableStateOf(initial) }
+    val scheme = MaterialTheme.colorScheme
+    val shown = values.filter { it.isNotBlank() }.distinct().take(12)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("previous-values-dialog"),
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (numeric) NumberField(title, text, { text = it }, suffix = suffix, imeAction = ImeAction.Done)
+                else TextFieldR(label = title, value = text, onValue = { text = it })
+                Text(if (shown.isEmpty()) "هنوز مقداری ثبت نشده است." else "مقادیر واردشدهٔ قبلی", style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onSurfaceVariant)
+                Column(Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    shown.forEachIndexed { k, v ->
+                        Surface(onClick = { onConfirm(v) }, shape = RoundedCornerShape(12.dp),
+                            color = if (v == text) scheme.primaryContainer else scheme.surfaceContainer,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).testTag("previous-value-$k")) {
+                            Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Outlined.History, null, Modifier.size(18.dp), tint = scheme.onSurfaceVariant)
+                                Spacer(Modifier.width(8.dp))
+                                Text(if (numeric && suffix.isNotBlank()) "$v $suffix" else v, Modifier.weight(1f),
+                                    style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                IconButton(onClick = { onDelete(v) }) { Icon(Icons.Outlined.Close, "حذف «$v» از پیشنهادها", Modifier.size(18.dp)) }
+                            }
                         }
-                    },
-                )
-                Text("ساعت", style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant)
-            }
-            if (fixedAmount) Text("برای این نوع، مبلغ ثابت است و ساعت در درآمد اثری ندارد.",
-                style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
-            if (suggestions.isNotEmpty()) Row(Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("مقادیر قبلی شما:", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
-                suggestions.forEachIndexed { k, v ->
-                    Surface(onClick = { onValue(v) }, shape = RoundedCornerShape(50), color = scheme.surface,
-                        border = BorderStroke(1.dp, scheme.outlineVariant), modifier = Modifier.testTag("wizard-hours-suggestion-$k")) {
-                        Text(v, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
                     }
                 }
             }
+        },
+        confirmButton = { TextButton(onClick = { onConfirm(text) }, modifier = Modifier.testTag("previous-values-confirm")) { Text("تأیید") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("انصراف") } },
+    )
+}
+
+/** Start → end as one card; each half opens the time picker. Shows the span when both are set. */
+@Composable
+private fun TimeRangeCard(start: String, end: String, onStart: () -> Unit, onEnd: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    WizardCard(Modifier.fillMaxWidth().testTag("wizard-time-range")) {
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            TimeHalf("شروع", "ساعت شروع", start, Modifier.weight(1f).testTag("wizard-start"), onStart)
+            Icon(androidx.compose.material.icons.Icons.AutoMirrored.Outlined.ArrowForward, null, Modifier.size(20.dp), tint = scheme.outline)
+            TimeHalf("پایان", "ساعت پایان", end, Modifier.weight(1f).testTag("wizard-end"), onEnd)
+        }
+        val a = TimeRates.timeToMinutes(start)
+        val b = TimeRates.timeToMinutes(end)
+        if (a != null && b != null) {
+            val span = ((b - a) + 1440) % 1440
+            Text("بازه: ${money(span / 60)} ساعت${if (span % 60 > 0) " و ${money(span % 60)} دقیقه" else ""}" + if (b < a) " (تا روز بعد)" else "",
+                style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp).testTag("wizard-time-span"))
+        }
+    }
+}
+
+@Composable
+private fun TimeHalf(label: String, description: String, value: String, modifier: Modifier, onTap: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(onClick = onTap, shape = RoundedCornerShape(14.dp), color = Color.Transparent,
+        modifier = modifier.fillMaxHeight().clearAndSetSemantics {
+            contentDescription = "$description: ${value.ifBlank { "—" }}"; role = Role.Button; onClick { onTap(); true }
+        }) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Icon(Icons.Outlined.Schedule, null, Modifier.size(16.dp), tint = scheme.primary)
+                Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = scheme.onSurfaceVariant)
+            }
+            Text(value.ifBlank { "--:--" }, style = MaterialTheme.typography.headlineMedium.copy(fontSize = 28.sp, lineHeight = 36.sp),
+                fontWeight = FontWeight.Bold, color = if (value.isBlank()) scheme.outline else scheme.onSurface, maxLines = 1)
         }
     }
 }

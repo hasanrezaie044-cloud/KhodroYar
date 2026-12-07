@@ -71,6 +71,7 @@ fun CalendarScreen(
     var detailKey by remember { mutableStateOf<RecordKey?>(null) }
     var viewYear by remember { mutableStateOf(start.year) }
     var viewMonth by remember { mutableStateOf(start.month) }
+    var drillOpen by remember { mutableStateOf(false) }
 
     val monthPrefix = "$viewYear/${viewMonth.toString().padStart(2, '0')}"
 
@@ -184,6 +185,7 @@ fun CalendarScreen(
                     onNext = {
                         if (viewMonth == 12) { viewMonth = 1; viewYear += 1 } else viewMonth += 1
                     },
+                    onTitleClick = { drillOpen = true },
                 )
                 Spacer(Modifier.height(10.dp))
                 JalaliMonthGrid(
@@ -197,15 +199,6 @@ fun CalendarScreen(
                     isHoliday = isHoliday,
                     onSelect = { selectedDate = it },
                 )
-                Spacer(Modifier.height(6.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = {
-                        val t = Jalali.today()
-                        viewYear = t.year; viewMonth = t.month
-                        selectedDate = Jalali.format(t.year, t.month, t.day)
-                    }) { Text(tr("برو به امروز", "Go to today")) }
-                    Spacer(Modifier.weight(1f))
-                }
             }
         }
 
@@ -335,6 +328,10 @@ fun CalendarScreen(
         }
     }
 
+    if (drillOpen) JalaliDrillPickerDialog(
+        initialYear = viewYear, initialMonth = viewMonth, selected = selectedDate, isHoliday = isHoliday,
+        onDismiss = { drillOpen = false },
+    ) { y, m, d -> viewYear = y; viewMonth = m; selectedDate = Jalali.format(y, m, d); drillOpen = false }
     detailKey?.let { key ->
         RecordDetailsPage(
             repository = repository,

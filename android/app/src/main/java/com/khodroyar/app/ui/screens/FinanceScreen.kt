@@ -13,6 +13,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material.icons.automirrored.outlined.TrendingDown
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.TrendingUp
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -45,9 +47,16 @@ import com.khodroyar.app.ui.theme.AppDimens
 import com.khodroyar.app.ui.theme.heroBrush
 import com.khodroyar.app.ui.theme.appAccents
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 
-private enum class FinanceTab(val label: String) {
-    OVERVIEW("نمای کلی"), LOANS("وام و اقساط"), PURCHASES("خرید شخصی"), INCOMES("درآمد شخصی")
+private enum class FinanceTab(val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector) {
+    OVERVIEW("نمای کلی", Icons.Outlined.Dashboard), LOANS("وام و اقساط", Icons.Outlined.AccountBalance),
+    PURCHASES("خرید شخصی", Icons.Outlined.ShoppingBag), INCOMES("درآمد شخصی", Icons.Outlined.Savings)
 }
 
 /**
@@ -94,6 +103,8 @@ fun FinanceScreen(
                 selected = tab,
                 label = { it.label },
                 onSelect = { tab = it },
+                // 6.5.0: the four section headings are icons (their names stay as TalkBack labels).
+                icon = { it.icon },
             )
         }
         when (tab) {
@@ -102,6 +113,7 @@ fun FinanceScreen(
                 year = year, month = month, prefix = prefix,
                 onPrevious = { if (month == 1) { month = 12; year -= 1 } else month -= 1 },
                 onNext = { if (month == 12) { month = 1; year += 1 } else month += 1 },
+                onPickMonth = { y, m -> year = y; month = m },
             )
             FinanceTab.LOANS -> LoansSection(repository, openForm = quickAction == "loan")
             FinanceTab.PURCHASES -> PurchasesSection(repository, year, quickDate, onQuickDone)
@@ -120,7 +132,11 @@ private fun FinanceOverview(
     prefix: String,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
+    onPickMonth: (Int, Int) -> Unit = { _, _ -> },
 ) {
+    var monthPicker by remember { mutableStateOf(false) }
+    if (monthPicker) JalaliDrillPickerDialog(initialYear = year, initialMonth = month, pickDay = false,
+        title = tr("انتخاب ماه", "Choose a month"), onDismiss = { monthPicker = false }) { y, m, _ -> monthPicker = false; onPickMonth(y, m) }
     val totals by remember(prefix) { repository.serviceTotals(prefix) }.collectAsState(initial = ServiceTotals())
     val monthServices by remember(prefix) { repository.services(prefix) }.collectAsState(initial = emptyList())
     val fuelCost by remember(prefix) { repository.fuelCost(prefix) }.collectAsState(initial = 0.0)
@@ -163,7 +179,7 @@ private fun FinanceOverview(
     ) {
         item {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                MonthPill("$monthName $year", onPrevious, onNext)
+                MonthPill("$monthName $year", onPrevious, onNext, onPickMonth = { monthPicker = true })
                 Spacer(Modifier.weight(1f))
                 Text("${money(totals.count)} سرویس  |  ${money(workDays)} روز", style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
@@ -643,10 +659,81 @@ private fun LoanCard(
     val next = openRows.minByOrNull { it.dueDate }
 
     var open by rememberSaveable(loan.id) { mutableStateOf(false) }
+    // 6.5.0 «تسویه کامل»: hold the row 5 s. A colour sweep fills the card while the finger stays down; lifting,
+    // scrolling or moving away cancels and rewinds it. Short taps (open/close) never start it, and a settled loan
+    // ignores it. On completion every open installment, the final one included, is recorded as paid today.
+    val settled = openRows.isEmpty()
+    val sweep = remember(loan.id) { androidx.compose.animation.core.Animatable(0f) }
+    var holding by remember(loan.id) { mutableStateOf(false) }
+    var settling by remember(loan.id) { mutableStateOf(false) }
+    var swallowTap by remember(loan.id) { mutableStateOf(false) }
+    val holdScope = rememberCoroutineScope()
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val toast = LocalToast.current
+    val sweepColor = MaterialTheme.colorScheme.primaryContainer
+    val settle: () -> Unit = {
+        settling = true
+        holdScope.launch {
+            val closed = runCatching { repository.settleLoan(loan.id) }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrDefault(-1)
+            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+            toast.show(when {
+                closed > 0 -> "«${loan.title.ifBlank { "وام" }}» تسویه شد · ${money(closed)} قسط پرداخت‌شده ثبت شد"
+                closed == 0 -> "این وام قبلاً تسویه شده است"
+                else -> "تسویه انجام نشد"
+            })
+            holding = false
+            sweep.animateTo(0f, androidx.compose.animation.core.tween(450))
+            settling = false
+        }
+    }
+    val holdToSettle = if (settled) Modifier else Modifier
+        .pointerInput(loan.id, openRows.size) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                swallowTap = false // a stale flag from a cancelled hold never eats this new tap
+                val run = holdScope.launch {
+                    kotlinx.coroutines.delay(400) // a normal tap is over by now
+                    holding = true
+                    swallowTap = true
+                    haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                    sweep.animateTo(1f, androidx.compose.animation.core.tween(4600, easing = androidx.compose.animation.core.LinearEasing))
+                    settle()
+                }
+                val slop = viewConfiguration.touchSlop
+                while (true) {
+                    val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!change.pressed || (change.position - down.position).getDistance() > slop) break
+                }
+                if (run.isActive && !settling) {
+                    run.cancel()
+                    holding = false
+                    holdScope.launch { sweep.animateTo(0f, androidx.compose.animation.core.tween(250)) }
+                }
+            }
+        }
+        .semantics {
+            customActions = listOf(androidx.compose.ui.semantics.CustomAccessibilityAction("تسویه کامل وام") { settle(); true })
+        }
     // B-07 row: progress ring, title + term, remaining and installment count, next due date. Tapping opens the
     // full breakdown, schedule and actions underneath (nothing from the old loan card was dropped).
     Row(
-        Modifier.fillMaxWidth().clickable(onClickLabel = if (open) "بستن" else "جزئیات وام") { open = !open }
+        Modifier.fillMaxWidth()
+            .drawBehind {
+                val p = sweep.value
+                if (p > 0f) {
+                    val w = size.width * p
+                    val x = if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) size.width - w else 0f
+                    drawRoundRect(sweepColor, topLeft = androidx.compose.ui.geometry.Offset(x, 0f),
+                        size = androidx.compose.ui.geometry.Size(w, size.height),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(14.dp.toPx()))
+                }
+            }
+            .then(holdToSettle)
+            .clickable(onClickLabel = if (open) "بستن" else "جزئیات وام") {
+                if (swallowTap) swallowTap = false else open = !open
+            }
             .padding(vertical = 12.dp).testTag("loan-row-${loan.id}"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -661,7 +748,11 @@ private fun LoanCard(
                 Text("${money(scheduleRows.size)} ماهه", style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             }
-            Text("مانده ${amount(remainingAmount.toDouble())}  |  قسط ${money(paidRows.size)} از ${money(scheduleRows.size)}",
+            if (holding) Text(
+                "نگه دارید تا تسویه کامل… ${money(kotlin.math.ceil((1f - sweep.value) * 4.6f + 0.001f).toInt().coerceIn(0, 5))}",
+                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("loan-settle-hint-${loan.id}"))
+            else Text("مانده ${amount(remainingAmount.toDouble())}  |  قسط ${money(paidRows.size)} از ${money(scheduleRows.size)}",
                 style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
                 overflow = TextOverflow.Ellipsis)
         }
@@ -678,6 +769,12 @@ private fun LoanCard(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
+        if (!settled) Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.TouchApp, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.width(6.dp))
+            Text("برای تسویهٔ کامل، کارت وام را ۵ ثانیه نگه دارید", style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+        }
         Spacer(Modifier.height(8.dp))
         MoneyLine("مبلغ کل با سود", totalAmount.toDouble())
         MoneyLine("پرداخت‌شده", paidAmount.toDouble())
@@ -946,6 +1043,11 @@ private fun PurchasesSection(
     val toast = LocalToast.current
     var selectedYear by remember { mutableStateOf(year) }
     var selectedMonth by remember { mutableStateOf(Jalali.today().month) }
+    var purchaseMonthPicker by remember { mutableStateOf(false) }
+    if (purchaseMonthPicker) JalaliDrillPickerDialog(initialYear = selectedYear, initialMonth = selectedMonth, pickDay = false,
+        title = tr("انتخاب ماه", "Choose a month"), onDismiss = { purchaseMonthPicker = false }) { y, m, _ ->
+        selectedYear = y; selectedMonth = m; purchaseMonthPicker = false
+    }
     val yearPrefix = "$selectedYear/"
     val total by remember(yearPrefix) { repository.personalExpenseTotal(yearPrefix) }.collectAsState(initial = 0.0)
     val monthPrefix = "$selectedYear/${selectedMonth.toString().padStart(2, '0')}"
@@ -1041,7 +1143,8 @@ private fun PurchasesSection(
                         Spacer(Modifier.width(8.dp))
                         MonthPill(monthName,
                             onPrevious = { if (selectedMonth == 1) { selectedMonth = 12; selectedYear -= 1 } else selectedMonth -= 1 },
-                            onNext = { if (selectedMonth == 12) { selectedMonth = 1; selectedYear += 1 } else selectedMonth += 1 })
+                            onNext = { if (selectedMonth == 12) { selectedMonth = 1; selectedYear += 1 } else selectedMonth += 1 },
+                            onPickMonth = { purchaseMonthPicker = true })
                     }
                 }
             }
@@ -1297,9 +1400,9 @@ private fun LedgerYearHeader(title: String, subtitle: String, year: Int, onYear:
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = { onYear(year - 1) }) { Icon(Icons.Outlined.ChevronRight, "سال قبل") }
+            IconButton(onClick = { onYear(year - 1) }) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "سال قبل") }
             Text("سال $year", style = MaterialTheme.typography.titleMedium)
-            IconButton(onClick = { onYear(year + 1) }) { Icon(Icons.Outlined.ChevronLeft, "سال بعد") }
+            IconButton(onClick = { onYear(year + 1) }) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "سال بعد") }
         }
     }
 }

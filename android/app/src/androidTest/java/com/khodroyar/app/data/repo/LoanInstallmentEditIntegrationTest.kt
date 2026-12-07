@@ -38,6 +38,29 @@ class LoanInstallmentEditIntegrationTest {
 
     private suspend fun rows(loanId: String) = db.loanInstallments().forLoanOnce(loanId)
 
+    /** 6.5.0 hold-to-settle: every open installment (the final one included) is paid today, in one step. */
+    @Test fun settleLoanPaysEveryOpenInstallmentKeepsEarlierPaidDatesAndIsIdempotent() = runBlocking {
+        val id = repository.addLoan("وام تسویه", 12_000_000.0, 0.0, "1405/01/01", 12)
+        repository.toggleInstallment(id, 1)
+        repository.updateLoanInstallment(rows(id).first { it.number == 2 }.copy(paidDate = "1405/03/01"))
+        val idsBefore = rows(id).map { it.id }
+
+        assertEquals(10, repository.settleLoan(id, "1405/09/10"))
+
+        val after = rows(id)
+        assertEquals("same rows, no re-keying", idsBefore, after.map { it.id })
+        assertTrue(after.all { it.paidDate.isNotBlank() })
+        assertEquals("1405/03/01", after.first { it.number == 2 }.paidDate)
+        assertEquals("1405/09/10", after.first { it.number == 12 }.paidDate)
+        assertEquals((1..12).toList(), db.loans().byId(id)!!.paidInstallments.split(',').map { it.toInt() })
+        // Remaining balance (open rows) is zero and the whole schedule now counts as paid.
+        assertEquals(0L, after.filter { it.paidDate.isBlank() }.sumOf { it.amount })
+        assertEquals(LoanCalculator.totalWithInterest(12_000_000.0, 0.0), after.sumOf { it.amount })
+        assertEquals("already settled: nothing changes", 0, repository.settleLoan(id, "1405/09/11"))
+        assertEquals("1405/09/10", rows(id).first { it.number == 12 }.paidDate)
+        assertEquals("unknown loan", 0, repository.settleLoan("missing", "1405/09/10"))
+    }
+
     @Test fun titleOnlyEditKeepsEveryInstallmentEditAndId() = runBlocking {
         val id = repository.addLoan("وام آزمایشی", 12_000_000.0, 0.0, "1405/01/01", 12)
         val before = rows(id)

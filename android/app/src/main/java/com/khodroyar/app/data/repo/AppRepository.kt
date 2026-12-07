@@ -42,7 +42,6 @@ data class AgentMaintenanceChange(val change: TrackedChange, val rateYear: Int, 
 
 /** 6.3.0 backup sections: the traffic route list and the optional map's "had it" flag. */
 private const val TRAFFIC_ROUTES_KEY = "trafficRoutes"
-private const val MAP_RUNTIME_KEY = "mapRuntime"
 
 private data class BackupDatabaseSnapshot(
     val services: List<ServiceEntity>,
@@ -629,6 +628,28 @@ class AppRepository(context: Context) {
         }
     }
 
+    /**
+     * 6.5.0 «تسویه کامل» (hold a loan card 5 s): every still-open installment — including the final one — is
+     * recorded as paid today, in one transaction, so the installment rows, the loan's paid list and every total
+     * derived from them (remaining balance, monthly installment expense, finance overview) move together.
+     * Installments already paid keep their real paid dates. Returns how many installments were closed now
+     * (0 = the loan was already settled or is gone).
+     */
+    suspend fun settleLoan(loanId: String, paidDate: String = Jalali.todayString()): Int = withContext(io) {
+        require(Jalali.parse(paidDate) != null) { "Invalid settle date" }
+        db.withTransaction {
+            val loan = db.loans().byId(loanId) ?: return@withTransaction 0
+            ensureLoanSchedule(loan)
+            val rows = db.loanInstallments().forLoanOnce(loanId)
+            val open = rows.filter { it.paidDate.isBlank() }
+            if (open.isEmpty()) return@withTransaction 0
+            db.loanInstallments().insertAll(open.map { it.copy(paidDate = paidDate) })
+            val paid = parseInstallments(loan.paidInstallments).toMutableSet().apply { addAll(rows.map { it.number }) }
+            db.loans().update(loan.copy(paidInstallments = paid.sorted().joinToString(",")))
+            open.size
+        }
+    }
+
     suspend fun updateLoan(
         id: String, title: String, totalAmount: Double, interestPercent: Double,
         date: String, installmentsCount: Int, monthlyInstallment: Double = 0.0, notes: String = "",
@@ -1083,8 +1104,7 @@ class AppRepository(context: Context) {
             append("\"${AssistantBackup.KEY}\": "); append(AssistantBackup.export(appContext)); append(",\n")
             // 6.3.0: the route list exactly as it is, including "every route deleted" (an empty array).
             append("\"$TRAFFIC_ROUTES_KEY\": "); append(com.khodroyar.app.traffic.TrafficRoutes.toJson(snapshot.trafficRoutes)); append(",\n")
-            // Optional map: only whether it was installed (no file, no key; it is downloaded again after consent).
-            append("\"$MAP_RUNTIME_KEY\": "); append(org.json.JSONObject().put("wanted", mapRuntimeWanted()).put("version", com.khodroyar.app.maps.MapRuntimeSpec.VERSION).toString()); append(",\n")
+            // 6.5.0: no "mapRuntime" block any more (the OSM map was removed); older backups that carry it still restore.
             append("\"appearance\": "); append(settingsJson); append(",\n")
             append("\"goals\": "); append(settingsJson); append(",\n")
             append("\"reminderPrefs\": "); append(settingsJson); append(",\n")
@@ -1182,7 +1202,6 @@ class AppRepository(context: Context) {
                 // The Room transaction has committed; restored attachment files are now referenced.
                 prepared.keep()
                 applySettingsFrom(prepared.json)
-                applyMapRuntimeFrom(prepared.json)
                 // Levels of routes that no longer exist are dropped; the schedule follows the restored list.
                 val ids = db.trafficRoutes().allOnce().map { it.id }.toSet()
                 settingsStore.update { it.copy(trafficLastLevels = com.khodroyar.app.traffic.TrafficRoutes.prunedLevels(it.trafficLastLevels, ids)) }
@@ -1223,19 +1242,6 @@ class AppRepository(context: Context) {
         val array = root.optJSONArray(TRAFFIC_ROUTES_KEY) ?: throw IllegalArgumentException("بخش مسیرهای ترافیک پشتیبان معتبر نیست")
         return try { com.khodroyar.app.traffic.TrafficRoutes.parse(array) }
             catch (e: Exception) { throw IllegalArgumentException(e.message ?: "بخش مسیرهای ترافیک پشتیبان معتبر نیست", e) }
-    }
-
-    private fun mapRuntimeWanted(): Boolean = runCatching {
-        com.khodroyar.app.maps.MapRuntime.get(appContext).let { it.wanted || it.installed() }
-    }.getOrDefault(false)
-
-    /** Only the "had the map" flag; the map is never downloaded by a restore. */
-    private fun applyMapRuntimeFrom(json: String) {
-        runCatching {
-            val block = org.json.JSONObject(json).optJSONObject(MAP_RUNTIME_KEY) ?: return
-            val runtime = com.khodroyar.app.maps.MapRuntime.get(appContext)
-            runtime.wanted = block.optBoolean("wanted", false) || runtime.installed()
-        }
     }
 
     // ------------------------------------------------------------------ traffic routes (DB v10)
@@ -1340,6 +1346,7 @@ class AppRepository(context: Context) {
             privacyMode = bool("privacyMode"),
             textScale = dbl("textScale"),
             reduceMotion = bool("reduceMotion"),
+            showHomeTrend = bool("showHomeTrend"),
             monthlyIncomeGoal = dbl("monthlyIncomeGoal"),
             trafficLastLevels = str("trafficLastLevels"),
             remindDailySummary = bool("remindDailySummary"),

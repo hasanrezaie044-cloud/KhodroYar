@@ -8,6 +8,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ShowChart
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -110,6 +111,9 @@ internal fun AppearanceSettings(repository: AppRepository, settings: AppSettings
             HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.6f))
             ToggleRow(Icons.Outlined.VisibilityOff, Tone.POSITIVE, "پنهان کردن مبالغ", "با دکمهٔ چشم روی کارت درآمد", settings.privacyMode,
                 Modifier.testTag("appearance-hide-amounts")) { v -> repository.updateSettings { it.copy(privacyMode = v) } }
+            HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.6f))
+            ToggleRow(Icons.AutoMirrored.Outlined.ShowChart, Tone.PRIMARY, "نمودار روند عملکرد در خانه", "نمایش نمودار درآمد، کیلومتر و ساعت در صفحهٔ خانه", settings.showHomeTrend,
+                Modifier.testTag("appearance-home-trend")) { v -> repository.updateSettings { it.copy(showHomeTrend = v) } }
         }
     }
 }

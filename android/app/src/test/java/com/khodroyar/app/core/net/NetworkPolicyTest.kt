@@ -44,38 +44,19 @@ class NetworkPolicyTest {
         blocked(BlockReason.HOST_NOT_ALLOWED) { NetworkPolicy.resolve(groq, explicit = NetService.NESHAN) }
     }
 
-    @Test fun theFreeMapReachesOnlyOpenFreeMapAndTheKitMirrorsOnlyAsAnExplicitDownload() {
-        val tile = "https://tiles.openfreemap.org/planet/20251112_001001_pt/14/10417/6655.pbf"
-        val style = "https://tiles.openfreemap.org/styles/positron"
+    @Test fun neshanIsTheOnlyTrafficOrMapHost() {
+        // 6.5.0: the OpenStreetMap map and its library mirrors are gone; none of their hosts is reachable any more.
+        val tile = "https://tiles.openfreemap.org/styles/positron"
         val kit = "https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.1/dist/maplibre-gl.js"
         val mirror = "https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.js"
-        assertEquals(NetService.OSM_MAP, NetworkPolicy.resolve(tile))
-        assertEquals(NetService.OSM_MAP, NetworkPolicy.resolve(kit, explicit = NetService.OSM_MAP))
-        assertEquals(NetService.OSM_MAP, NetworkPolicy.resolve(mirror, explicit = NetService.OSM_MAP))
-        blocked(BlockReason.HOST_NOT_ALLOWED) { NetworkPolicy.resolve(kit) } // the CDN is not a general service
-        blocked(BlockReason.HOST_NOT_ALLOWED) { NetworkPolicy.resolve("https://evil.openfreemap.org/x", explicit = NetService.OSM_MAP) }
-        blocked(BlockReason.HOST_NOT_ALLOWED) { NetworkPolicy.resolve("https://tiles.openfreemap.org.evil.com/x", explicit = NetService.OSM_MAP) }
-        blocked(BlockReason.HOST_NOT_ALLOWED) { NetworkPolicy.resolve("https://tile.openstreetmap.org/1/1/1.png", explicit = NetService.OSM_MAP) }
-        blocked(BlockReason.HOST_NOT_ALLOWED) { NetworkPolicy.resolve(groq, explicit = NetService.OSM_MAP) }
-        blocked(BlockReason.HOST_NOT_ALLOWED) { NetworkPolicy.resolve(tile, explicit = NetService.NESHAN) }
-        // The WebView filter: pure check, no history entry, same switches; the page can reach only the tile host.
-        assertTrue(NetworkPolicy.permits(tile, NetService.OSM_MAP))
-        assertTrue(NetworkPolicy.permits(style, NetService.OSM_MAP))
-        assertFalse("the page never loads code from a CDN", NetworkPolicy.permits(kit, NetService.OSM_MAP))
-        assertFalse(NetworkPolicy.permits(mirror, NetService.OSM_MAP))
-        assertFalse(NetworkPolicy.permits("http://tiles.openfreemap.org/x", NetService.OSM_MAP))
-        assertFalse(NetworkPolicy.permits("https://user@tiles.openfreemap.org/x", NetService.OSM_MAP))
-        assertFalse(NetworkPolicy.permits("https://api.neshan.org/v4/direction", NetService.OSM_MAP))
-        assertFalse(NetworkPolicy.permits(groq, NetService.OSM_MAP))
-        assertFalse("a map request is never treated as the routing service", NetworkPolicy.permits(tile, NetService.NESHAN))
-        NetworkPolicy.setEnabled(NetService.OSM_MAP, false)
-        assertFalse(NetworkPolicy.permits(tile, NetService.OSM_MAP))
-        blocked(BlockReason.SERVICE_DISABLED) { NetworkPolicy.resolve(kit, explicit = NetService.OSM_MAP) }
-        assertTrue("turning the map off leaves traffic checks working", NetworkPolicy.allows(NetService.NESHAN))
-        NetworkPolicy.setEnabled(NetService.OSM_MAP, true)
-        NetworkPolicy.setPrivacyMode(true)
-        assertFalse(NetworkPolicy.permits(tile, NetService.OSM_MAP))
-        NetworkPolicy.setPrivacyMode(false)
+        val osm = "https://tile.openstreetmap.org/1/1/1.png"
+        for (url in listOf(tile, kit, mirror, osm)) {
+            blocked(BlockReason.HOST_NOT_ALLOWED) { NetworkPolicy.resolve(url) }
+            blocked(BlockReason.HOST_NOT_ALLOWED) { NetworkPolicy.resolve(url, explicit = NetService.NESHAN) }
+        }
+        assertEquals(NetService.NESHAN, NetworkPolicy.resolve(neshan))
+        assertEquals(null, NetService.byId("osm_map"))
+        assertTrue(NetService.entries.none { it.domain.contains("openfreemap") || it.domain.contains("openstreetmap") })
     }
 
     @Test fun privacyModeBlocksEveryServiceAndPersists() {

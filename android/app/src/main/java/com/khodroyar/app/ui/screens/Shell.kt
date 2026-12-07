@@ -116,8 +116,8 @@ fun CarManagerRoot(
     LaunchedEffect(destination) { if (destination != AppDestination.SETTINGS) settingsPage = null }
     LaunchedEffect(tool) { if (tool != ToolDestination.AI_ASSISTANT) assistantSheet = null }
     var overlay by remember { mutableStateOf<Overlay?>(null) }
-    // Board 02: the centre ＋ opens the «ثبت جدید» sheet; holding it offers to repeat the last service.
-    var quickAddOpen by remember { mutableStateOf(false) }
+    // 6.5.0: the centre «ثبت» brings Home's «ثبت سریع» (all former sheet options); holding it repeats the last service.
+    var homeQuickFocus by remember { mutableStateOf(false) }
     var repeatLastOpen by remember { mutableStateOf(false) }
     val recentEntry by repository.quickEntries.receipt.collectAsState()
     var pendingUndo by remember { mutableStateOf<EntryReceipt?>(null) }
@@ -218,6 +218,23 @@ fun CarManagerRoot(
 
     // Round 5: tool screens put their own subtitle and header actions (calendar, history, …) here.
     val toolHeader = remember { ToolHeaderState() }
+    // Home «ثبت سریع»: each type opens exactly the form the old ＋ sheet opened.
+    val pickQuick: (QuickAddTarget) -> Unit = { target ->
+        agentReturn = false
+        overlay = null
+        companyReportOpen = false
+        val today = Jalali.todayString()
+        when (target) {
+            QuickAddTarget.SERVICE -> { tool = null; destination = AppDestination.SERVICES }
+            QuickAddTarget.FUEL -> { quick = QuickEntry(ToolDestination.FUEL, today); tool = ToolDestination.FUEL }
+            QuickAddTarget.MAINTENANCE -> { quick = QuickEntry(ToolDestination.MAINTENANCE, today); tool = ToolDestination.MAINTENANCE }
+            QuickAddTarget.PURCHASE -> { quick = QuickEntry(ToolDestination.FINANCE, today); tool = ToolDestination.FINANCE }
+            QuickAddTarget.INCOME -> { quick = QuickEntry(ToolDestination.FINANCE, today, "income"); tool = ToolDestination.FINANCE }
+            QuickAddTarget.INSTALLMENT -> { quick = QuickEntry(ToolDestination.FINANCE, today, "installment"); tool = ToolDestination.FINANCE }
+            QuickAddTarget.LOAN -> { quick = QuickEntry(ToolDestination.FINANCE, today, "loan"); tool = ToolDestination.FINANCE }
+            QuickAddTarget.INSURANCE -> { quick = QuickEntry(ToolDestination.INSURANCE, today); tool = ToolDestination.INSURANCE }
+        }
+    }
     CompositionLocalProvider(
         LocalLayoutDirection provides(if (settings.language == AppSettings.LANGUAGE_EN) LayoutDirection.Ltr else LayoutDirection.Rtl),
         LocalLanguage provides settings.language,
@@ -257,7 +274,11 @@ fun CarManagerRoot(
                             tool = null
                             overlay = null
                         },
-                        onAdd = { quickAddOpen = true },
+                        onAdd = {
+                            agentReturn = false; overlay = null; tool = null; quick = null; companyReportOpen = false
+                            destination = AppDestination.HOME
+                            homeQuickFocus = true
+                        },
                         onAddLong = { repeatLastOpen = true },
                     )
                 },
@@ -395,7 +416,9 @@ fun CarManagerRoot(
                             )
                             is Overlay.Search -> SearchScreen(
                                 repository = repository,
-                                onOpenService = { overlay = Overlay.EditService(it) },
+                                onEditService = { overlay = Overlay.EditService(it) },
+                                onOpenTool = { t -> overlay = null; quick = null; tool = t },
+                                onOpenPerson = { person -> overlay = Overlay.PersonnelDetail(person) },
                                 onClose = { overlay = null },
                             )
 
@@ -467,6 +490,9 @@ fun CarManagerRoot(
                                 onOpenNotifications = { overlay = Overlay.NotificationCenter },
                                 onOpenFinance = { tool = ToolDestination.FINANCE },
                                 onOpenSettings = { destination = AppDestination.SETTINGS },
+                                onQuickPick = pickQuick,
+                                focusQuick = homeQuickFocus,
+                                onQuickFocused = { homeQuickFocus = false },
                             )
                             AppDestination.SERVICES -> ServicesScreen(repository, onClose = { destination = AppDestination.HOME })
                             AppDestination.TOOLS -> ToolsHubScreen(
@@ -525,6 +551,9 @@ fun CarManagerRoot(
                                 onOpenNotifications = { overlay = Overlay.NotificationCenter },
                                 onOpenFinance = { tool = ToolDestination.FINANCE },
                                 onOpenSettings = { destination = AppDestination.SETTINGS },
+                                onQuickPick = pickQuick,
+                                focusQuick = homeQuickFocus,
+                                onQuickFocused = { homeQuickFocus = false },
                             )
                         }
                     }
@@ -536,23 +565,6 @@ fun CarManagerRoot(
          * while the user is merely navigating: it is the last branch, reached only when
          * nothing is open and we are already on the home tab.
          */
-        if (quickAddOpen) QuickAddSheet(repository, onDismiss = { quickAddOpen = false }, onPick = { target ->
-            quickAddOpen = false
-            agentReturn = false
-            overlay = null
-            companyReportOpen = false
-            val today = Jalali.todayString()
-            when (target) {
-                QuickAddTarget.SERVICE -> { tool = null; destination = AppDestination.SERVICES }
-                QuickAddTarget.FUEL -> { quick = QuickEntry(ToolDestination.FUEL, today); tool = ToolDestination.FUEL }
-                QuickAddTarget.MAINTENANCE -> { quick = QuickEntry(ToolDestination.MAINTENANCE, today); tool = ToolDestination.MAINTENANCE }
-                QuickAddTarget.PURCHASE -> { quick = QuickEntry(ToolDestination.FINANCE, today); tool = ToolDestination.FINANCE }
-                QuickAddTarget.INCOME -> { quick = QuickEntry(ToolDestination.FINANCE, today, "income"); tool = ToolDestination.FINANCE }
-                QuickAddTarget.INSTALLMENT -> { quick = QuickEntry(ToolDestination.FINANCE, today, "installment"); tool = ToolDestination.FINANCE }
-                QuickAddTarget.LOAN -> { quick = QuickEntry(ToolDestination.FINANCE, today, "loan"); tool = ToolDestination.FINANCE }
-                QuickAddTarget.INSURANCE -> { quick = QuickEntry(ToolDestination.INSURANCE, today); tool = ToolDestination.INSURANCE }
-            }
-        })
         if (repeatLastOpen) RepeatLastServiceDialog(repository, onDismiss = { repeatLastOpen = false })
         BackHandler(enabled = overlay !is Overlay.FastEntry) {
             when {
