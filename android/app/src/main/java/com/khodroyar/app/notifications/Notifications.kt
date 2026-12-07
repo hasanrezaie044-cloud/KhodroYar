@@ -74,6 +74,8 @@ object Notifications {
     const val ID_TEST = 1010
     const val ID_AUTO_SERVICE = 1011
     const val ID_TRAFFIC = 1012
+    /** 6.7.0 «شروع و پایان زنده»: the ongoing «سرویس در جریان است» notification. */
+    const val ID_LIVE_SERVICE = 1014
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -316,6 +318,36 @@ object Notifications {
         } catch (_: SecurityException) {
             // permission revoked between the check and the post — nothing to do
         }
+    }
+
+    /**
+     * 6.7.0 «شروع و پایان زنده»: a silent, ongoing status while a started service runs. Its tap and its
+     * «پایان سرویس» action only open the service page (a fixed internal target); nothing is written from here.
+     * Returns false when the app may not post (the running service is still kept inside the app).
+     */
+    fun postLiveService(context: Context, startTime: String): Boolean {
+        if (!canPost(context)) return false
+        ensureChannels(context)
+        val notification = NotificationCompat.Builder(context, CHANNEL_SUMMARY)
+            .setSmallIcon(R.drawable.ic_stat_car)
+            .setColor(BRAND_COLOR)
+            .setContentTitle("سرویس در جریان است")
+            .setContentText("شروع: $startTime — برای ثبت، «پایان سرویس» را بزنید")
+            .setOngoing(true)
+            .setSilent(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setContentIntent(contentIntent(context, ID_LIVE_SERVICE, TARGET_SERVICES))
+            .addAction(0, "پایان سرویس", contentIntent(context, ID_LIVE_SERVICE + 5000, TARGET_SERVICES))
+            .build()
+        return try {
+            NotificationManagerCompat.from(context).notify(ID_LIVE_SERVICE, notification); true
+        } catch (_: SecurityException) { false }
+    }
+
+    fun cancelLiveService(context: Context) {
+        runCatching { NotificationManagerCompat.from(context).cancel(ID_LIVE_SERVICE) }
     }
 
     /** Settings → "ارسال اعلان آزمایشی". Returns false when the app may not post. */

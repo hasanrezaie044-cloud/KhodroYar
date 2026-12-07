@@ -81,8 +81,39 @@ fun ServiceEntryScreen(
     /** Board 08 «ثبت مشابه»: pre-fills a NEW service from this one (never edits it). */
     template: ServiceEntity? = null,
 ) {
+    // Editing and «ثبت مشابه» always use the wizard. A new service shows «روش ثبت» (6.7.0, round 15): the user's
+    // remembered method, the wizard by default.
+    if (editing != null || template != null) {
+        ClassicServiceEntry(repository, initialDate, editing, onDone, onClose, template, startOnePage = false)
+        return
+    }
+    val settings by repository.settings.collectAsState(initial = repository.settingsNow)
+    val mode = com.khodroyar.app.core.service.ServiceEntryMode.fromWire(settings.serviceEntryMode)
+    com.khodroyar.app.ui.screens.entry.ServiceEntryMethods(
+        repository = repository, initialDate = initialDate, mode = mode,
+        onPick = { picked -> repository.updateSettings { it.copy(serviceEntryMode = picked.wire) } },
+        onDone = onDone, onClose = onClose,
+    ) {
+        key(mode) {
+            ClassicServiceEntry(repository, initialDate, null, onDone, onClose, null,
+                startOnePage = mode == com.khodroyar.app.core.service.ServiceEntryMode.ONE_PAGE)
+        }
+    }
+}
+
+/** The two existing screens: the three-step wizard and its «همه در یک صفحه» one-page form. */
+@Composable
+private fun ClassicServiceEntry(
+    repository: AppRepository,
+    initialDate: String,
+    editing: ServiceEntity?,
+    onDone: (() -> Unit)?,
+    onClose: (() -> Unit)?,
+    template: ServiceEntity?,
+    startOnePage: Boolean,
+) {
     var resetToken by remember { mutableStateOf(0) }
-    var onePage by remember(editing?.id) { mutableStateOf<OnePageSeed?>(null) }
+    var onePage by remember(editing?.id) { mutableStateOf(if (startOnePage) OnePageSeed(null, null) else null) }
     val seed = onePage
     if (seed != null) key(resetToken) {
         // Tab mode stays on the one-page form after a save, but starts empty again.

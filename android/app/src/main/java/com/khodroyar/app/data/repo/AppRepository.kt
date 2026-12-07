@@ -1347,6 +1347,7 @@ class AppRepository(context: Context) {
             textScale = dbl("textScale"),
             reduceMotion = bool("reduceMotion"),
             showHomeTrend = bool("showHomeTrend"),
+            serviceEntryMode = str("serviceEntryMode"),
             monthlyIncomeGoal = dbl("monthlyIncomeGoal"),
             trafficLastLevels = str("trafficLastLevels"),
             remindDailySummary = bool("remindDailySummary"),

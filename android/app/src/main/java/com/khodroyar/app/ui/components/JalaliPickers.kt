@@ -56,6 +56,8 @@ fun JalaliMonthGrid(
     /** Number of expenses on a day (0 = none) — drawn as a red dot beside the service dot. */
     expenseCount: (String) -> Int = { 0 },
     isHoliday: (String) -> Boolean = { false },
+    /** 6.7.0: multi-select (several days for «ثبت چند روز»); null = only [selected] is highlighted. */
+    isSelected: ((String) -> Boolean)? = null,
     onSelect: (String) -> Unit,
 ) {
     val length = Jalali.monthLength(year, month)
@@ -88,7 +90,7 @@ fun JalaliMonthGrid(
                             DayCell(
                                 day = day,
                                 date = date,
-                                isSelected = date == selected,
+                                isSelected = isSelected?.invoke(date) ?: (date == selected),
                                 isToday = date == today,
                                 isWeekend = Jalali.dayOfWeek(year, month, day) >= 5,
                                 isHoliday = isHoliday(date),
