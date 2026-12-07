@@ -262,7 +262,7 @@ fun JalaliDrillPicker(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             DrillCrumb("$year", step == DrillStep.YEAR, "drill-crumb-year") { step = DrillStep.YEAR }
             if (step != DrillStep.YEAR) {
-                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, null, Modifier.size(18.dp), tint = scheme.outline)
+                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp), tint = scheme.outline)
                 DrillCrumb(Jalali.monthName(month), step == DrillStep.MONTH, "drill-crumb-month") { step = DrillStep.MONTH }
             }
             Spacer(Modifier.weight(1f))

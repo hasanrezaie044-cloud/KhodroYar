@@ -382,8 +382,8 @@ private fun ServiceWizardBody(
                         Text("ساعت شروع و پایان", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                         Text("— اختیاری", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
                     }
-                    // 6.5.0: a real time picker on tap (dial or keyboard), no ＋/− steppers. The span is informational only:
-                    // «ساعت کارکرد» above stays manual and is never filled from start/end.
+                    // 6.5.1: a dial time picker on tap, no ＋/− steppers. Nothing is computed from start/end:
+                    // the service duration («ساعت کارکرد» above) is entered manually only.
                     TimeRangeCard(startTime, endTime, onStart = { timeDialog = true }, onEnd = { timeDialog = false })
                     Text("نوع سرویس", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(top = 16.dp, bottom = 8.dp, start = 2.dp))
@@ -1036,7 +1036,7 @@ private fun PreviousValuesDialog(
     )
 }
 
-/** Start → end as one card; each half opens the time picker. Shows the span when both are set. */
+/** Start → end as one card; each half opens the time picker. No duration is derived: «ساعت کارکرد» is entered by hand. */
 @Composable
 private fun TimeRangeCard(start: String, end: String, onStart: () -> Unit, onEnd: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
@@ -1045,14 +1045,6 @@ private fun TimeRangeCard(start: String, end: String, onStart: () -> Unit, onEnd
             TimeHalf("شروع", "ساعت شروع", start, Modifier.weight(1f).testTag("wizard-start"), onStart)
             Icon(androidx.compose.material.icons.Icons.AutoMirrored.Outlined.ArrowForward, null, Modifier.size(20.dp), tint = scheme.outline)
             TimeHalf("پایان", "ساعت پایان", end, Modifier.weight(1f).testTag("wizard-end"), onEnd)
-        }
-        val a = TimeRates.timeToMinutes(start)
-        val b = TimeRates.timeToMinutes(end)
-        if (a != null && b != null) {
-            val span = ((b - a) + 1440) % 1440
-            Text("بازه: ${money(span / 60)} ساعت${if (span % 60 > 0) " و ${money(span % 60)} دقیقه" else ""}" + if (b < a) " (تا روز بعد)" else "",
-                style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp).testTag("wizard-time-span"))
         }
     }
 }

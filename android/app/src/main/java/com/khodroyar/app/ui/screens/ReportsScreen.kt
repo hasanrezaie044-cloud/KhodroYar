@@ -17,7 +17,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.automirrored.outlined.TrendingDown
 import androidx.compose.material.icons.automirrored.outlined.TrendingUp
@@ -470,7 +470,7 @@ private fun TypeRow(g: TypeGroup, total: Long, onClick: () -> Unit) {
                 Text(amount(g.income), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
                 Text("جانبی ${amount(g.extras)}", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant, maxLines = 1)
             }
-            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, null, Modifier.padding(start = 4.dp).size(20.dp), tint = scheme.onSurfaceVariant)
+            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.padding(start = 4.dp).size(20.dp), tint = scheme.onSurfaceVariant)
         }
         Spacer(Modifier.height(10.dp))
         ShareBar(if (total > 0) g.income.toFloat() / total else 0f, toneColors(tone).content)
@@ -1056,7 +1056,7 @@ private fun MoneyRow(icon: ImageVector, tone: Tone, title: String, sub: String, 
             Text(sub, style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Text(value, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
-        if (onClick != null) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, null, Modifier.padding(start = 4.dp).size(20.dp), tint = scheme.onSurfaceVariant)
+        if (onClick != null) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.padding(start = 4.dp).size(20.dp), tint = scheme.onSurfaceVariant)
     }
 }
 

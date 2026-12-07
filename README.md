@@ -1,6 +1,24 @@
 # مدیریت خودرو — Native Android
 
-## Current source: 5.9.2 (versionCode 85), targetSdk/compileSdk 36, Room 8
+## Current source: 6.5.1 (versionCode 651), targetSdk/compileSdk 36, minSdk 24, Room 10
+
+Same `com.khodroyar.app` package and original signing identity; JDK 25, AGP 9.2, Kotlin 2.3.
+Only a signed Release APK is produced (no Debug APK, no AAB) and CI enforces an APK size budget.
+
+- **6.5.1**: the service duration («ساعت کارکرد») is entered manually only — nothing is derived
+  or displayed from the start/end times; row chevrons point forward in RTL.
+- **6.5.0**: all quick-registration options live on Home; dial time picker for service start/end
+  (no ＋/− steppers) and previously-entered values for hours, origin and destination; fixed month
+  arrows, icon tabs and a 5-second hold to settle a loan (one transaction); a working report
+  filter; every search hit opens the details of that exact record (incl. loans, installments and
+  insurance); traffic uses Neshan only (OSM/MapLibre map removed); a year → month → day date
+  picker app-wide; the Home trend chart is off by default (Settings › Appearance).
+- **6.2.0–6.4.1**: round 7–10 redesign, personnel links (Room 9), route management and Neshan
+  traffic key fixes.
+
+See [CHANGELOG.md](CHANGELOG.md) for the full Persian release notes.
+
+### Earlier: 5.9.2 (versionCode 85), Room 8
 
 5.9.2 is a security and privacy release: encrypted backups (device-Keystore auto-backups in
 app-private storage, password-encrypted manual backups as `.kyb`), a Privacy Mode and per-service

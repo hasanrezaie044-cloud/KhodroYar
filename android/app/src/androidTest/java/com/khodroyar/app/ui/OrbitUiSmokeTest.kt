@@ -493,6 +493,9 @@ class OrbitUiSmokeTest {
         pickTime("wizard-end")
         compose.onNodeWithContentDescription("ساعت شروع: 07:00").assertExists()
         compose.onNodeWithContentDescription("ساعت پایان: 17:00").assertExists()
+        // 6.5.1: no duration is computed or shown from start/end; the service duration is manual only.
+        compose.onAllNodesWithTag("wizard-time-span").assertCountEquals(0)
+        compose.onAllNodesWithText("بازه:", substring = true).assertCountEquals(0)
         // 6.1.0: hours are manual only — start/end never fill or change them.
         compose.onNodeWithTag("wizard-hours").assert(editableText(""))
         compose.onNodeWithTag("wizard-hours").performTextInput("7.5")

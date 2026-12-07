@@ -11,7 +11,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -296,7 +296,7 @@ private fun PersonnelServiceRow(s: ServiceEntity, today: Jalali.Ymd, onClick: ()
                 Text(listOfNotNull(dateLabel, km.takeIf { it > 0 }?.let { "${money(it)} کم" }).joinToString("  |  "),
                     style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant, maxLines = 1)
             }
-            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, null, tint = scheme.onSurfaceVariant)
+            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = scheme.onSurfaceVariant)
         }
     }
 }
