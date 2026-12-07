@@ -117,7 +117,6 @@ fun CarManagerRoot(
     LaunchedEffect(tool) { if (tool != ToolDestination.AI_ASSISTANT) assistantSheet = null }
     var overlay by remember { mutableStateOf<Overlay?>(null) }
     // 6.5.0: the centre «ثبت» brings Home's «ثبت سریع» (all former sheet options); holding it repeats the last service.
-    var homeQuickFocus by remember { mutableStateOf(false) }
     var repeatLastOpen by remember { mutableStateOf(false) }
     val recentEntry by repository.quickEntries.receipt.collectAsState()
     var pendingUndo by remember { mutableStateOf<EntryReceipt?>(null) }
@@ -274,10 +273,11 @@ fun CarManagerRoot(
                             tool = null
                             overlay = null
                         },
+                        // 6.5.1: «ثبت» opens the service registration form directly, as before; the other
+                        // registration types stay in Home's «ثبت سریع» section.
                         onAdd = {
                             agentReturn = false; overlay = null; tool = null; quick = null; companyReportOpen = false
-                            destination = AppDestination.HOME
-                            homeQuickFocus = true
+                            destination = AppDestination.SERVICES
                         },
                         onAddLong = { repeatLastOpen = true },
                     )
@@ -491,8 +491,8 @@ fun CarManagerRoot(
                                 onOpenFinance = { tool = ToolDestination.FINANCE },
                                 onOpenSettings = { destination = AppDestination.SETTINGS },
                                 onQuickPick = pickQuick,
-                                focusQuick = homeQuickFocus,
-                                onQuickFocused = { homeQuickFocus = false },
+                                focusQuick = false,
+                                onQuickFocused = {},
                             )
                             AppDestination.SERVICES -> ServicesScreen(repository, onClose = { destination = AppDestination.HOME })
                             AppDestination.TOOLS -> ToolsHubScreen(
@@ -552,8 +552,8 @@ fun CarManagerRoot(
                                 onOpenFinance = { tool = ToolDestination.FINANCE },
                                 onOpenSettings = { destination = AppDestination.SETTINGS },
                                 onQuickPick = pickQuick,
-                                focusQuick = homeQuickFocus,
-                                onQuickFocused = { homeQuickFocus = false },
+                                focusQuick = false,
+                                onQuickFocused = {},
                             )
                         }
                     }

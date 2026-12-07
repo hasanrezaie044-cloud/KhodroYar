@@ -176,7 +176,6 @@ class OrbitUiSmokeTest {
         render { CarManagerRoot(repository) }
         compose.waitUntil(15_000) { compose.onAllNodesWithTag("dashboard-list").fetchSemanticsNodes().isNotEmpty() }
         compose.onAllNodesWithTag("home-trend").assertCountEquals(0)
-        compose.onNodeWithTag("nav-SERVICES").performClick()
         compose.waitUntil(15_000) { compose.onAllNodesWithTag("quick-add-type-loan").fetchSemanticsNodes().isNotEmpty() }
         compose.onAllNodesWithTag("quick-add-sheet").assertCountEquals(0)
         for (t in listOf("service", "fuel", "maintenance", "purchase", "income", "installment", "insurance", "loan"))
@@ -1078,13 +1077,11 @@ class OrbitUiSmokeTest {
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("time-dialog").fetchSemanticsNodes().isEmpty() }
     }
 
-    /** 6.5.0: «ثبت» brings Home's Quick Registration area (the former sheet); its «سرویس» cookie opens the wizard. */
+    /** 6.5.1: «ثبت» opens the service registration wizard directly (no sheet, no Home detour). */
     private fun openServiceFromQuickAdd() {
-        compose.waitUntil(15_000) { compose.onAllNodesWithTag("quick-add-type-service").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(15_000) { compose.onAllNodesWithText("کِی و چه نوع سرویسی؟").fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodesWithTag("quick-add-type-service").assertCountEquals(0)
         compose.waitForIdle()
-        compose.onNodeWithTag("dashboard-list").performScrollToNode(hasTestTag("quick-add-type-service"))
-        compose.onNodeWithTag("quick-add-type-service").performClick()
-        compose.waitUntil(15_000) { compose.onAllNodesWithTag("quick-add-type-service").fetchSemanticsNodes().isEmpty() }
     }
 
     private fun pressSystemBack() {

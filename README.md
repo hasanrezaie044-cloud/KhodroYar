@@ -6,7 +6,8 @@ Same `com.khodroyar.app` package and original signing identity; JDK 25, AGP 9.2,
 Only a signed Release APK is produced (no Debug APK, no AAB) and CI enforces an APK size budget.
 
 - **6.5.1**: the service duration («ساعت کارکرد») is entered manually only — nothing is derived
-  or displayed from the start/end times; row chevrons point forward in RTL.
+  or displayed from the start/end times; the bottom «ثبت» button opens the service form directly
+  again (other registration types stay in Home's quick section); row chevrons point forward in RTL.
 - **6.5.0**: all quick-registration options live on Home; dial time picker for service start/end
   (no ＋/− steppers) and previously-entered values for hours, origin and destination; fixed month
   arrows, icon tabs and a 5-second hold to settle a loan (one transaction); a working report
