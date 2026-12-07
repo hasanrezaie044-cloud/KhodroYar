@@ -466,7 +466,6 @@ fun SettingsScreen(
                 }
             }
         }
-        }
 
         /* ------------------------------------------- internet connections & privacy */
                 }
