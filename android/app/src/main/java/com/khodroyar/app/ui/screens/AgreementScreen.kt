@@ -30,6 +30,9 @@ import com.khodroyar.app.ui.components.FieldShape
 import com.khodroyar.app.ui.components.CardShape
 import com.khodroyar.app.ui.components.IconBadge
 import com.khodroyar.app.ui.components.tr
+import com.khodroyar.app.ui.components.R11Row
+import com.khodroyar.app.ui.components.Tone
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 
 /**
  * Terms of use shown once, before anything else (before the PIN screen, so it also
@@ -117,14 +120,10 @@ fun AgreementScreen(onAccept: () -> Unit, onDecline: () -> Unit) {
 @Composable
 fun TermsLinkCard() {
     var show by remember { mutableStateOf(false) }
-    OutlinedButton(
-        onClick = { show = true },
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-        shape = FieldShape,
-    ) {
-        Icon(Icons.Outlined.Shield, null, Modifier.size(18.dp))
-        Spacer(Modifier.width(8.dp))
-        Text(tr(TermsOfUse.TITLE, "Privacy & disclaimer"))
+    // 6.6.0 (round 11 board 13): a row of the grouped licences list.
+    R11Row(tr(TermsOfUse.TITLE, "Privacy & disclaimer"), Icons.Outlined.Shield, Tone.PRIMARY, Modifier.testTag("about-terms"),
+        subtitle = "نسخهٔ ${TermsOfUse.VERSION}", onClick = { show = true }) {
+        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     if (show) {
         AlertDialog(

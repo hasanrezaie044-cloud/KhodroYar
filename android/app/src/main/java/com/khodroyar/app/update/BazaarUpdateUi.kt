@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -56,15 +58,29 @@ fun BazaarUpdateDialog(onLater: () -> Unit, onUpdate: () -> Unit, failed: Boolea
 @Composable
 fun BazaarUpdateSettings(vm: BazaarUpdateViewModel = viewModel()) {
     val context = LocalContext.current
-    SurfaceCard {
-        Text("به‌روزرسانی از بازار", style = MaterialTheme.typography.titleMedium)
-        Text("نسخهٔ منتشرشده از بازار پرسیده می‌شود؛ نصب فقط در خودِ بازار و با تأیید شماست.", style = MaterialTheme.typography.bodySmall)
-        vm.message?.let { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("bazaar-update-status")) }
-        OutlinedButton(onClick = { vm.check(manual = true) }, enabled = !vm.checking,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("bazaar-check-update")) {
-            Text(if (vm.checking) "در حال بررسی…" else "بررسی نسخهٔ جدید در بازار")
+    // 6.6.0 (round 11 board 13): icon header and two equal-width actions.
+    com.khodroyar.app.ui.components.R11Card {
+        androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            com.khodroyar.app.ui.components.ShapeIcon(androidx.compose.material.icons.Icons.Outlined.SystemUpdate,
+                tone = com.khodroyar.app.ui.components.Tone.POSITIVE, size = 40.dp)
+            Column(Modifier.weight(1f)) {
+                Text("به‌روزرسانی از بازار", style = MaterialTheme.typography.titleSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                Text("نسخهٔ منتشرشده از بازار پرسیده می‌شود؛ نصب فقط در خودِ بازار و با تأیید شماست.", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
-        TextButton(onClick = { if (!BazaarUpdateLinks.open(context)) vm.openFailed() },
-            modifier = Modifier.fillMaxWidth().testTag("bazaar-open-page")) { Text("باز کردن صفحهٔ خودرویار در بازار") }
+        vm.message?.let { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp).testTag("bazaar-update-status")) }
+        androidx.compose.foundation.layout.Spacer(Modifier.heightIn(min = 12.dp))
+        androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            androidx.compose.material3.FilledTonalButton(onClick = { vm.check(manual = true) }, enabled = !vm.checking,
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(50),
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("bazaar-check-update")) {
+                Text(if (vm.checking) "در حال بررسی…" else "بررسی نسخهٔ جدید", maxLines = 1)
+            }
+            OutlinedButton(onClick = { if (!BazaarUpdateLinks.open(context)) vm.openFailed() },
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(50),
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("bazaar-open-page")) { Text("صفحه در بازار", maxLines = 1) }
+        }
     }
 }

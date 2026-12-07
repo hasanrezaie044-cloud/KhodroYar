@@ -1,6 +1,8 @@
 package com.khodroyar.app.ui.screens
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.rememberScrollState
@@ -135,40 +137,14 @@ fun CalendarScreen(
         /* --------------------------------------------- compact month summary */
         // 5.9.0: one slim strip. Each metric is an icon + value; the label lives in the
         // accessibility description so the strip stays a single line on small phones.
+        // 6.6.0 (round 11 board 6): three labelled stat tiles (سرویس / ساعت کارکرد / کیلومتر); income in the description.
         item {
-            Surface(
-                shape = FieldShape,
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier.fillMaxWidth().testTag("calendar-month-summary"),
-            ) {
-                Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "${Jalali.monthName(viewMonth)} $viewYear",
-                            Modifier.weight(1f),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (monthIncome > 0) {
-                            val monthIncomeText = "${amount(monthIncome)} تومان"
-                            Text(
-                                monthIncomeText,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary,
-                                maxLines = 1,
-                                modifier = Modifier.semantics { contentDescription = "درآمد این ماه: $monthIncomeText" },
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        SummaryIconChip(Icons.Outlined.Speed, money(monthKm), "کیلومتر ماه", Modifier.weight(1f), "calendar-km")
-                        SummaryIconChip(Icons.Outlined.Schedule, Analytics.formatHours(monthHours), "ساعت ماه", Modifier.weight(1f), "calendar-hours")
-                        SummaryIconChip(Icons.Outlined.Route, money(monthServices.size), "تعداد سرویس", Modifier.weight(1f), "calendar-count")
-                    }
-                }
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).testTag("calendar-month-summary")
+                .semantics(mergeDescendants = false) { if (monthIncome > 0) contentDescription = "درآمد این ماه: ${amount(monthIncome)} تومان" },
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                R11StatTile("سرویس", money(monthServices.size), Icons.Outlined.Route, Tone.PRIMARY, Modifier.weight(1f).fillMaxHeight().testTag("calendar-count"))
+                R11StatTile("ساعت کارکرد", Analytics.formatHours(monthHours), Icons.Outlined.Schedule, Tone.SECONDARY, Modifier.weight(1f).fillMaxHeight().testTag("calendar-hours"))
+                R11StatTile("کیلومتر", money(monthKm), Icons.Outlined.Speed, Tone.WARNING, Modifier.weight(1f).fillMaxHeight().testTag("calendar-km"))
             }
         }
 
@@ -178,7 +154,7 @@ fun CalendarScreen(
                 MonthNavigator(
                     year = viewYear,
                     month = viewMonth,
-                    trailing = "${monthServices.size} سرویس در این ماه",
+                    trailing = "${money(monthServices.size)} سرویس  |  ${money(expenseCountByDate.size)} روز با هزینه",
                     onPrevious = {
                         if (viewMonth == 1) { viewMonth = 12; viewYear -= 1 } else viewMonth -= 1
                     },
@@ -199,6 +175,21 @@ fun CalendarScreen(
                     isHoliday = isHoliday,
                     onSelect = { selectedDate = it },
                 )
+                HorizontalDivider(Modifier.padding(top = 8.dp, bottom = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                Row(Modifier.fillMaxWidth().testTag("calendar-legend"), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    LegendMark(MaterialTheme.colorScheme.secondary, 12.dp, "سرویس")
+                    LegendMark(MaterialTheme.colorScheme.error, 5.dp, "هزینه")
+                    Text("تعطیل", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = {
+                        val t = Jalali.parse(today)
+                        if (t != null) { viewYear = t.year; viewMonth = t.month }
+                        selectedDate = today
+                    }, modifier = Modifier.testTag("calendar-today")) {
+                        Icon(Icons.Outlined.Today, null, Modifier.size(18.dp)); Spacer(Modifier.width(4.dp)); Text("امروز", fontWeight = FontWeight.Bold)
+                    }
+                }
             }
         }
 
@@ -582,6 +573,14 @@ private fun QuickActionButton(
 }
 
 /** Icon-only metric chip: compact visually, fully labelled for TalkBack. */
+@Composable
+private fun LegendMark(color: Color, width: androidx.compose.ui.unit.Dp, label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box(Modifier.height(5.dp).width(width).background(color, androidx.compose.foundation.shape.CircleShape))
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
 @Composable
 private fun SummaryIconChip(icon: androidx.compose.ui.graphics.vector.ImageVector, value: String, label: String, modifier: Modifier, tag: String) {
     Surface(

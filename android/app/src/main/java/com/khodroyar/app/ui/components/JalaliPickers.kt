@@ -175,16 +175,17 @@ private fun DayCell(
                 Box(
                     Modifier
                         .height(5.dp)
-                        .width(if (dataCount >= 3) 12.dp else 5.dp)
+                        // 6.6.0 (round 11 board 6): services = a short bar, expenses = a dot.
+                        .width(12.dp)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.secondary.copy(alpha = intensity))
+                        .background((if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary).copy(alpha = maxOf(intensity, 0.7f)))
                 )
             }
             if (expenseIntensity > 0f) {
                 Box(
                     Modifier
                         .height(5.dp)
-                        .width(if (expenseCount >= 3) 12.dp else 5.dp)
+                        .width(5.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.error.copy(alpha = maxOf(expenseIntensity, 0.6f)))
                 )

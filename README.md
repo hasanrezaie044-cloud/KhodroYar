@@ -1,10 +1,15 @@
 # مدیریت خودرو — Native Android
 
-## Current source: 6.5.1 (versionCode 651), targetSdk/compileSdk 36, minSdk 24, Room 10
+## Current source: 6.6.0 (versionCode 660), targetSdk/compileSdk 36, minSdk 24, Room 10
 
 Same `com.khodroyar.app` package and original signing identity; JDK 25, AGP 9.2, Kotlin 2.3.
 Only a signed Release APK is produced (no Debug APK, no AAB) and CI enforces an APK size budget.
 
+- **6.6.0**: the approved round 11 design for its 16 pages (maintenance and fuel forms, loan /
+  purchase / income forms, income list, fuel monthly book, history calendar, reminders status and
+  switches, expiry dates, holidays, income goal, personnel, about) on the existing theme; the
+  «شماره درخواست» field is back for every service type; the wizard's route step no longer shows
+  saved-route cards; Home has no «ثبت جدید» block — its options open from the «ثبت سریع» tile.
 - **6.5.1**: the service duration («ساعت کارکرد») is entered manually only — nothing is derived
   or displayed from the start/end times; the bottom «ثبت» button opens the service form directly
   again (other registration types stay in Home's quick section); row chevrons point forward in RTL.
