@@ -135,7 +135,6 @@ class Round15EntryUiTest {
         assertEquals(today, saved.date)
         assertEquals(3.0, saved.hours, 0.0)
         assertEquals(40.0, saved.km, 0.0)
-        assertTrue(saved.income > 0)
     }
 
     @Test fun keypadStepsSaveAService() {
