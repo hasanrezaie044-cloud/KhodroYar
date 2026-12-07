@@ -177,7 +177,7 @@ private fun ServiceFormBody(
     val type: ServiceType = manualType
         ?: if (!manualResolved) ServiceType.fromWire(editing?.type) else (detectedType ?: ServiceType.NIGHT)
     // A fixed service never has a request number.
-    val effectiveRequest = if (type == ServiceType.FIXED) "" else requestNumber.trim()
+    val effectiveRequest = requestNumber.trim()
     var tollCount by remember { mutableStateOf(src?.tollCount?.takeIf { it > 0 }?.toString() ?: "") }
     var missionFood by remember { mutableStateOf(src?.missionFood?.takeIf { seed == null || it != 0.0 }?.trimNumber() ?: "") }
     var missionToll by remember { mutableStateOf(src?.missionToll?.takeIf { seed == null || it != 0.0 }?.trimNumber() ?: "") }
@@ -513,16 +513,14 @@ private fun ServiceFormBody(
             }
 
             /* ------------------------------- request number: unlimited, no helper text */
-            if (manualType != ServiceType.FIXED) {
-                RequestNumberField(
-                    label = "شماره درخواست",
-                    value = requestNumber,
-                    onValue = { requestNumber = it },
-                    imeAction = ImeAction.Done,
-                    look = FieldLook.TILE,
-                    icon = Icons.Outlined.ConfirmationNumber,
-                )
-            }
+            RequestNumberField(
+                label = "شماره درخواست",
+                value = requestNumber,
+                onValue = { requestNumber = it },
+                imeAction = ImeAction.Done,
+                look = FieldLook.TILE,
+                icon = Icons.Outlined.ConfirmationNumber,
+            )
 
             /* --------------------------------------------- mission-only items */
             if (type == ServiceType.MISSION) {

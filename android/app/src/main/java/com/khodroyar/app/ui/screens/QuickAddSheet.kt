@@ -1,6 +1,7 @@
 package com.khodroyar.app.ui.screens
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -72,13 +73,41 @@ internal fun oneTouchIncome(t: OneTouch, rates: Rates): Long = IncomeCalculator.
     t.startTime.ifBlank { null }, t.endTime.ifBlank { null },
 )
 
+/** 6.6.0: the Home «ثبت سریع» tile opens the registration options in this sheet (no «ثبت جدید» block on Home). */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun QuickRegistrationSheet(repository: AppRepository, onDismiss: () -> Unit, onFastEntry: () -> Unit, onPick: (QuickAddTarget) -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = scheme.surfaceContainerLowest, modifier = Modifier.testTag("home-quick-sheet")) {
+        Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(start = 12.dp, end = 12.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            QuickRegistrationSection(repository, highlighted = false, onPick = onPick, onSaved = onDismiss)
+            // The former direct action of this tile (quick expense with review / undo) stays one tap away.
+            Surface(onClick = onFastEntry, shape = RoundedCornerShape(18.dp), color = scheme.surfaceContainer,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("quick-sheet-fast-entry")) {
+                Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ShapeIcon(Icons.Outlined.Bolt, tone = Tone.PRIMARY, size = 34.dp)
+                    Column(Modifier.weight(1f)) {
+                        Text("هزینهٔ فوری", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text("عنوان و مبلغ، با بررسی و امکان برگشت", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+    }
+}
+
 /**
  * 6.5.0 «ثبت سریع» on Home: everything the old «ثبت جدید» sheet offered now lives here — the eight type cookies
  * (each opens the same form as before) and the one-touch cards (last service / presets, saved for today with the
  * wizard's income engine). The centre «ثبت» of the bottom bar brings the user to this section.
  */
 @Composable
-fun QuickRegistrationSection(repository: AppRepository, highlighted: Boolean, onPick: (QuickAddTarget) -> Unit, modifier: Modifier = Modifier) {
+fun QuickRegistrationSection(repository: AppRepository, highlighted: Boolean, onPick: (QuickAddTarget) -> Unit, modifier: Modifier = Modifier,
+                             onSaved: () -> Unit = {}) {
     val scope = rememberCoroutineScope()
     val toast = LocalToast.current
     val scheme = MaterialTheme.colorScheme
@@ -110,7 +139,7 @@ fun QuickRegistrationSection(repository: AppRepository, highlighted: Boolean, on
             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.AddCircleOutline, null, Modifier.size(20.dp), tint = scheme.primary)
                 Spacer(Modifier.width(6.dp))
-                Text("ثبت جدید", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text("ثبت سریع", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 Text("چه چیزی را می‌خواهید ثبت کنید؟", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant, maxLines = 1)
             }
             Spacer(Modifier.height(8.dp))
@@ -144,6 +173,7 @@ fun QuickRegistrationSection(repository: AppRepository, highlighted: Boolean, on
                                     .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.isSuccess
                                 saving = null
                                 toast.show(if (ok) "سرویس «${card.type.label}» برای امروز ثبت شد" else "ثبت انجام نشد")
+                                if (ok) onSaved()
                             }
                         }
                     }

@@ -958,6 +958,27 @@ private fun LoanForm(repository: AppRepository, editing: LoanEntity?, onClose: (
         LoanCalculator.schedule(date, principalValue, interestValue, countValue, emptyList())
     }
 
+    val shownInstallment = monthlyPayment.asDouble().takeIf { it > 0 } ?: perInstallment.toDouble()
+    fun save() {
+        if (principalValue <= 0) { toast.show("مبلغ وام را وارد کنید"); return }
+        scope.launch {
+            if (editing == null) {
+                repository.addLoan(
+                    title.trim().ifBlank { "وام" }, principalValue, interestValue, date, countValue, monthlyPayment.asDouble(), notes.trim(),
+                )
+                toast.show("وام ثبت شد")
+            } else {
+                repository.updateLoan(
+                    editing.id, title.trim().ifBlank { "وام" }, principalValue,
+                    interestValue, date, countValue, monthlyPayment.asDouble(), notes.trim(),
+                )
+                toast.show("وام ویرایش شد")
+            }
+            onClose()
+        }
+    }
+
+    // 6.6.0 (round 11 board 3): one card with paired fields, installment chips, and the dark preview hero.
     Column(Modifier.fillMaxSize()) {
         Column(
             Modifier
@@ -965,67 +986,77 @@ private fun LoanForm(repository: AppRepository, editing: LoanEntity?, onClose: (
                 .verticalScroll(rememberScrollState())
                 .clearFocusOnTap()
                 .padding(horizontal = AppDimens.screenPadding)
-                .padding(top = AppDimens.gutter, bottom = AppDimens.gutter),
-            verticalArrangement = Arrangement.spacedBy(AppDimens.gutter),
+                .padding(top = AppDimens.gutter, bottom = AppDimens.gutter)
+                .testTag("loan-form"),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            FormSection(if (editing != null) "ویرایش وام" else "ثبت وام جدید", Icons.Outlined.AccountBalance) {
-                TextFieldR("عنوان وام", title, { title = it })
+            R11Card {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ShapeIcon(Icons.Outlined.AccountBalance, tone = Tone.PRIMARY, shape = ExpressiveShapes.Cookie9, size = 38.dp)
+                    Column(Modifier.weight(1f)) {
+                        Text(if (editing != null) "ویرایش وام" else "ثبت وام جدید", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text("اقساط ماهانه از تاریخ دریافت", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                R11TextTile("عنوان وام", title, { title = it }, placeholder = "مثلاً وام خرید خودرو")
                 Spacer(Modifier.height(AppDimens.gap))
-                JalaliDateField("تاریخ دریافت", date, { date = it })
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+                    Box(Modifier.weight(1f)) { MoneyField("مبلغ اصل وام", principal, { principal = it }) }
+                    Box(Modifier.weight(1f)) { JalaliDateField("تاریخ دریافت", date, { date = it }) }
+                }
                 Spacer(Modifier.height(AppDimens.gap))
-                MoneyField("مبلغ اصل وام", principal, { principal = it })
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.weight(0.8f)) { NumberField("درصد سود", interest, { interest = it }, suffix = "٪") }
+                    Box(Modifier.weight(0.9f)) { NumberField("تعداد اقساط", count, { count = it }) }
+                    Box(Modifier.weight(1.3f)) { MoneyField("قسط دلخواه", monthlyPayment, { monthlyPayment = it }, imeAction = ImeAction.Done) }
+                }
+                Spacer(Modifier.height(8.dp))
+                R11ChipRow("اقساط:") {
+                    listOf(12, 24, 36, 60).forEach { n ->
+                        R11Chip("${money(n)} ماه", countValue == n && count.isNotBlank(), Modifier.testTag("loan-count-$n")) { count = n.toString() }
+                    }
+                }
                 Spacer(Modifier.height(AppDimens.gap))
-                NumberField("درصد سود", interest, { interest = it }, suffix = "درصد")
-                Spacer(Modifier.height(AppDimens.gap))
-                NumberField("تعداد اقساط", count, { count = it }, imeAction = ImeAction.Done)
-                Spacer(Modifier.height(AppDimens.gap))
-                MoneyField("مبلغ ماهانه دلخواه (اختیاری)", monthlyPayment, { monthlyPayment = it })
-                Spacer(Modifier.height(AppDimens.gap))
-                TextFieldR("یادداشت وام", notes, { notes = it }, singleLine = false)
+                R11TextTile("یادداشت وام", notes, { notes = it }, placeholder = "اختیاری", singleLine = false)
             }
-            FormSection("پیش‌نمایش محاسبه", Icons.Outlined.Calculate) {
-                MoneyLine("سود", (total - principalValue))
-                MoneyLine("مبلغ کل با سود", total.toDouble())
-                MoneyLine("مبلغ هر قسط", (monthlyPayment.asDouble().takeIf { it > 0 } ?: perInstallment.toDouble()))
-                preview.firstOrNull()?.let { InfoRow("اولین سررسید", it.dueDate) }
-                preview.lastOrNull()?.let { InfoRow("آخرین سررسید", it.dueDate) }
+            val hero = heroColors()
+            R11Hero(Modifier.testTag("loan-preview")) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.Calculate, null, Modifier.size(18.dp), tint = hero.muted)
+                    Spacer(Modifier.width(6.dp))
+                    Text("پیش‌نمایش محاسبه", Modifier.weight(1f), color = hero.muted, style = MaterialTheme.typography.titleSmall)
+                    R11HeroPill("${money(countValue)} قسط", accent = true)
+                }
+                Text("مبلغ هر قسط", color = hero.muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 8.dp))
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(amount(shownInstallment), color = hero.text, fontWeight = FontWeight.Bold, maxLines = 1,
+                        style = MaterialTheme.typography.displaySmall.copy(fontSize = 32.sp, lineHeight = 42.sp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("تومان", color = hero.muted, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(bottom = 6.dp))
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LoanPreviewStat("سود", amount(total - principalValue), Modifier.weight(1f).fillMaxHeight())
+                    LoanPreviewStat("اولین سررسید", preview.firstOrNull()?.dueDate ?: "—", Modifier.weight(1f).fillMaxHeight())
+                    LoanPreviewStat("آخرین سررسید", preview.lastOrNull()?.dueDate ?: "—", Modifier.weight(1f).fillMaxHeight())
+                }
             }
         }
-        Surface(color = MaterialTheme.colorScheme.surfaceContainerLowest, shadowElevation = 8.dp) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = AppDimens.screenPadding, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedButton(
-                    onClick = onClose,
-                    modifier = Modifier.weight(1f).heightIn(min = AppDimens.buttonHeight),
-                    shape = FieldShape,
-                ) { Text(tr("انصراف", "Cancel")) }
-                Button(
-                    onClick = {
-                        if (principalValue <= 0) { toast.show("مبلغ وام را وارد کنید"); return@Button }
-                        scope.launch {
-                            if (editing == null) {
-                                repository.addLoan(
-                                    title.trim().ifBlank { "وام" }, principalValue, interestValue, date, countValue, monthlyPayment.asDouble(), notes.trim(),
-                                )
-                                toast.show("وام ثبت شد")
-                            } else {
-                                repository.updateLoan(
-                                    editing.id, title.trim().ifBlank { "وام" }, principalValue,
-                                    interestValue, date, countValue, monthlyPayment.asDouble(), notes.trim(),
-                                )
-                                toast.show("وام ویرایش شد")
-                            }
-                            onClose()
-                        }
-                    },
-                    modifier = Modifier.weight(1f).heightIn(min = AppDimens.buttonHeight),
-                    shape = FieldShape,
-                ) { Text(tr("ذخیره", "Save")) }
-            }
+        R11BottomBar(
+            caption = "مبلغ کل با سود", amountText = amount(total.toDouble()),
+            onCancel = onClose, onSave = { save() }, saveTag = "loan-save", cancelTag = "loan-cancel",
+        )
+    }
+}
+
+@Composable
+private fun LoanPreviewStat(label: String, value: String, modifier: Modifier) {
+    val hero = heroColors()
+    Surface(modifier, shape = RoundedCornerShape(14.dp), color = Color.White.copy(alpha = 0.10f)) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+            Text(label, color = hero.muted, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(value, color = hero.text, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -1075,6 +1106,7 @@ private fun PurchasesSection(
             initialKm = existing?.km ?: 0.0,
             initialNotes = existing?.notes.orEmpty(),
             showExtraFields = true,
+            categoryIcon = { purchaseIcon(PurchaseCategory.fromWire(it)) },
             onClose = {
                 showForm = false; editing = null
                 if (quickDate != null) onQuickDone()
@@ -1295,6 +1327,7 @@ private fun IncomesSection(repository: AppRepository, year: Int, openForm: Boole
             initialCategory = existing?.category,
             initialTitle = existing?.title,
             initialAmount = existing?.amount,
+            categoryIcon = ::incomeIcon,
             onClose = { showForm = false; editing = null },
             onSave = { date, category, label, value, _, _ ->
                 scope.launch {
@@ -1313,49 +1346,85 @@ private fun IncomesSection(repository: AppRepository, year: Int, openForm: Boole
         return
     }
 
-    Column(Modifier.fillMaxSize()) {
-        // Same structure as purchases: header and year switcher scroll with the list.
+    // 6.6.0 (round 11 board 5): round year arrows, a hero with the year total + stacked bar + legend,
+    // a category filter and a list of cookie-icon rows with green amounts; FAB «ثبت درآمد».
+    var filter by rememberSaveable { mutableStateOf<String?>(null) }
+    var filterMenu by remember { mutableStateOf(false) }
+    val chart = appAccents.chart
+    val byCategory = remember(incomes) {
+        PersonalIncomeCategory.entries.map { c -> c to incomes.filter { PersonalIncomeCategory.fromWire(it.category) == c }.sumOf { it.amount } }
+    }
+    val shown = remember(incomes, filter) { if (filter == null) incomes else incomes.filter { PersonalIncomeCategory.fromWire(it.category).wire == filter } }
+    Box(Modifier.fillMaxSize()) {
         LazyColumn(
-            Modifier.weight(1f).testTag("incomes-list"),
-            contentPadding = PaddingValues(horizontal = AppDimens.screenPadding, vertical = 8.dp),
+            Modifier.fillMaxSize().testTag("incomes-list"),
+            contentPadding = PaddingValues(start = AppDimens.screenPadding, end = AppDimens.screenPadding, top = 8.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(AppDimens.gap),
         ) {
             item(key = "incomes-header") {
                 LedgerYearHeader("درآمدهای شخصی", "سال $selectedYear · ${amount(total)} تومان", selectedYear,
                     onYear = { selectedYear = it }, tag = "incomes")
             }
-            if (incomes.isEmpty()) {
-                item(key = "incomes-empty") { EmptyState("درآمدی ثبت نشده", "", Icons.Outlined.Payments) }
-            } else {
-                item(key = "incomes-book") {
-                    Collapsible(
-                        title = tr("درآمدهای ثبت‌شده", "Recorded income"),
-                        summary = "${incomes.size} رکورد · ${amount(total)} تومان",
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(AppDimens.gap)) {
-                            incomes.forEach { income ->
-                                LedgerRow(
-                                    title = income.title.ifBlank { PersonalIncomeCategory.fromWire(income.category).label },
-                                    subtitle = "${income.date} · ${PersonalIncomeCategory.fromWire(income.category).label}",
-                                    amountText = amount(income.amount),
-                                    onClick = { details = RecordKey(RecordKind.INCOME, income.id) },
-                                    onEdit = { details = null; editing = income },
-                                    onDelete = { pendingDelete = income },
-                                )
+            item(key = "incomes-hero") {
+                val hero = heroColors()
+                R11Hero(Modifier.testTag("incomes-hero")) {
+                    Text("جمع درآمد $selectedYear", color = hero.muted, style = MaterialTheme.typography.labelLarge)
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text(amount(total), color = hero.text, fontWeight = FontWeight.Bold, maxLines = 1,
+                            style = MaterialTheme.typography.displaySmall.copy(fontSize = 32.sp, lineHeight = 42.sp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("تومان", color = hero.muted, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(bottom = 6.dp))
+                    }
+                    Text("${money(incomes.size)} مورد", color = hero.muted, style = MaterialTheme.typography.labelMedium)
+                    Spacer(Modifier.height(10.dp))
+                    StackedBar(byCategory.mapIndexed { i, (c, v) -> ChartPart(c.label, v, chart[i % chart.size]) }, height = 10.dp)
+                    Spacer(Modifier.height(8.dp))
+                    R11ChipRow {
+                        byCategory.forEachIndexed { i, (c, v) ->
+                            if (v > 0) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Box(Modifier.size(8.dp).background(chart[i % chart.size], androidx.compose.foundation.shape.CircleShape))
+                                Text("${c.label} ${percentLabel(if (total > 0) v / total else 0.0, 0)}", color = hero.text, style = MaterialTheme.typography.labelSmall)
                             }
                         }
                     }
                 }
             }
+            item(key = "incomes-filter") {
+                Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(tr("درآمدهای ثبت‌شده", "Recorded income"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f))
+                    Box {
+                        R11Chip(filter?.let { PersonalIncomeCategory.fromWire(it).label } ?: "همه دسته‌ها", false,
+                            Modifier.testTag("incomes-filter"), icon = Icons.Outlined.FilterList) { filterMenu = true }
+                        DropdownMenu(expanded = filterMenu, onDismissRequest = { filterMenu = false }) {
+                            DropdownMenuItem(text = { Text("همه دسته‌ها") }, onClick = { filter = null; filterMenu = false })
+                            PersonalIncomeCategory.entries.forEach { c ->
+                                DropdownMenuItem(text = { Text(c.label) }, leadingIcon = { Icon(incomeIcon(c.wire), null) },
+                                    onClick = { filter = c.wire; filterMenu = false })
+                            }
+                        }
+                    }
+                }
+            }
+            if (shown.isEmpty()) {
+                item(key = "incomes-empty") { EmptyState("درآمدی ثبت نشده", "", Icons.Outlined.Payments) }
+            } else {
+                items(shown, key = { it.id }) { income ->
+                    val cat = PersonalIncomeCategory.fromWire(income.category)
+                    LedgerRow(
+                        title = income.title.ifBlank { cat.label },
+                        subtitle = "${income.date} · ${cat.label}",
+                        amountText = "+${amount(income.amount)}",
+                        onClick = { details = RecordKey(RecordKind.INCOME, income.id) },
+                        onEdit = { details = null; editing = income },
+                        onDelete = { pendingDelete = income },
+                        icon = incomeIcon(income.category),
+                        positive = true,
+                    )
+                }
+            }
         }
-        Button(
-            onClick = { showForm = true },
-            modifier = Modifier
-                .padding(horizontal = AppDimens.screenPadding, vertical = 10.dp)
-                .fillMaxWidth()
-                .heightIn(min = AppDimens.buttonHeight),
-            shape = FieldShape,
-        ) { Icon(Icons.Outlined.Add, null); Spacer(Modifier.width(8.dp)); Text(tr("ثبت درآمد شخصی", "Add Personal Income")) }
+        RoundFab(tr("ثبت درآمد", "Add income"), Modifier.align(Alignment.BottomStart).padding(16.dp).testTag("incomes-add")) { showForm = true }
     }
     details?.let { key ->
         val goneText = tr("این رکورد دیگر وجود ندارد", "This record no longer exists")
@@ -1400,15 +1469,19 @@ private fun LedgerYearHeader(title: String, subtitle: String, year: Int, onYear:
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = { onYear(year - 1) }) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "سال قبل") }
-            Text("سال $year", style = MaterialTheme.typography.titleMedium)
-            IconButton(onClick = { onYear(year + 1) }) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "سال بعد") }
+            FilledTonalIconButton(onClick = { onYear(year - 1) }) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "سال قبل") }
+            Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                Text("سال $year", Modifier.padding(horizontal = 18.dp, vertical = 8.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            }
+            FilledTonalIconButton(onClick = { onYear(year + 1) }) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "سال بعد") }
         }
     }
 }
 
 @Composable
-private fun LedgerRow(title: String, subtitle: String, amountText: String, onClick: () -> Unit, onEdit: (() -> Unit)? = null, onDelete: () -> Unit) {
+private fun LedgerRow(title: String, subtitle: String, amountText: String, onClick: () -> Unit, onEdit: (() -> Unit)? = null, onDelete: () -> Unit,
+                      icon: androidx.compose.ui.graphics.vector.ImageVector? = null, positive: Boolean = false) {
     Surface(
         shape = FieldShape,
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -1420,6 +1493,10 @@ private fun LedgerRow(title: String, subtitle: String, amountText: String, onCli
             Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (icon != null) {
+                ShapeIcon(icon, tone = if (positive) Tone.POSITIVE else Tone.PRIMARY, shape = ExpressiveShapes.Cookie9, size = 38.dp)
+                Spacer(Modifier.width(10.dp))
+            }
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
@@ -1432,8 +1509,9 @@ private fun LedgerRow(title: String, subtitle: String, amountText: String, onCli
             }
             Text(
                 amountText,
-                color = MaterialTheme.colorScheme.primary,
+                color = if (positive) appAccents.positive else MaterialTheme.colorScheme.primary,
                 style = MaterialTheme.typography.titleMedium,
+                fontWeight = if (positive) FontWeight.Bold else null,
                 maxLines = 1,
             )
             if (onEdit != null) {
@@ -1446,7 +1524,7 @@ private fun LedgerRow(title: String, subtitle: String, amountText: String, onCli
     }
 }
 
-/** Ledger entry as a full-screen panel with horizontal category bar. */
+/** Ledger entry as a full-screen panel with wrapping category chips. */
 @Composable
 private fun LedgerForm(
     title: String,
@@ -1459,6 +1537,7 @@ private fun LedgerForm(
     initialKm: Double = 0.0,
     initialNotes: String = "",
     showExtraFields: Boolean = false,
+    categoryIcon: (String) -> androidx.compose.ui.graphics.vector.ImageVector = { icon },
     onClose: () -> Unit,
     onSave: (date: String, category: String, title: String, amount: Double, km: Double, notes: String) -> Unit,
 ) {
@@ -1472,7 +1551,10 @@ private fun LedgerForm(
     }
     var km by remember { mutableStateOf(initialKm.takeIf { it > 0 }?.trimNumber()?.digitsOnly() ?: "") }
     var notes by remember { mutableStateOf(initialNotes) }
+    val categoryLabel = categories.firstOrNull { it.first == category }?.second.orEmpty()
 
+    // 6.6.0 (round 11 boards 4–5): every category visible as wrapping icon chips (no sideways scroll),
+    // date chips, the big amount field, title, then notes + related km side by side.
     Column(Modifier.fillMaxSize()) {
         Column(
             Modifier
@@ -1480,60 +1562,43 @@ private fun LedgerForm(
                 .verticalScroll(rememberScrollState())
                 .clearFocusOnTap()
                 .padding(horizontal = AppDimens.screenPadding)
-                .padding(top = AppDimens.gutter, bottom = AppDimens.gutter),
-            verticalArrangement = Arrangement.spacedBy(AppDimens.gutter),
+                .padding(top = AppDimens.gutter, bottom = AppDimens.gutter)
+                .testTag("ledger-form"),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            FormSection("دسته‌بندی", icon) {
-                // Horizontal bar-style category selector
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    categories.forEach { (wire, catLabel) ->
-                        FilterChip(
-                            selected = category == wire,
-                            onClick = { category = wire },
-                            label = { Text(catLabel, maxLines = 1) },
-                        )
-                    }
+            R11SectionLabel(title, icon = icon)
+            R11SectionLabel("دسته‌بندی", hint = categoryLabel)
+            R11ChipRow {
+                categories.forEach { (wire, catLabel) ->
+                    R11Chip(catLabel, category == wire, Modifier.testTag("ledger-cat-$wire"), icon = categoryIcon(wire)) { category = wire }
                 }
             }
-            FormSection(title, Icons.Outlined.Edit) {
-                JalaliDateField("تاریخ", date, { date = it })
-                Spacer(Modifier.height(AppDimens.gap))
-                TextFieldR("عنوان", label, { label = it })
-                Spacer(Modifier.height(AppDimens.gap))
-                MoneyField("مبلغ", value, { value = it }, imeAction = ImeAction.Done)
-                if (showExtraFields) {
-                    Spacer(Modifier.height(AppDimens.gap))
-                    NumberField("کیلومتر مرتبط (اختیاری)", km, { km = it }, suffix = "کیلومتر")
-                    Spacer(Modifier.height(AppDimens.gap))
-                    TextFieldR("یادداشت / توضیحات", notes, { notes = it }, singleLine = false, imeAction = ImeAction.Done)
+            R11SectionLabel("تاریخ", icon = Icons.Outlined.Event)
+            R11DateChips(date, { date = it }, tagPrefix = "ledger-date")
+            R11BigField("مبلغ", value, { value = it }, Modifier.testTag("ledger-amount"))
+            R11TextTile("عنوان", label, { label = it }, Modifier.testTag("ledger-title"), imeAction = if (showExtraFields) ImeAction.Next else ImeAction.Done)
+            if (showExtraFields) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
+                    R11TextTile("یادداشت / توضیحات", notes, { notes = it }, Modifier.weight(1.4f), placeholder = "اختیاری", singleLine = false)
+                    R11TextTile("کیلومتر مرتبط", km, { km = it.digitsOnly().take(9) }, Modifier.weight(1f), placeholder = "اختیاری",
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Number, imeAction = ImeAction.Done)
                 }
             }
         }
-        Surface(color = MaterialTheme.colorScheme.surfaceContainerLowest, shadowElevation = 8.dp) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = AppDimens.screenPadding, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedButton(
-                    onClick = onClose,
-                    modifier = Modifier.weight(1f).heightIn(min = AppDimens.buttonHeight),
-                    shape = FieldShape,
-                ) { Text(tr("انصراف", "Cancel")) }
-                Button(
-                    onClick = { onSave(date, category, label.trim(), value.asDouble(), km.asDouble(), notes.trim()) },
-                    modifier = Modifier.weight(1f).heightIn(min = AppDimens.buttonHeight),
-                    shape = FieldShape,
-                ) { Text(tr("ذخیره", "Save")) }
-            }
-        }
+        R11BottomBar(
+            caption = "$categoryLabel  |  $date",
+            amountText = value.asDouble().takeIf { it > 0 }?.let { amount(it) },
+            onCancel = onClose, onSave = { onSave(date, category, label.trim(), value.asDouble(), km.asDouble(), notes.trim()) },
+            saveTag = "ledger-save", cancelTag = "ledger-cancel",
+        )
     }
+}
+
+private fun incomeIcon(wire: String) = when (PersonalIncomeCategory.fromWire(wire)) {
+    PersonalIncomeCategory.BONUS -> Icons.Outlined.EmojiEvents
+    PersonalIncomeCategory.GIFT -> Icons.Outlined.Redeem
+    PersonalIncomeCategory.EXTRA_WORK -> Icons.Outlined.Work
+    PersonalIncomeCategory.OTHER -> Icons.Outlined.Payments
 }
 
 @Composable

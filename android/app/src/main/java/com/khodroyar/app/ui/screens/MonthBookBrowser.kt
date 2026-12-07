@@ -3,6 +3,8 @@ package com.khodroyar.app.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -61,7 +63,7 @@ fun MonthBookBrowser(
     Column(Modifier.fillMaxWidth().testTag("$tagPrefix-monthbook"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         val month = openMonth
         if (month == null) {
-            YearCover(kind, year, totals, totalLabel, showLiters, tagPrefix)
+            YearCover(kind, year, totals, totalLabel, showLiters, tagPrefix, onYearChange)
             MonthGrid(pages, showLiters, tagPrefix) { openMonth = it }
         } else {
             val page = pages.getOrNull(month - 1) ?: MonthBook.Page(year, month, 0, 0.0, 0.0)
@@ -84,23 +86,53 @@ fun MonthBookBrowser(
 }
 
 @Composable
-private fun YearCover(kind: RecordKind, year: Int, totals: MonthBook.YearTotals, totalLabel: String, showLiters: Boolean, tagPrefix: String) {
-    // 5.9.1: the existing green notebook cover (hero gradient, stitched spine, gold ink).
-    NotebookCover(modifier = Modifier.fillMaxWidth().testTag("$tagPrefix-year-cover")) {
+private fun YearCover(kind: RecordKind, year: Int, totals: MonthBook.YearTotals, totalLabel: String, showLiters: Boolean, tagPrefix: String,
+                      onYearChange: (Int) -> Unit) {
+    // 6.6.0 (round 11 board 16): the hero cover with the year chooser inside it and three stats.
+    val hero = heroColors()
+    R11Hero(Modifier.fillMaxWidth().testTag("$tagPrefix-year-cover"), contentPadding = 16.dp) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconBadge(kind.icon, size = 34.dp, tint = NotebookInk.accent)
+            ShapeIcon(kind.icon, tone = Tone.WARNING, shape = ExpressiveShapes.Cookie9, size = 40.dp)
             Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                Text(tr("دفتر ماهانهٔ $year", "Monthly book $year"), style = MaterialTheme.typography.titleMedium,
-                    color = NotebookInk.primary, modifier = Modifier.semantics { heading() })
-                Text(tr("${totals.count} رکورد در ${totals.activeMonths} ماه", "${totals.count} records in ${totals.activeMonths} months"),
-                    style = MaterialTheme.typography.bodySmall, color = NotebookInk.secondary)
+                Text(tr("دفتر ماهانهٔ $year", "Monthly book $year"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                    color = hero.text, modifier = Modifier.semantics { heading() })
+                Text(tr("${money(totals.count)} رکورد در ${money(totals.activeMonths)} ماه", "${totals.count} records in ${totals.activeMonths} months"),
+                    style = MaterialTheme.typography.bodySmall, color = hero.muted)
+            }
+            var open by remember { mutableStateOf(false) }
+            Box {
+                Surface(onClick = { open = true }, shape = RoundedCornerShape(50), color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.14f),
+                    contentColor = hero.text, modifier = Modifier.testTag("$tagPrefix-year-picker")) {
+                    Row(Modifier.padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(year.toString(), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        Icon(Icons.Outlined.ExpandMore, tr("انتخاب سال", "Choose year"), Modifier.size(18.dp))
+                    }
+                }
+                DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                    val current = Jalali.currentYear()
+                    (current downTo current - 6).forEach { y ->
+                        DropdownMenuItem(text = { Text(y.toString(), fontWeight = if (y == year) FontWeight.Bold else FontWeight.Normal) },
+                            onClick = { open = false; onYearChange(y) })
+                    }
+                }
             }
         }
-        Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            NotebookStat(totalLabel, "${amount(totals.total)}", Modifier.weight(1f))
-            NotebookStat(tr("میانگین ماه فعال", "Avg. active month"), amount(totals.monthlyAverage), Modifier.weight(1f))
-            if (showLiters) NotebookStat(tr("لیتر", "Litres"), money(totals.liters), Modifier.weight(1f))
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CoverStat(totalLabel, amount(totals.total), Modifier.weight(1f).fillMaxHeight())
+            CoverStat(tr("میانگین ماه فعال", "Avg. active month"), amount(totals.monthlyAverage), Modifier.weight(1f).fillMaxHeight())
+            if (showLiters) CoverStat(tr("لیتر", "Litres"), money(totals.liters), Modifier.weight(1f).fillMaxHeight())
+        }
+    }
+}
+
+@Composable
+private fun CoverStat(label: String, value: String, modifier: Modifier) {
+    val hero = heroColors()
+    Surface(shape = RoundedCornerShape(14.dp), color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.10f), modifier = modifier) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp).semantics(mergeDescendants = true) {}) {
+            Text(label, style = MaterialTheme.typography.labelSmall, color = hero.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(value, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = hero.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -117,15 +149,27 @@ private fun BookStat(label: String, value: String, modifier: Modifier) {
     }
 }
 
-/** 12 pages; 3 per row (2 on very narrow or large-font screens). Empty months stay visible but quiet. */
+/** 12 pages; 3 per row (2 on very narrow or large-font screens). Each page carries its share of the costliest month. */
 @Composable
 private fun MonthGrid(pages: List<MonthBook.Page>, showLiters: Boolean, tagPrefix: String, onOpen: (Int) -> Unit) {
     val config = LocalConfiguration.current
     val columns = if (config.screenWidthDp < 340 || config.fontScale > 1.3f) 2 else 3
+    val max = pages.maxOfOrNull { it.total } ?: 0.0
+    val maxMonth = pages.filter { it.total > 0 }.maxByOrNull { it.total }?.month
+    val today = remember { Jalali.parse(Jalali.todayString()) }
+    Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(tr("ماه‌به‌ماه", "Month by month"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        Text(tr("برای جزئیات روی ماه بزنید", "Tap a month for details"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         pages.chunked(columns).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                row.forEach { page -> MonthPage(page, showLiters, Modifier.weight(1f), tagPrefix) { onOpen(page.month) } }
+            Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { page ->
+                    val current = today != null && today.year == page.year && today.month == page.month
+                    val future = today != null && (page.year > today.year || (page.year == today.year && page.month > today.month)) && page.isEmpty
+                    MonthPage(page, showLiters, Modifier.weight(1f).fillMaxHeight(), tagPrefix, current, future,
+                        top = page.month == maxMonth && !current, share = if (max > 0) (page.total / max).toFloat() else 0f) { onOpen(page.month) }
+                }
                 repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
@@ -133,42 +177,60 @@ private fun MonthGrid(pages: List<MonthBook.Page>, showLiters: Boolean, tagPrefi
 }
 
 @Composable
-private fun MonthPage(page: MonthBook.Page, showLiters: Boolean, modifier: Modifier, tagPrefix: String, onOpen: () -> Unit) {
-    val current = remember(page.year, page.month) { Jalali.parse(Jalali.todayString())?.let { it.year == page.year && it.month == page.month } == true }
+private fun MonthPage(page: MonthBook.Page, showLiters: Boolean, modifier: Modifier, tagPrefix: String, current: Boolean, future: Boolean,
+                      top: Boolean, share: Float, onOpen: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
     val description = if (page.isEmpty) "${page.name}: بدون رکورد" else "${page.name}: ${page.count} رکورد"
+    val fg = if (current) scheme.onPrimary else scheme.onSurface
+    val muted = if (current) scheme.onPrimary.copy(alpha = 0.8f) else scheme.onSurfaceVariant
+    val dash = scheme.outlineVariant
     Surface(
-        shape = RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = 16.dp, bottomEnd = 16.dp),
-        // Green notebook page; empty months stay visible but quiet.
-        color = if (page.isEmpty) MaterialTheme.colorScheme.surfaceContainerLow else notebookPaper(),
-        border = BorderStroke(if (current) 1.5.dp else 1.dp,
-            if (current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)),
+        shape = RoundedCornerShape(18.dp),
+        color = when { current -> scheme.primary; future -> androidx.compose.ui.graphics.Color.Transparent; else -> scheme.surfaceContainerLowest },
+        border = if (current || future) null else BorderStroke(1.dp, scheme.outlineVariant),
         modifier = modifier
-            .heightIn(min = 76.dp)
-            .alpha(if (page.isEmpty) 0.62f else 1f)
+            .heightIn(min = 92.dp)
+            .then(if (future) Modifier.drawBehind {
+                drawRoundRect(dash, cornerRadius = androidx.compose.ui.geometry.CornerRadius(18.dp.toPx()),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx(),
+                        pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(8f, 6f))))
+            }.alpha(0.7f) else Modifier)
             .testTag("$tagPrefix-month-${page.month}")
             .clickable(onClickLabel = tr("باز کردن ماه", "Open month"), onClick = onOpen)
             .semantics(mergeDescendants = true) { contentDescription = description },
     ) {
-        Row(Modifier.height(IntrinsicSize.Min)) {
-            // Page binding edge.
-            Box(Modifier.width(4.dp).fillMaxHeight().padding(vertical = 10.dp)) {
-                Surface(Modifier.fillMaxSize(), shape = RoundedCornerShape(2.dp),
-                    color = if (page.isEmpty) MaterialTheme.colorScheme.outlineVariant else notebookBinding()) {}
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(page.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = if (future) muted else fg,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                if (current) MonthBadge(tr("این ماه", "This month"), scheme.onPrimary.copy(alpha = 0.2f), scheme.onPrimary)
+                else if (top) MonthBadge(tr("بیشترین", "Highest"), scheme.errorContainer, scheme.onErrorContainer)
             }
-            Column(Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
-                Text(page.name, style = MaterialTheme.typography.titleSmall, fontWeight = if (current) FontWeight.Bold else FontWeight.Medium,
-                    color = if (page.isEmpty) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onPrimaryContainer,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (page.isEmpty) {
-                    Text("—", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                } else {
-                    Text(amount(page.total), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
+            when {
+                future -> Text(tr("هنوز نیامده", "Not yet"), style = MaterialTheme.typography.labelSmall, color = muted)
+                page.isEmpty -> Text("—", style = MaterialTheme.typography.bodySmall, color = muted)
+                else -> {
+                    Text(amount(page.total), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = fg,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(if (showLiters && page.liters > 0) "${page.count} · ${money(page.liters)} L" else tr("${page.count} رکورد", "${page.count}"),
-                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp))
+                        .background(if (current) scheme.onPrimary.copy(alpha = 0.25f) else scheme.surfaceContainerHigh)) {
+                        Box(Modifier.fillMaxWidth(share.coerceIn(0.04f, 1f)).fillMaxHeight().clip(RoundedCornerShape(2.dp))
+                            .background(if (current) scheme.onPrimary else scheme.primary))
+                    }
+                    // The bidi-safe line («۷۰۰ لیتر | ۱۰ بار») replaces the old jumbled «7001 L ۱۰».
+                    Text(if (showLiters && page.liters > 0) "${money(page.liters)} ${tr("لیتر", "L")}  |  ${money(page.count)} ${tr("بار", "×")}"
+                        else tr("${money(page.count)} رکورد", "${page.count}"),
+                        style = MaterialTheme.typography.labelSmall, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun MonthBadge(text: String, bg: androidx.compose.ui.graphics.Color, fg: androidx.compose.ui.graphics.Color) {
+    Surface(shape = RoundedCornerShape(50), color = bg, contentColor = fg) {
+        Text(text, Modifier.padding(horizontal = 7.dp, vertical = 1.dp), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 1)
     }
 }
 

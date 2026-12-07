@@ -416,81 +416,153 @@ private fun MaintenanceForm(
     }
     var carType by remember { mutableStateOf(existing?.let { CarType.fromWire(it.carType) } ?: rates.defaultCarType) }
 
-    Column(Modifier.fillMaxSize()) {
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).clearFocusOnTap().padding(horizontal = AppDimens.screenPadding).padding(top = AppDimens.gutter, bottom = AppDimens.gutter), verticalArrangement = Arrangement.spacedBy(AppDimens.gutter)) {
-            FormSection("نوع تعمیر", Icons.Outlined.Build) {
-                OptionSelector(label = "", options = MaintenanceType.entries.toList(), selected = type, optionLabel = { it.label }, onSelect = { type = it }, columns = 2)
-                if (type == MaintenanceType.OTHER) { Spacer(Modifier.height(AppDimens.gap)); TextFieldR("عنوان تعمیر", typeText, { typeText = it }) }
-            }
+    fun save() {
+        scope.launch {
+            // Only a record that is the newest of its type touches tracking;
+            // any other keeps its own km (or 0) and the live state is left alone.
+            val current = if (affectsTracking) currentKmText.asDouble() else (existing?.km ?: 0.0)
             if (affectsTracking) {
-                FormSection("کیلومتر ${type.label}", Icons.Outlined.Speed) {
-                    NumberField("کیلومتر فعلی (هنگام تعویض)", currentKmText, { currentKmText = it }, suffix = "کیلومتر")
-                    Spacer(Modifier.height(AppDimens.gap))
-                    NumberField("کیلومتر بعدی (موعد)", nextKmText, { nextKmText = it }, suffix = "کیلومتر")
-                }
+                val resolvedNext = nextKmText.asDouble().takeIf { it > 0 }
+                    ?: if (current > 0) current + Analytics.intervalFor(type.wire, rates) else 0.0
+                repository.updateSettings { it.withTrackedKm(type.wire, current, resolvedNext) }
             }
-            FormSection("تاریخ، هزینه و توضیحات", Icons.Outlined.Event) {
-                JalaliDateField("تاریخ", date, { date = it })
-                Spacer(Modifier.height(AppDimens.gap)); MoneyField("هزینه", costText, { costText = it })
-                Spacer(Modifier.height(AppDimens.gap)); TextFieldR("توضیحات", description, { description = it }, singleLine = false, imeAction = ImeAction.Done)
-                Spacer(Modifier.height(AppDimens.gap)); TextFieldR("قطعات تعویض‌شده", replacementParts, { replacementParts = it }, singleLine = false, imeAction = ImeAction.Done)
-                Spacer(Modifier.height(AppDimens.gap)); TextFieldR("یادداشت", notes, { notes = it }, singleLine = false, imeAction = ImeAction.Done)
+            if (existing != null) {
+                repository.updateMaintenance(
+                    existing.copy(
+                        date = date,
+                        type = type.wire,
+                        typeText = typeText.ifBlank { type.label },
+                        cost = costText.asDouble(),
+                        km = current,
+                        carType = carType.wire,
+                        description = description.trim(),
+                        attachmentPath = attachmentPath,
+                        replacementParts = replacementParts.trim(),
+                        notes = notes.trim(),
+                    )
+                )
+                toast.show("سابقه تعمیر ویرایش شد")
+            } else {
+                repository.addMaintenance(date, type.wire, typeText.ifBlank { type.label }, costText.asDouble(), current, carType.wire, description.trim(), attachmentPath, replacementParts.trim(), notes.trim())
+                toast.show("سابقه تعمیر ثبت شد")
             }
-            FormSection("پیوست رسید / عکس", Icons.Outlined.AttachFile) {
-                if (attachmentPath.isNotBlank()) {
-                    Text(java.io.File(attachmentPath).name, style = MaterialTheme.typography.bodyMedium)
-                    Spacer(Modifier.height(6.dp))
-                    OutlinedButton(onClick = { pickImage.launch("image/*") }, modifier = Modifier.fillMaxWidth()) { Text("تعویض پیوست") }
-                } else {
-                    OutlinedButton(onClick = { pickImage.launch("image/*") }, modifier = Modifier.fillMaxWidth()) {
-                        Text("انتخاب از گالری")
-                    }
-                }
-                existing?.let { RecordAttachmentsPanel(repository, "maintenance", it.id) }
-            }
-            FormSection("خودرو", Icons.Outlined.DirectionsCar) {
-                SegmentedSelector(options = CarType.entries.toList(), selected = carType, label = { it.label }, onSelect = { carType = it })
-            }
-        }
-        Surface(color = MaterialTheme.colorScheme.surfaceContainerLowest, shadowElevation = 8.dp) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = AppDimens.screenPadding, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onClose, modifier = Modifier.weight(1f).heightIn(min = AppDimens.buttonHeight), shape = FieldShape) { Text(tr("انصراف", "Cancel")) }
-                Button(onClick = {
-                    scope.launch {
-                        // Only a record that is the newest of its type touches tracking;
-                        // any other keeps its own km (or 0) and the live state is left alone.
-                        val current = if (affectsTracking) currentKmText.asDouble() else (existing?.km ?: 0.0)
-                        if (affectsTracking) {
-                            val resolvedNext = nextKmText.asDouble().takeIf { it > 0 }
-                                ?: if (current > 0) current + Analytics.intervalFor(type.wire, rates) else 0.0
-                            repository.updateSettings { it.withTrackedKm(type.wire, current, resolvedNext) }
-                        }
-                        if (existing != null) {
-                            repository.updateMaintenance(
-                                existing.copy(
-                                    date = date,
-                                    type = type.wire,
-                                    typeText = typeText.ifBlank { type.label },
-                                    cost = costText.asDouble(),
-                                    km = current,
-                                    carType = carType.wire,
-                                    description = description.trim(),
-                                    attachmentPath = attachmentPath,
-                                    replacementParts = replacementParts.trim(),
-                                    notes = notes.trim(),
-                                )
-                            )
-                            toast.show("سابقه تعمیر ویرایش شد")
-                        } else {
-                            repository.addMaintenance(date, type.wire, typeText.ifBlank { type.label }, costText.asDouble(), current, carType.wire, description.trim(), attachmentPath, replacementParts.trim(), notes.trim())
-                            toast.show("سابقه تعمیر ثبت شد")
-                        }
-                        onClose()
-                    }
-                }, modifier = Modifier.weight(1f).heightIn(min = AppDimens.buttonHeight), shape = FieldShape) { Text(tr("ذخیره", "Save")) }
-            }
+            onClose()
         }
     }
+
+    // 6.6.0 (round 11 boards 1–2): car segment on top, 3×3 type tiles, the km card with interval chips,
+    // date chips, a big cost field with quick add, framed detail tiles, attachment tiles and a summary bar.
+    Column(Modifier.fillMaxSize()) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).clearFocusOnTap().padding(horizontal = AppDimens.screenPadding)
+            .padding(top = AppDimens.gutter, bottom = AppDimens.gutter).testTag("maintenance-form"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            R11CarSegment(carType, { carType = it }, tagPrefix = "maintenance-car")
+            R11SectionLabel("نوع تعمیر", hint = "یکی را انتخاب کنید")
+            MaintenanceType.entries.chunked(3).forEach { row ->
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEach { t ->
+                        val (icon, tone) = maintenanceVisual(t)
+                        R11ChoiceTile(t.label, icon, tone, t == type, Modifier.weight(1f).fillMaxHeight().testTag("maintenance-type-${t.wire}")) { type = t }
+                    }
+                    repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+            if (type == MaintenanceType.OTHER) R11TextTile("عنوان تعمیر", typeText, { typeText = it })
+            if (affectsTracking) {
+                R11Card(Modifier.testTag("maintenance-km-card")) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ShapeIcon(Icons.Outlined.Speed, tone = Tone.WARNING, shape = ExpressiveShapes.Cookie9, size = 38.dp)
+                        Column(Modifier.weight(1f)) {
+                            Text("کیلومتر ${type.label}", style = MaterialTheme.typography.titleSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                            Text("برای یادآور تعویض بعدی", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (type == MaintenanceType.OIL_CHANGE && settings.remindOilChange) TonePill("یادآور روشن", tone = Tone.WARNING, icon = Icons.Outlined.NotificationsActive)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        R11BigField("کیلومتر فعلی", currentKmText, { currentKmText = it.digitsOnly() }, Modifier.weight(1f), suffix = "کم", maxDigits = 9)
+                        R11BigField("تعویض بعدی (موعد)", nextKmText, { nextKmText = it.digitsOnly() }, Modifier.weight(1f), suffix = "کم", maxDigits = 9)
+                    }
+                    val configured = Analytics.intervalFor(type.wire, rates)
+                    val steps = (listOf(5000, 7500, 10000) + listOfNotNull(configured.takeIf { it > 0 })).distinct().sorted()
+                    val cur = currentKmText.asDouble()
+                    Spacer(Modifier.height(8.dp))
+                    R11ChipRow("فاصله:") {
+                        steps.forEach { step ->
+                            val on = cur > 0 && nextKmText.asDouble() == cur + step
+                            R11Chip(kmStepLabel(step), on, Modifier.testTag("maintenance-step-$step")) {
+                                if (cur > 0) nextKmText = (cur + step).trimNumber().digitsOnly()
+                            }
+                        }
+                    }
+                }
+            }
+            R11SectionLabel("تاریخ", icon = Icons.Outlined.Event)
+            R11DateChips(date, { date = it }, tagPrefix = "maintenance-date")
+            R11SectionLabel("هزینه و جزئیات", icon = Icons.Outlined.Payments)
+            R11BigField("هزینه", costText, { costText = it }, Modifier.testTag("maintenance-cost"))
+            R11ChipRow {
+                listOf(100_000L to "۱۰۰ هزار بیشتر", 500_000L to "۵۰۰ هزار بیشتر", 1_000_000L to "۱ میلیون بیشتر").forEach { (delta, label) ->
+                    R11Chip(label, false) { costText = (costText.asDouble().toLong() + delta).toString() }
+                }
+            }
+            R11TextTile("قطعات تعویض‌شده", replacementParts, { replacementParts = it }, singleLine = false)
+            R11TextTile("توضیحات", description, { description = it }, singleLine = false)
+            R11TextTile("یادداشت", notes, { notes = it }, placeholder = "اختیاری", singleLine = false)
+            R11SectionLabel("پیوست", icon = Icons.Outlined.AttachFile)
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                R11Card(Modifier.weight(1f).fillMaxHeight().clickable { pickImage.launch("image/*") }.testTag("maintenance-attach"),
+                    contentPadding = PaddingValues(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ShapeIcon(Icons.Outlined.AddPhotoAlternate, tone = Tone.PRIMARY, shape = ExpressiveShapes.Cookie9, size = 36.dp)
+                        Column(Modifier.weight(1f)) {
+                            Text(if (attachmentPath.isBlank()) "عکس رسید" else "تعویض پیوست", style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, maxLines = 1)
+                            Text("انتخاب از گالری", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        }
+                    }
+                }
+                if (attachmentPath.isNotBlank()) {
+                    val file = java.io.File(attachmentPath)
+                    R11Card(Modifier.weight(1f).fillMaxHeight().testTag("maintenance-attachment-file"), contentPadding = PaddingValues(12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ShapeIcon(Icons.Outlined.Image, tone = Tone.NEUTRAL, shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp), size = 36.dp)
+                            Column(Modifier.weight(1f)) {
+                                Text(file.name, style = MaterialTheme.typography.bodyMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${money((file.length() / 1024).coerceAtLeast(1))} کیلوبایت", style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                            }
+                            IconButton(onClick = { attachmentPath = "" }, modifier = Modifier.size(36.dp)) { Icon(Icons.Outlined.Close, "حذف پیوست") }
+                        }
+                    }
+                } else Spacer(Modifier.weight(1f))
+            }
+            existing?.let { RecordAttachmentsPanel(repository, "maintenance", it.id) }
+        }
+        R11BottomBar(
+            caption = listOf(type.label.takeIf { type != MaintenanceType.OTHER } ?: typeText.ifBlank { type.label }, carType.label).joinToString("  |  "),
+            amountText = costText.asDouble().takeIf { it > 0 }?.let { money(it) },
+            onCancel = onClose, onSave = { save() }, saveTag = "maintenance-save", cancelTag = "maintenance-cancel",
+        )
+    }
+}
+
+private fun kmStepLabel(step: Int): String = when {
+    step % 1000 == 0 -> "${money(step / 1000)} هزار"
+    else -> "${money(step / 1000.0)} هزار"
+}
+
+/** Icon and tone per maintenance type (board 1 tiles). */
+internal fun maintenanceVisual(t: MaintenanceType): Pair<androidx.compose.ui.graphics.vector.ImageVector, Tone> = when (t) {
+    MaintenanceType.OIL_CHANGE -> Icons.Outlined.OilBarrel to Tone.WARNING
+    MaintenanceType.TIMING_BELT -> Icons.Outlined.Settings to Tone.PRIMARY
+    MaintenanceType.SPARK_PLUG -> Icons.Outlined.Bolt to Tone.WARNING
+    MaintenanceType.BRAKE_PAD -> Icons.Outlined.DiscFull to Tone.ERROR
+    MaintenanceType.FUEL_FILTER -> Icons.Outlined.FilterAlt to Tone.POSITIVE
+    MaintenanceType.REPAIR -> Icons.Outlined.Build to Tone.PRIMARY
+    MaintenanceType.TIRE -> Icons.Outlined.TireRepair to Tone.POSITIVE
+    MaintenanceType.WASH -> Icons.Outlined.LocalCarWash to Tone.SECONDARY
+    MaintenanceType.OTHER -> Icons.Outlined.MoreHoriz to Tone.PRIMARY
 }
 
 

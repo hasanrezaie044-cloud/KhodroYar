@@ -170,16 +170,22 @@ class OrbitUiSmokeTest {
         }
     }
 
-    @Test fun homeTrendIsOffByDefaultAndTheQuickRegistrationOptionsLiveOnHome() {
+    @Test fun homeTrendIsOffByDefaultAndTheQuickRegistrationOptionsOpenFromTheTile() {
         assertEquals("a fresh install hides the chart", false, AppSettings().showHomeTrend)
         repository.updateSettings { it.copy(showHomeTrend = false) }
         render { CarManagerRoot(repository) }
         compose.waitUntil(15_000) { compose.onAllNodesWithTag("dashboard-list").fetchSemanticsNodes().isNotEmpty() }
         compose.onAllNodesWithTag("home-trend").assertCountEquals(0)
+        // 6.6.0: Home itself carries no «ثبت جدید» block; the options open only from the «ثبت سریع» tile.
+        compose.onAllNodesWithTag("home-quick-section").assertCountEquals(0)
+        compose.onAllNodesWithTag("quick-add-type-loan").assertCountEquals(0)
+        compose.onAllNodesWithText("ثبت جدید").assertCountEquals(0)
+        compose.onNodeWithTag("dashboard-list").performScrollToNode(hasTestTag("home-quick-add"))
+        compose.onNodeWithTag("home-quick-add").performClick()
         compose.waitUntil(15_000) { compose.onAllNodesWithTag("quick-add-type-loan").fetchSemanticsNodes().isNotEmpty() }
-        compose.onAllNodesWithTag("quick-add-sheet").assertCountEquals(0)
         for (t in listOf("service", "fuel", "maintenance", "purchase", "income", "installment", "insurance", "loan"))
-            compose.onNodeWithTag("dashboard-list").performScrollToNode(hasTestTag("quick-add-type-$t"))
+            compose.onNodeWithTag("quick-add-type-$t").assertExists()
+        compose.onNodeWithTag("quick-sheet-fast-entry").assertExists()
         // The loan cookie opens the new-loan form, exactly as the old sheet did.
         compose.onNodeWithTag("quick-add-type-loan").performClick()
         compose.waitUntil(15_000) { compose.onAllNodesWithTag("quick-add-type-loan").fetchSemanticsNodes().isEmpty() }
@@ -508,10 +514,14 @@ class OrbitUiSmokeTest {
         shot("r5-wizard-1")
         compose.onNodeWithTag("wizard-next").performClick()
         compose.onNodeWithText("مسیر و کارکرد").assertIsDisplayed()
-        // The fixture's frequent route fills origin, destination, kilometres and tolls in one tap.
-        compose.onNodeWithTag("wizard-route-0").performClick()
-        compose.onNodeWithContentDescription("کیلومتر: 80").assertExists()
-        compose.onNodeWithContentDescription("افزایش کیلومتر").performClick()
+        // 6.6.0: no saved-route cards on this step — only the origin/destination fields (+ «افزودن» history).
+        compose.onAllNodesWithTag("wizard-route-0").assertCountEquals(0)
+        compose.onAllNodesWithTag("wizard-route-other").assertCountEquals(0)
+        compose.onNodeWithTag("wizard-route-custom").assertIsDisplayed()
+        compose.onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag("wizard-origin"))).performTextReplacement("مبارکه")
+        compose.onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag("wizard-destination"))).performTextReplacement("اصفهان")
+        compose.onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag("wizard-destination"))).performImeAction()
+        repeat(9) { compose.onNodeWithContentDescription("افزایش کیلومتر").performClick() }
         compose.onNodeWithContentDescription("کیلومتر: 90").assertExists()
         shot("r5-wizard-2")
         compose.onNodeWithTag("wizard-next").performClick()
@@ -730,6 +740,8 @@ class OrbitUiSmokeTest {
         }
         compose.onNodeWithTag("dashboard-list").performScrollToNode(hasTestTag("home-quick-add"))
         compose.onNodeWithTag("home-quick-add").performClick()
+        compose.waitUntil(15_000) { compose.onAllNodesWithTag("quick-sheet-fast-entry").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("quick-sheet-fast-entry").performScrollTo().performClick()
         compose.onNodeWithTag("quick-title").performScrollTo().performTextReplacement("پارکینگ")
         compose.onNodeWithTag("quick-amount").performScrollTo().performTextReplacement("75000")
         compose.onNodeWithTag("quick-amount").performScrollTo().performClick()
@@ -804,6 +816,8 @@ class OrbitUiSmokeTest {
         compose.onNodeWithTag("dismiss-snackbar").performClick()
         compose.onNodeWithTag("dashboard-list").performScrollToNode(hasTestTag("home-quick-add"))
         compose.onNodeWithTag("home-quick-add").performClick()
+        compose.waitUntil(15_000) { compose.onAllNodesWithTag("quick-sheet-fast-entry").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("quick-sheet-fast-entry").performScrollTo().performClick()
         compose.onNodeWithTag("quick-entry-screen").assertIsDisplayed()
         pressSystemBack()
         compose.waitUntil(15_000) { compose.onAllNodesWithTag("quick-entry-screen").fetchSemanticsNodes().isEmpty() }

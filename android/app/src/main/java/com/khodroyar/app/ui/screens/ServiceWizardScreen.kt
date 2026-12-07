@@ -105,7 +105,6 @@ fun ServiceEntryScreen(
 /** What the wizard hands to the one-page form: the draft so far and the user's manual type choice. */
 class OnePageSeed(val draft: ServiceEntity?, val manualType: ServiceType?)
 
-private data class RouteOption(val origin: String, val destination: String, val km: Double, val tolls: Int, val lastLabel: String?, val count: Int)
 
 /** Service type → icon and tone; shared by the wizard and the 6.1.0 Reports rows. */
 internal val WizardTypes = listOf(
@@ -151,7 +150,6 @@ private fun ServiceWizardBody(
     val context = LocalContext.current
     val ratesByYear by repository.ratesByYear.collectAsState(initial = RatesByYear.empty())
     val settings by repository.settings.collectAsState(initial = repository.settingsNow)
-    val allServices by repository.services().collectAsState(initial = emptyList())
 
     // Editing opens on step 3 (details, summary and «حذف این سرویس»).
     var step by rememberSaveable { mutableStateOf(if (editing != null) 3 else 1) }
@@ -199,7 +197,8 @@ private fun ServiceWizardBody(
     val detectedType = remember(startTime, requestNumber, isHolidayDate) { ServiceTypeDetector.detect(startTime, requestNumber, isHolidayDate) }
     val type: ServiceType = manualType
         ?: if (!manualResolved) ServiceType.fromWire(src?.type) else (detectedType ?: ServiceType.NIGHT)
-    val effectiveRequest = if (type == ServiceType.FIXED) "" else requestNumber.trim()
+    // 6.6.0: the request number is kept for every service type (it was hidden and dropped for «ثابت»).
+    val effectiveRequest = requestNumber.trim()
 
     // 6.1.0: «ساعت کارکرد» is typed by the driver only. Start/end never fill, suggest or overwrite it, and an
     // edited record keeps exactly the value it was saved with. Start/end still drive type detection and the
@@ -309,7 +308,6 @@ private fun ServiceWizardBody(
     var routeHistory by remember { mutableStateOf<String?>(null) } // "origin" | "destination"
     var presetDialog by remember { mutableStateOf(false) }
     var dateDialog by remember { mutableStateOf(false) }
-    var customRoute by rememberSaveable { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize()) {
         Column(
@@ -406,59 +404,25 @@ private fun ServiceWizardBody(
 
                 /* ================================================= step 2: route and work */
                 2 -> {
-                    val routes = remember(allServices, editing) {
-                        val list = allServices.filter { it.id != editing?.id && it.origin.isNotBlank() && it.destination.isNotBlank() }
-                        val result = mutableListOf<RouteOption>()
-                        list.firstOrNull()?.let { last ->
-                            result += RouteOption(last.origin, last.destination, last.km, last.tollCount, ServiceType.fromWire(last.type).label, 0)
-                        }
-                        list.groupBy { it.origin to it.destination }.entries.sortedByDescending { it.value.size }
-                            .filter { e -> result.none { it.origin == e.key.first && it.destination == e.key.second } }
-                            .take(if (result.isEmpty()) 2 else 1)
-                            .forEach { e -> val latest = e.value.first(); result += RouteOption(e.key.first, e.key.second, latest.km, latest.tollCount, null, e.value.size) }
-                        result
-                    }
+                    // 6.6.0: saved-route cards removed from this step (user request); origin/destination are plain fields
+                    // and earlier values open only from their «افزودن» buttons.
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        routes.forEachIndexed { index, r ->
-                            val on = origin == r.origin && destination == r.destination
-                            val hint = if (r.lastLabel != null) listOfNotNull("آخرین ${r.lastLabel}", "${money(r.km)} کم".takeIf { r.km > 0 },
-                                "${money(r.tolls)} عوارضی".takeIf { r.tolls > 0 }).joinToString("  |  ")
-                            else listOfNotNull("${money(r.count)} بار", "${money(r.km)} کم".takeIf { r.km > 0 }).joinToString("  |  ")
-                            OptionSurface(on, Modifier.fillMaxWidth().testTag("wizard-route-$index"), onClick = {
-                                origin = r.origin; destination = r.destination
-                                if (r.km > 0) km = r.km.trimNumber()
-                                tollCount = r.tolls.takeIf { it > 0 }?.toString() ?: ""
-                                customRoute = false
-                            }) {
-                                Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    if (on) CheckDot() else ShapeIcon(Icons.Outlined.SwapCalls, tone = Tone.NEUTRAL, shape = ExpressiveShapes.Circle, size = 30.dp)
-                                    Column(Modifier.weight(1f)) {
-                                        Text("${r.origin} ← ${r.destination}", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold,
-                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(hint, style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant, maxLines = 1)
-                                    }
-                                }
-                            }
-                        }
-                        val routeKnown = routes.any { it.origin == origin && it.destination == destination }
-                        if (customRoute || (!routeKnown && (origin.isNotBlank() || destination.isNotBlank()))) {
+                        run {
                             WizardCard(Modifier.fillMaxWidth().testTag("wizard-route-custom")) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Box(Modifier.weight(1f)) {
-                                                SuggestField("مبدأ", origin, { origin = it }, suggestOrigin, look = FieldLook.BARE, icon = Icons.Outlined.TripOrigin,
-                                                    onDeleteSuggestion = { item -> scope.launch { repository.deleteSuggestion("origin", item) } })
+                                            Box(Modifier.weight(1f).testTag("wizard-origin")) {
+                                                // 6.6.0: no inline chips of saved values — they open only from «افزودن».
+                                                SuggestField("مبدأ", origin, { origin = it }, emptyList(), look = FieldLook.BARE, icon = Icons.Outlined.TripOrigin)
                                             }
                                             AddPreviousButton("wizard-origin-add") { routeHistory = "origin" }
                                         }
                                         HorizontalDivider(Modifier.padding(start = 16.dp), color = scheme.outlineVariant)
                                         Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Box(Modifier.weight(1f)) {
-                                                SuggestField("مقصد", destination, { destination = it }, suggestDestination, look = FieldLook.BARE, icon = Icons.Outlined.Place,
-                                                    imeAction = ImeAction.Done,
-                                                    onDeleteSuggestion = { item -> scope.launch { repository.deleteSuggestion("destination", item) } })
+                                            Box(Modifier.weight(1f).testTag("wizard-destination")) {
+                                                SuggestField("مقصد", destination, { destination = it }, emptyList(), look = FieldLook.BARE, icon = Icons.Outlined.Place,
+                                                    imeAction = ImeAction.Done)
                                             }
                                             AddPreviousButton("wizard-destination-add") { routeHistory = "destination" }
                                         }
@@ -469,16 +433,6 @@ private fun ServiceWizardBody(
                                         colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = scheme.surfaceContainerHigh, contentColor = scheme.onSurface)) {
                                         Icon(Icons.Outlined.SwapVert, swapLabel)
                                     }
-                                }
-                            }
-                        } else {
-                            Surface(onClick = { customRoute = true }, shape = RoundedCornerShape(16.dp), color = scheme.surfaceContainerLowest,
-                                border = BorderStroke(1.dp, scheme.outlineVariant), modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("wizard-route-other")) {
-                                Row(Modifier.padding(horizontal = 14.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Icon(Icons.Outlined.EditLocationAlt, null, tint = scheme.primary)
-                                    Text("مسیر دیگر: مبدأ و مقصد را بنویسید…", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant,
-                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
@@ -535,11 +489,11 @@ private fun ServiceWizardBody(
 
                 /* ================================================= step 3: details and confirm */
                 else -> {
-                    if (type != ServiceType.FIXED) {
+                    Box(Modifier.testTag("wizard-request")) {
                         RequestNumberField(label = "شماره درخواست", value = requestNumber, onValue = { requestNumber = it },
                             imeAction = ImeAction.Done, look = FieldLook.TILE, icon = Icons.Outlined.ConfirmationNumber)
-                        Spacer(Modifier.height(10.dp))
                     }
+                    Spacer(Modifier.height(10.dp))
                     if (type == ServiceType.MISSION) {
                         val warm = toneColors(Tone.WARNING)
                         Surface(shape = RoundedCornerShape(if (LocalDarkTheme.current) 26.dp else 20.dp),

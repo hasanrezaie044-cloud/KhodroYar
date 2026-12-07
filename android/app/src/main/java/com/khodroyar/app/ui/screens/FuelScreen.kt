@@ -283,6 +283,29 @@ private fun FuelForm(repository: AppRepository, initialDate: String?, existing: 
     val litersValue = litersText.asDouble()
     val total = litersValue * rate
 
+    val recent by remember { repository.recentFuels(60) }.collectAsState(initial = emptyList())
+    // The previous fill with an odometer reading (before this date, never this record) → «سوخت‌گیری قبلی».
+    val previous = remember(recent, date, existing?.id) {
+        recent.filter { it.id != existing?.id && it.km > 0 && it.date <= date }.maxByOrNull { it.date }
+    }
+    val stations = remember(recent) { recent.map { it.station.trim() }.filter { it.isNotBlank() }.distinct().take(3) }
+
+    fun save() {
+        if (litersValue <= 0.0) { toast.show("مقدار لیتر را وارد کنید"); return }
+        scope.launch {
+            if (existing == null) {
+                repository.addFuel(date, fuelType.wire, litersValue, total, carType.wire, kmText.asDouble(), station.trim().take(80))
+                toast.show("سوخت ثبت شد · ${money(total)} تومان")
+            } else {
+                repository.updateFuel(existing.copy(date = date, type = fuelType.wire, liters = litersValue, total = total, carType = carType.wire, km = kmText.asDouble(), station = station.trim().take(80)))
+                toast.show("رکورد سوخت ویرایش شد · ${money(total)} تومان")
+            }
+            onClose()
+        }
+    }
+
+    // 6.6.0 (round 11 boards 14–15): car segment, three fuel tiles with the litre rate, big litres with quick chips,
+    // date chips, odometer with the previous fill, station with recent chips, the computed-amount hero, summary bar.
     Column(Modifier.fillMaxSize()) {
         Column(
             Modifier
@@ -290,83 +313,71 @@ private fun FuelForm(repository: AppRepository, initialDate: String?, existing: 
                 .verticalScroll(rememberScrollState())
                 .clearFocusOnTap()
                 .padding(horizontal = AppDimens.screenPadding)
-                .padding(top = AppDimens.gutter, bottom = AppDimens.gutter),
-            verticalArrangement = Arrangement.spacedBy(AppDimens.gutter),
+                .padding(top = AppDimens.gutter, bottom = AppDimens.gutter)
+                .testTag("fuel-form"),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            FormSection("نوع سوخت", Icons.Outlined.LocalGasStation) {
-                OptionSelector(
-                    label = "",
-                    options = FuelType.entries.toList(),
-                    selected = fuelType,
-                    optionLabel = { it.label },
-                    optionHint = { "${money(rates.fuelPriceFor(it))} / لیتر" },
-                    onSelect = { fuelType = it },
-                    columns = 2,
-                )
-            }
-            FormSection("مقدار و تاریخ", Icons.Outlined.Event) {
-                JalaliDateField("تاریخ", date, { date = it })
-                Spacer(Modifier.height(AppDimens.gap))
-                NumberField("لیتر", litersText, { litersText = it }, suffix = "لیتر", imeAction = ImeAction.Done)
-                Spacer(Modifier.height(AppDimens.gap))
-                NumberField("کیلومترشمار", kmText, { kmText = it }, suffix = "کیلومتر")
-                Spacer(Modifier.height(AppDimens.gap))
-                TextFieldR("جایگاه سوخت (اختیاری)", station, { station = it })
-            }
-            FormSection("مبلغ محاسبه‌شده", Icons.Outlined.Calculate) {
-                InfoRow("نرخ ${fuelType.label} (سال $year)", "${money(rate)} تومان")
-                InfoRow("${money(litersValue)} لیتر × ${money(rate)}", "${money(total)} تومان")
-                HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(tr("مبلغ نهایی", "Final Amount"), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "${money(total)} تومان",
-                        color = MaterialTheme.colorScheme.primary,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                    )
+            R11CarSegment(carType, { carType = it }, tagPrefix = "fuel-car")
+            R11SectionLabel("نوع سوخت", icon = Icons.Outlined.LocalGasStation, hint = "نرخ $year")
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FuelType.entries.forEach { t ->
+                    val tone = when (t) { FuelType.GOV -> Tone.PRIMARY; FuelType.SEMI -> Tone.WARNING; FuelType.FREE -> Tone.ERROR }
+                    R11ChoiceTile(t.label, Icons.Outlined.LocalGasStation, tone, t == fuelType,
+                        Modifier.weight(1f).fillMaxHeight().testTag("fuel-type-${t.wire}"), sub = "${money(rates.fuelPriceFor(t))} / لیتر") { fuelType = t }
                 }
             }
-            FormSection("خودرو", Icons.Outlined.DirectionsCar) {
-                SegmentedSelector(
-                    options = CarType.entries.toList(),
-                    selected = carType,
-                    label = { it.label },
-                    onSelect = { carType = it },
-                )
+            R11SectionLabel("مقدار", icon = Icons.Outlined.WaterDrop)
+            R11BigField("لیتر", litersText, { litersText = it }, Modifier.testTag("fuel-liters"), suffix = "لیتر", grouped = false, imeAction = ImeAction.Done)
+            R11ChipRow {
+                listOf(10, 20, 30, 40).forEach { l ->
+                    R11Chip("${money(l)} لیتر", litersValue == l.toDouble(), Modifier.testTag("fuel-liters-$l")) { litersText = l.toString() }
+                }
+            }
+            R11SectionLabel("تاریخ", icon = Icons.Outlined.Event)
+            R11DateChips(date, { date = it }, tagPrefix = "fuel-date")
+            R11SectionLabel("کیلومترشمار", icon = Icons.Outlined.Speed)
+            R11BigField("کیلومترشمار", kmText, { kmText = it.digitsOnly() }, Modifier.testTag("fuel-km"), suffix = "کیلومتر", maxDigits = 9)
+            if (previous != null) {
+                val driven = kmText.asDouble() - previous.km
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Outlined.History, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(listOfNotNull("سوخت‌گیری قبلی: ${money(previous.km)}", "${money(driven)} کیلومتر پیموده شده".takeIf { driven > 0 }).joinToString("  |  "),
+                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            R11SectionLabel("جایگاه سوخت", icon = Icons.Outlined.Place, hint = "اختیاری")
+            R11TextTile("جایگاه", station, { station = it.take(80) }, Modifier.testTag("fuel-station"))
+            if (stations.isNotEmpty()) R11ChipRow("اخیر:") {
+                stations.forEach { st -> R11Chip(st, station.trim() == st, icon = Icons.Outlined.History) { station = st } }
+            }
+            val hero = heroColors()
+            R11Hero(Modifier.testTag("fuel-computed")) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.Calculate, null, Modifier.size(18.dp), tint = hero.muted)
+                    Spacer(Modifier.width(6.dp))
+                    Text("مبلغ محاسبه‌شده", Modifier.weight(1f), color = hero.muted, style = MaterialTheme.typography.titleSmall)
+                    R11HeroPill("خودکار")
+                }
+                Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.Bottom) {
+                    Text(money(total), color = hero.text, fontWeight = FontWeight.Bold, maxLines = 1,
+                        style = MaterialTheme.typography.displaySmall.copy(fontSize = 34.sp, lineHeight = 44.sp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("تومان", color = hero.muted, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(bottom = 6.dp))
+                }
+                HorizontalDivider(Modifier.padding(vertical = 8.dp), color = hero.track)
+                Row { Text("نرخ ${fuelType.label} (سال $year)", Modifier.weight(1f), color = hero.muted, style = MaterialTheme.typography.labelLarge)
+                    Text("${money(rate)} تومان", color = hero.text, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge) }
+                HorizontalDivider(Modifier.padding(vertical = 8.dp), color = hero.track)
+                Row { Text("${money(litersValue)} لیتر × ${money(rate)}", Modifier.weight(1f), color = hero.muted, style = MaterialTheme.typography.labelLarge)
+                    Text("${money(total)} تومان", color = hero.text, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge) }
             }
         }
-        Surface(color = MaterialTheme.colorScheme.surfaceContainerLowest, shadowElevation = 8.dp) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = AppDimens.screenPadding, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedButton(
-                    onClick = onClose,
-                    modifier = Modifier.weight(1f).heightIn(min = AppDimens.buttonHeight),
-                    shape = FieldShape,
-                ) { Text(tr("انصراف", "Cancel")) }
-                Button(
-                    onClick = {
-                        if (litersValue <= 0.0) { toast.show("مقدار لیتر را وارد کنید"); return@Button }
-                        scope.launch {
-                            if (existing == null) {
-                                repository.addFuel(date, fuelType.wire, litersValue, total, carType.wire, kmText.asDouble(), station.trim().take(80))
-                                toast.show("سوخت ثبت شد · ${money(total)} تومان")
-                            } else {
-                                repository.updateFuel(existing.copy(date = date, type = fuelType.wire, liters = litersValue, total = total, carType = carType.wire, km = kmText.asDouble(), station = station.trim().take(80)))
-                                toast.show("رکورد سوخت ویرایش شد · ${money(total)} تومان")
-                            }
-                            onClose()
-                        }
-                    },
-                    modifier = Modifier.weight(1f).heightIn(min = AppDimens.buttonHeight),
-                    shape = FieldShape,
-                ) { Text(if (existing == null) tr("ذخیره سوخت", "Save Fuel") else tr("ذخیره ویرایش", "Save changes")) }
-            }
-        }
+        R11BottomBar(
+            caption = if (litersValue > 0) "${tr("مبلغ نهایی", "Final Amount")}  |  ${money(litersValue)} × ${money(rate)}" else tr("مبلغ نهایی", "Final Amount"),
+            amountText = money(total),
+            onCancel = onClose, onSave = { save() },
+            saveLabel = if (existing == null) tr("ذخیره سوخت", "Save Fuel") else tr("ذخیره ویرایش", "Save changes"),
+            saveTag = "fuel-save", cancelTag = "fuel-cancel",
+        )
     }
 }

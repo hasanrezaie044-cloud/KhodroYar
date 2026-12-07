@@ -68,7 +68,7 @@ fun DashboardScreen(
     onOpenSettings: () -> Unit = {},
     /** 6.5.0: the «ثبت سریع» type cookies (moved here from the old ＋ sheet). */
     onQuickPick: (QuickAddTarget) -> Unit = {},
-    /** Set by the bottom bar's «ثبت»: scroll to and briefly highlight «ثبت سریع», then [onQuickFocused]. */
+    /** When true, opens the «ثبت سریع» sheet once, then [onQuickFocused]. */
     focusQuick: Boolean = false,
     onQuickFocused: () -> Unit = {},
 ) {
@@ -101,17 +101,10 @@ fun DashboardScreen(
     var vehicleDialog by rememberSaveable { mutableStateOf(false) }
 
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-    var quickHighlight by remember { mutableStateOf(false) }
+    // 6.6.0: Home no longer shows the «ثبت جدید» block; its options open only from the «ثبت سریع» tile, in a sheet.
+    var quickSheet by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(focusQuick) {
-        if (focusQuick) {
-            // chips, hero and KPI grid come first; the Quick Registration area is the fourth item.
-            listState.animateScrollToItem(3)
-            quickHighlight = true
-            onQuickFocused() // ends this effect (its key changes); the highlight clears below
-        }
-    }
-    LaunchedEffect(quickHighlight) {
-        if (quickHighlight) { kotlinx.coroutines.delay(1600); quickHighlight = false }
+        if (focusQuick) { quickSheet = true; onQuickFocused() }
     }
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
@@ -168,12 +161,9 @@ fun DashboardScreen(
                     }
                 }
             }
-            // 6.5.0: the Quick Registration area — the existing shortcut row, then every option of the former ＋ sheet.
+            // 6.6.0: only the shortcut row; «ثبت سریع» opens the registration options in a sheet.
             item(key = "home-shortcuts") {
-                Column(verticalArrangement = Arrangement.spacedBy(AppDimens.gap)) {
-                    Shortcuts(onAddService, onOpenMaintenance, onOpenAssistant, onOpenCalendar)
-                    QuickRegistrationSection(repository, highlighted = quickHighlight, onPick = onQuickPick)
-                }
+                Shortcuts({ quickSheet = true }, onOpenMaintenance, onOpenAssistant, onOpenCalendar)
             }
             recentEntry?.let { entry -> item(key = "home-recent") { RecentQuickEntryCard(entry, onEditQuick, onUndoQuick) } }
             // 6.5.0: hidden unless turned on in Settings › App appearance; when off it takes no space at all.
@@ -187,6 +177,11 @@ fun DashboardScreen(
             }
             item { Spacer(Modifier.height(1.dp).testTag("dashboard-end")) }
         }
+    }
+    if (quickSheet) QuickRegistrationSheet(repository, onDismiss = { quickSheet = false },
+        onFastEntry = { quickSheet = false; onAddService() }) { target ->
+        quickSheet = false
+        onQuickPick(target)
     }
     if (vehicleDialog) VehicleDialog(settings, onDismiss = { vehicleDialog = false }) { name, plate ->
         repository.updateSettings { it.copy(vehicleName = name, vehiclePlate = plate) }
