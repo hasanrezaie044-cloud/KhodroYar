@@ -25,7 +25,8 @@ jobs:
           jq -e '.version == 8 and (.sources | length > 0)' /tmp/style.json >/dev/null
           echo "STYLE_OK: style JSON is valid and contains map sources."
           echo "Attribution metadata:"
-          jq -r '.metadata // {} | tostring' /tmp/style.json | head -c 1000
+          jq -r '.metadata // {} | tostring' /tmp/style.json > /tmp/metadata.txt
+          head -c 1000 /tmp/metadata.txt
           echo
       - name: Check vector tile coverage around Isfahan
         shell: bash
