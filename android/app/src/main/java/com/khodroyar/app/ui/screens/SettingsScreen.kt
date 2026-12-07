@@ -338,7 +338,6 @@ fun SettingsScreen(
             repository.updateSettings { it.copy(monthlyIncomeGoal = goalText.asDouble()) }
             toast.show("هدف درآمد ماهانه ذخیره شد")
         } }
-        }
 
         /* ------------------------------------------------------ notifications */
                 }

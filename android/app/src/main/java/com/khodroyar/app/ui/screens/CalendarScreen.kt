@@ -139,8 +139,9 @@ fun CalendarScreen(
         // accessibility description so the strip stays a single line on small phones.
         // 6.6.0 (round 11 board 6): three labelled stat tiles (سرویس / ساعت کارکرد / کیلومتر); income in the description.
         item {
+            val incomeLabel = amount(monthIncome)
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).testTag("calendar-month-summary")
-                .semantics(mergeDescendants = false) { if (monthIncome > 0) contentDescription = "درآمد این ماه: ${amount(monthIncome)} تومان" },
+                .semantics(mergeDescendants = false) { if (monthIncome > 0) contentDescription = "درآمد این ماه: $incomeLabel تومان" },
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 R11StatTile("سرویس", money(monthServices.size), Icons.Outlined.Route, Tone.PRIMARY, Modifier.weight(1f).fillMaxHeight().testTag("calendar-count"))
                 R11StatTile("ساعت کارکرد", Analytics.formatHours(monthHours), Icons.Outlined.Schedule, Tone.SECONDARY, Modifier.weight(1f).fillMaxHeight().testTag("calendar-hours"))
