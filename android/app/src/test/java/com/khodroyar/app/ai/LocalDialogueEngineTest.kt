@@ -180,6 +180,33 @@ class LocalDialogueEngineTest {
     @Test fun plainYesWithoutAnApprovalCardDoesNotExecuteAnything() {
         question(engine(), "آره")
     }
+    // ---------------------------------------------------------------- 6.8.0 (round 16)
+    @Test fun tobaccoWordsAllGoToTheTobaccoCategory() {
+        listOf("قلیان", "تنباکو", "پاکت سیگار", "دخانیات", "سیگار").forEach { w ->
+            val c = tool(engine(), "امروز $w ۸۰ هزار تومان خریدم ثبتش کن")
+            assertEquals(w, "add_expense", c.name)
+            assertEquals(w, "cigarette", c.args.getString("category"))
+        }
+    }
+    @Test fun pinnedFuelTypeIsTheAssistantDefaultButAnExplicitTypeWins() {
+        val pinned = LocalDialogueEngine(today = { date }, zone = { "Asia/Tehran" }, defaultFuelType = { "free" })
+        question(pinned, "بنزین زدم ثبت کن"); question(pinned, "۱۲۰ هزار تومان")
+        assertEquals("free", tool(pinned, "۴۰ لیتر").args.getString("fuel_type"))
+        val explicit = LocalDialogueEngine(today = { date }, zone = { "Asia/Tehran" }, defaultFuelType = { "semi" })
+        question(explicit, "بنزین آزاد زدم ثبت کن"); question(explicit, "۱۲۰ هزار تومان")
+        assertEquals("free", tool(explicit, "۴۰ لیتر").args.getString("fuel_type"))
+        val none = engine(); question(none, "بنزین زدم ثبت کن"); question(none, "۱۲۰ هزار تومان")
+        assertEquals("gov", tool(none, "۴۰ لیتر").args.getString("fuel_type"))
+    }
+    @Test fun anOffTopicFollowUpReasksTheMissingAnswerInsteadOfDeadEnding() {
+        val e = engine(); question(e, "بنزین زدم ثبت کن")
+        val text = question(e, "سیستم عامل گوشی چیست")
+        assertTrue(text, text.contains("مبلغ"))
+        // The draft survived: answering now continues the same fuel entry.
+        question(e, "۱۲۰ هزار تومان")
+        assertEquals("add_fuel", tool(e, "۴۰ لیتر").name)
+    }
+
     @Test fun completedDraftIsNotReusedAsANewExpense() {
         val e = engine(); tool(e, "هر روز قهوه ۵۰ هزار تومان ثبت کن")
         val spec = AgentToolRegistry.find("create_expense_rule")!!

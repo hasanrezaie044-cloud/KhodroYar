@@ -34,6 +34,11 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.khodroyar.app.core.finance.LoanCalculator
+import com.khodroyar.app.core.finance.FeeMode
+import com.khodroyar.app.core.finance.LoanPlan
+import com.khodroyar.app.core.finance.LoanPlanKind
+import com.khodroyar.app.core.finance.LoanPlans
+import com.khodroyar.app.core.finance.LoanPreset
 import com.khodroyar.app.core.finance.PersonalIncomeCategory
 import com.khodroyar.app.core.finance.PurchaseCategory
 import com.khodroyar.app.core.jalali.Jalali
@@ -147,9 +152,12 @@ private fun FinanceOverview(
     val installmentRows by repository.allLoanInstallments().collectAsState(initial = emptyList())
 
     // Installments whose due date falls inside the displayed month.
-    val installmentsDue = remember(loans, prefix) {
+    // 6.8.0: from the stored instalment rows (edited amounts / dates count); generated only for unstored loans.
+    val installmentsDue = remember(loans, installmentRows, prefix) {
         loans.sumOf { loan ->
-            repository.loanSummary(loan).schedule.filter { it.dueDate.startsWith(prefix) }.sumOf { it.amount }
+            val rows = installmentRows.filter { it.loanId == loan.id }
+            if (rows.isNotEmpty()) rows.filter { it.dueDate.startsWith(prefix) }.sumOf { it.amount }
+            else repository.loanSummary(loan).schedule.filter { it.dueDate.startsWith(prefix) }.sumOf { it.amount }
         }
     }
     val today = remember { Jalali.todayString() }
@@ -763,7 +771,9 @@ private fun LoanCard(
     }
     if (open) Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
         Text(
-            "${loan.date} · اصل ${amount(loan.totalAmount)} · سود ${loan.interestPercent.trimNumber()}٪",
+            LoanPlans.parse(loan.notes)?.takeIf { !it.isLegacy }?.let { plan ->
+                "${loan.date} · ${plan.kind.label} · اصل ${amount(loan.totalAmount)} · ${if (plan.kind.feeBased) "کارمزد" else "سود"} ${loan.interestPercent.trimNumber()}٪"
+            } ?: "${loan.date} · اصل ${amount(loan.totalAmount)} · سود ${loan.interestPercent.trimNumber()}٪",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodySmall,
             maxLines = 2,
@@ -941,37 +951,74 @@ private fun LoanMonthlyChart(repository: AppRepository, loans: List<LoanEntity>)
 private fun LoanForm(repository: AppRepository, editing: LoanEntity?, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     val toast = LocalToast.current
+    // 6.8.0: the repayment plan lives in a marker line of the notes; the user only ever sees their own notes.
+    val storedPlan = remember(editing?.id) { LoanPlans.parse(editing?.notes) }
     var title by remember { mutableStateOf(editing?.title ?: "") }
     var date by remember { mutableStateOf(editing?.date ?: Jalali.todayString()) }
     var principal by remember { mutableStateOf(editing?.totalAmount?.trimNumber()?.digitsOnly() ?: "") }
     var interest by remember { mutableStateOf(editing?.interestPercent?.trimNumber() ?: "0") }
     var count by remember { mutableStateOf(editing?.installmentsCount?.toString() ?: "12") }
-    var monthlyPayment by remember { mutableStateOf(editing?.monthlyInstallment?.takeIf { it > 0 }?.trimNumber()?.digitsOnly() ?: "") }
-    var notes by remember { mutableStateOf(editing?.notes.orEmpty()) }
+    var notes by remember { mutableStateOf(LoanPlans.userNotes(editing?.notes)) }
+    var kind by remember { mutableStateOf(storedPlan?.kind ?: LoanPlanKind.SIMPLE) }
+    var feeMode by remember { mutableStateOf(storedPlan?.feeMode ?: FeeMode.YEARLY) }
+    var grace by remember { mutableStateOf(storedPlan?.graceMonths?.takeIf { it > 0 }?.toString() ?: "") }
+    var customFirstDue by remember { mutableStateOf(storedPlan?.firstDue?.isNotBlank() == true) }
+    var firstDue by remember { mutableStateOf(storedPlan?.firstDue?.ifBlank { null } ?: Jalali.addMonths(editing?.date ?: Jalali.todayString(), 1)) }
+    var firstAmount by remember { mutableStateOf(storedPlan?.firstAmount?.takeIf { it > 0 }?.toString() ?: "") }
+    // A legacy loan's «قسط دلخواه» (fixed monthly) is the same thing as the bank's regular monthly amount.
+    var regular by remember { mutableStateOf(storedPlan?.regularAmount?.takeIf { it > 0 }?.toString()
+        ?: editing?.monthlyInstallment?.takeIf { it > 0 }?.trimNumber()?.digitsOnly() ?: "") }
+    var every by remember { mutableStateOf(storedPlan?.periodicEvery?.takeIf { it > 0 }?.toString() ?: "") }
+    var everyAmount by remember { mutableStateOf(storedPlan?.periodicAmount?.takeIf { it > 0 }?.toString() ?: "") }
+    var bankOpen by remember { mutableStateOf(storedPlan?.hasCustomAmounts == true || customFirstDue) }
 
     val principalValue = principal.asDouble()
     val interestValue = interest.asDouble()
     val countValue = count.asInt().coerceAtLeast(1)
-    val total = LoanCalculator.totalWithInterest(principalValue, interestValue)
-    val perInstallment = if (countValue > 0) total / countValue else 0L
-    val preview = remember(date, principalValue, interestValue, countValue) {
-        LoanCalculator.schedule(date, principalValue, interestValue, countValue, emptyList())
+    val plan = LoanPlan(
+        kind = kind, feeMode = feeMode, graceMonths = grace.asInt().coerceIn(0, 60),
+        firstDue = if (customFirstDue && LoanPlans.validDate(firstDue)) firstDue else "",
+        firstAmount = firstAmount.asDouble().toLong(), regularAmount = regular.asDouble().toLong(),
+        periodicEvery = every.asInt().coerceIn(0, 120), periodicAmount = everyAmount.asDouble().toLong(),
+    )
+    // A simple loan whose only bank figure is a regular amount is exactly the pre-6.8.0 «قسط دلخواه».
+    val legacyFixed = kind == LoanPlanKind.SIMPLE && plan.copy(regularAmount = 0).isLegacy
+    val effectivePlan: LoanPlan? = if (legacyFixed) null else plan
+    val preview = remember(date, principalValue, interestValue, countValue, effectivePlan, legacyFixed, regular) {
+        val sched = LoanCalculator.schedule(date, principalValue, interestValue, countValue, emptyList(), plan = effectivePlan)
+        val fixed = regular.asDouble().toLong()
+        if (!legacyFixed || fixed <= 0 || sched.isEmpty()) sched
+        else {
+            val total = LoanCalculator.totalWithInterest(principalValue, interestValue)
+            sched.mapIndexed { i, it -> it.copy(amount = if (i == sched.lastIndex) total - fixed * (sched.size - 1) else fixed) }
+        }
+    }
+    val total = preview.sumOf { it.amount }.takeIf { preview.isNotEmpty() } ?: LoanCalculator.totalWithInterest(principalValue, interestValue)
+    val firstInst = preview.firstOrNull()?.amount ?: 0L
+    val typical = preview.drop(1).groupingBy { it.amount }.eachCount().maxByOrNull { it.value }?.key ?: firstInst
+    val feeWord = if (kind.feeBased) "کارمزد" else "سود"
+
+    fun applyPreset(p: LoanPreset) {
+        kind = p.kind; feeMode = p.feeMode
+        if (p.amount > 0) principal = p.amount.toLong().toString()
+        count = p.months.toString(); interest = p.rate.trimNumber()
+        grace = p.graceMonths.takeIf { it > 0 }?.toString() ?: ""
+        if (title.isBlank() || LoanPlanKind.entries.any { title == it.label } || LoanPlans.CHILDBEARING.any { title == "وام فرزندآوری (${it.label})" }) {
+            title = if (p.kind == LoanPlanKind.CHILDBEARING) "وام فرزندآوری (${p.label})" else p.kind.label
+        }
     }
 
-    val shownInstallment = monthlyPayment.asDouble().takeIf { it > 0 } ?: perInstallment.toDouble()
     fun save() {
         if (principalValue <= 0) { toast.show("مبلغ وام را وارد کنید"); return }
+        if ((every.asInt() > 0) != (everyAmount.asDouble() > 0)) { toast.show("برای قسط‌های دوره‌ای هم «هر چند قسط» و هم مبلغ را وارد کنید"); return }
+        val storedNotes = LoanPlans.encode(notes.trim(), effectivePlan)
+        val monthly = if (legacyFixed) regular.asDouble() else 0.0
         scope.launch {
             if (editing == null) {
-                repository.addLoan(
-                    title.trim().ifBlank { "وام" }, principalValue, interestValue, date, countValue, monthlyPayment.asDouble(), notes.trim(),
-                )
+                repository.addLoan(title.trim().ifBlank { "وام" }, principalValue, interestValue, date, countValue, monthly, storedNotes)
                 toast.show("وام ثبت شد")
             } else {
-                repository.updateLoan(
-                    editing.id, title.trim().ifBlank { "وام" }, principalValue,
-                    interestValue, date, countValue, monthlyPayment.asDouble(), notes.trim(),
-                )
+                repository.updateLoan(editing.id, title.trim().ifBlank { "وام" }, principalValue, interestValue, date, countValue, monthly, storedNotes)
                 toast.show("وام ویرایش شد")
             }
             onClose()
@@ -979,6 +1026,7 @@ private fun LoanForm(repository: AppRepository, editing: LoanEntity?, onClose: (
     }
 
     // 6.6.0 (round 11 board 3): one card with paired fields, installment chips, and the dark preview hero.
+    // 6.8.0: + the loan type (bank presets), the fee mode and the bank's own figures.
     Column(Modifier.fillMaxSize()) {
         Column(
             Modifier
@@ -995,9 +1043,38 @@ private fun LoanForm(repository: AppRepository, editing: LoanEntity?, onClose: (
                     ShapeIcon(Icons.Outlined.AccountBalance, tone = Tone.PRIMARY, shape = ExpressiveShapes.Cookie9, size = 38.dp)
                     Column(Modifier.weight(1f)) {
                         Text(if (editing != null) "ویرایش وام" else "ثبت وام جدید", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text("اقساط ماهانه از تاریخ دریافت", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("نوع وام را انتخاب کنید تا اقساط مثل جدول بانک حساب شود", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
+                Spacer(Modifier.height(10.dp))
+                R11ChipRow("نوع:", Modifier.testTag("loan-kind")) {
+                    R11Chip(LoanPlanKind.SIMPLE.label, kind == LoanPlanKind.SIMPLE, Modifier.testTag("loan-kind-simple")) { kind = LoanPlanKind.SIMPLE }
+                    R11Chip(LoanPlans.MARRIAGE.label, kind == LoanPlanKind.MARRIAGE, Modifier.testTag("loan-kind-marriage")) { applyPreset(LoanPlans.MARRIAGE) }
+                    R11Chip(LoanPlanKind.CHILDBEARING.label, kind == LoanPlanKind.CHILDBEARING, Modifier.testTag("loan-kind-childbearing")) { applyPreset(LoanPlans.CHILDBEARING.first()) }
+                    R11Chip(LoanPlans.QARZ.label, kind == LoanPlanKind.QARZ, Modifier.testTag("loan-kind-qarz")) {
+                        kind = LoanPlanKind.QARZ; if (interestValue <= 0.0) interest = "4"
+                    }
+                    R11Chip(LoanPlans.MURABAHA.label, kind == LoanPlanKind.MURABAHA, Modifier.testTag("loan-kind-murabaha")) {
+                        kind = LoanPlanKind.MURABAHA; if (interestValue <= 0.0) interest = "23"
+                    }
+                }
+                if (kind == LoanPlanKind.CHILDBEARING) {
+                    Spacer(Modifier.height(6.dp))
+                    R11ChipRow("فرزند:", Modifier.testTag("loan-child")) {
+                        LoanPlans.CHILDBEARING.forEachIndexed { i, p ->
+                            R11Chip(p.label, principalValue == p.amount && countValue == p.months, Modifier.testTag("loan-child-${i + 1}")) { applyPreset(p) }
+                        }
+                    }
+                }
+                val hint = when (kind) {
+                    LoanPlanKind.MARRIAGE -> LoanPlans.MARRIAGE.hint
+                    LoanPlanKind.CHILDBEARING -> "کارمزد حداکثر ۴٪، ${money(grace.asInt())} ماه تنفس پیش از اولین قسط، بدون نیاز به سپرده."
+                    LoanPlanKind.QARZ -> "قرض‌الحسنه: به‌جای سود، کارمزد (معمولاً ۴٪) گرفته می‌شود."
+                    LoanPlanKind.MURABAHA -> "مرابحه و تسهیلات عادی: اقساط مساوی (فرمول اقساط بانکی) با نرخ سالانه، معمولاً ۲۳٪."
+                    LoanPlanKind.SIMPLE -> null
+                }
+                if (hint != null) Text(hint, Modifier.padding(top = 6.dp).testTag("loan-kind-hint"),
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(12.dp))
                 R11TextTile("عنوان وام", title, { title = it }, placeholder = "مثلاً وام خرید خودرو")
                 Spacer(Modifier.height(AppDimens.gap))
@@ -1007,19 +1084,66 @@ private fun LoanForm(repository: AppRepository, editing: LoanEntity?, onClose: (
                 }
                 Spacer(Modifier.height(AppDimens.gap))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.weight(0.8f)) { NumberField("درصد سود", interest, { interest = it }, suffix = "٪") }
-                    Box(Modifier.weight(0.9f)) { NumberField("تعداد اقساط", count, { count = it }) }
-                    Box(Modifier.weight(1.3f)) { MoneyField("قسط دلخواه", monthlyPayment, { monthlyPayment = it }, imeAction = ImeAction.Done) }
+                    Box(Modifier.weight(1f)) { NumberField(if (kind.feeBased) "کارمزد سالانه" else "درصد سود", interest, { interest = it }, suffix = "٪") }
+                    Box(Modifier.weight(1f)) { NumberField("تعداد اقساط", count, { count = it }) }
+                    if (kind.feeBased) Box(Modifier.weight(1f)) {
+                        NumberField("ماه تنفس", grace, { grace = it }, Modifier.testTag("loan-grace"), suffix = "ماه", imeAction = ImeAction.Done)
+                    }
                 }
                 Spacer(Modifier.height(8.dp))
                 R11ChipRow("اقساط:") {
-                    listOf(12, 24, 36, 60).forEach { n ->
+                    (if (kind == LoanPlanKind.MARRIAGE) listOf(12, 36, 60, 120) else listOf(12, 24, 36, 60)).forEach { n ->
                         R11Chip("${money(n)} ماه", countValue == n && count.isNotBlank(), Modifier.testTag("loan-count-$n")) { count = n.toString() }
+                    }
+                }
+                if (kind.feeBased) {
+                    Spacer(Modifier.height(6.dp))
+                    R11ChipRow("دریافت کارمزد:", Modifier.testTag("loan-fee")) {
+                        FeeMode.entries.forEach { m ->
+                            R11Chip(m.label, feeMode == m, Modifier.testTag("loan-fee-${m.wire}")) { feeMode = m }
+                        }
                     }
                 }
                 Spacer(Modifier.height(AppDimens.gap))
                 R11TextTile("یادداشت وام", notes, { notes = it }, placeholder = "اختیاری", singleLine = false)
             }
+
+            // The bank's own table: when given, these figures are the schedule (the bank's table is final).
+            R11Card(Modifier.testTag("loan-bank")) {
+                Row(Modifier.fillMaxWidth().clickable { bankOpen = !bankOpen }.testTag("loan-bank-toggle"), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.ReceiptLong, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("ارقام جدول بانک (اختیاری)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text("تاریخ و مبلغ قسط اول، قسط ماهانه و قسط‌های بزرگ‌تر دوره‌ای", style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Icon(if (bankOpen) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown, null)
+                }
+                if (bankOpen) {
+                    Spacer(Modifier.height(10.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("تاریخ اولین قسط با جدول بانک", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                        Switch(checked = customFirstDue, onCheckedChange = { customFirstDue = it }, modifier = Modifier.testTag("loan-first-due-switch"))
+                    }
+                    if (customFirstDue) JalaliDateField("تاریخ اولین قسط", firstDue, { firstDue = it }, Modifier.testTag("loan-first-due"))
+                    Spacer(Modifier.height(AppDimens.gap))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+                        Box(Modifier.weight(1f)) { MoneyField("مبلغ قسط اول", firstAmount, { firstAmount = it }, Modifier.testTag("loan-first-amount")) }
+                        Box(Modifier.weight(1f)) { MoneyField("قسط ماهانه", regular, { regular = it }, Modifier.testTag("loan-regular")) }
+                    }
+                    Spacer(Modifier.height(AppDimens.gap))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+                        Box(Modifier.weight(0.8f)) { NumberField("هر چند قسط", every, { every = it.filter(Char::isDigit) }, Modifier.testTag("loan-every"), suffix = "قسط") }
+                        Box(Modifier.weight(1.2f)) {
+                            MoneyField("مبلغ آن قسط", everyAmount, { everyAmount = it }, Modifier.testTag("loan-every-amount"), imeAction = ImeAction.Done)
+                        }
+                    }
+                    if (every.asInt() > 0) Text("قسط‌های ${listOf(1, 2, 3).joinToString("، ") { money(1 + it * every.asInt()) }} و … با این مبلغ",
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+                }
+            }
+
             val hero = heroColors()
             R11Hero(Modifier.testTag("loan-preview")) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1028,23 +1152,37 @@ private fun LoanForm(repository: AppRepository, editing: LoanEntity?, onClose: (
                     Text("پیش‌نمایش محاسبه", Modifier.weight(1f), color = hero.muted, style = MaterialTheme.typography.titleSmall)
                     R11HeroPill("${money(countValue)} قسط", accent = true)
                 }
-                Text("مبلغ هر قسط", color = hero.muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 8.dp))
+                Text(if (firstInst != typical) "قسط ماهانه (قسط اول ${amount(firstInst.toDouble())})" else "مبلغ هر قسط",
+                    color = hero.muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 8.dp))
                 Row(verticalAlignment = Alignment.Bottom) {
-                    Text(amount(shownInstallment), color = hero.text, fontWeight = FontWeight.Bold, maxLines = 1,
-                        style = MaterialTheme.typography.displaySmall.copy(fontSize = 32.sp, lineHeight = 42.sp))
+                    Text(amount(typical.toDouble()), color = hero.text, fontWeight = FontWeight.Bold, maxLines = 1,
+                        style = MaterialTheme.typography.displaySmall.copy(fontSize = 32.sp, lineHeight = 42.sp), modifier = Modifier.testTag("loan-preview-amount"))
                     Spacer(Modifier.width(6.dp))
                     Text("تومان", color = hero.muted, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(bottom = 6.dp))
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    LoanPreviewStat("سود", amount(total - principalValue), Modifier.weight(1f).fillMaxHeight())
+                    LoanPreviewStat(feeWord, amount(total - principalValue), Modifier.weight(1f).fillMaxHeight())
                     LoanPreviewStat("اولین سررسید", preview.firstOrNull()?.dueDate ?: "—", Modifier.weight(1f).fillMaxHeight())
                     LoanPreviewStat("آخرین سررسید", preview.lastOrNull()?.dueDate ?: "—", Modifier.weight(1f).fillMaxHeight())
+                }
+                // The first instalments, so the user can compare them with the bank's table line by line.
+                if (preview.size > 1 && (kind != LoanPlanKind.SIMPLE || plan.hasCustomAmounts)) {
+                    Spacer(Modifier.height(8.dp))
+                    Column(Modifier.testTag("loan-preview-rows")) {
+                        val shown = (preview.take(3) + preview.filter { it.index in setOf(12, 13, 14) }).distinctBy { it.index }
+                        shown.forEach { inst ->
+                            Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                                Text("قسط ${money(inst.index)} · ${inst.dueDate}", Modifier.weight(1f), color = hero.muted, style = MaterialTheme.typography.labelMedium)
+                                Text(amount(inst.amount.toDouble()), color = hero.text, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
                 }
             }
         }
         R11BottomBar(
-            caption = "مبلغ کل با سود", amountText = amount(total.toDouble()),
+            caption = "مبلغ کل با $feeWord", amountText = amount(total.toDouble()),
             onCancel = onClose, onSave = { save() }, saveTag = "loan-save", cancelTag = "loan-cancel",
         )
     }

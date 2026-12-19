@@ -91,6 +91,17 @@ class LocalIntentParserTest {
         assertEquals("yesterday", args.getString("date"))
     }
 
+    @Test fun fuelWithoutANamedTypeLeavesItToThePinnedDefault() {
+        val args = tool("ثبت سوخت ۴۰ لیتر ۱۲۰ هزار تومان", "add_fuel").args
+        assertTrue(!args.has("fuel_type"))
+        assertEquals("gov", tool("ثبت سوخت سهمیه ۴۰ لیتر ۱۲۰ هزار تومان", "add_fuel").args.getString("fuel_type"))
+    }
+
+    @Test fun tobaccoExpensesAreCategorised() {
+        assertEquals("cigarette", tool("ثبت هزینه قلیان ۵۰ هزار تومان", "add_expense").args.getString("category"))
+        assertEquals("cigarette", tool("ثبت هزینه تنباکو ۹۰ هزار تومان", "add_expense").args.getString("category"))
+    }
+
     @Test fun oilChangeSeparatesKilometersAndMoney() {
         val args = tool("ثبت تعویض روغن ۵۰۰ هزار تومان ۱۵۰۰۰۰ کیلومتر", "add_car_service").args
         assertEquals("oil-change", args.getString("service_type"))

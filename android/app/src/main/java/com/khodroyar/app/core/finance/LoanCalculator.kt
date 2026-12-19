@@ -42,6 +42,11 @@ object LoanCalculator {
         return jsRound(totalAmount * (1 + interest / 100))
     }
 
+    /** 6.8.0: principal + interest / fee under [plan] (legacy loans: [totalWithInterest]). */
+    fun total(totalAmount: Double, interestPercent: Double, installmentsCount: Int, plan: LoanPlan?): Long =
+        if (plan == null || plan.isLegacy) totalWithInterest(totalAmount, interestPercent)
+        else LoanPlans.total(plan, totalAmount, interestPercent, installmentsCount)
+
     fun schedule(
         date: String?,
         totalAmount: Double,
@@ -49,9 +54,20 @@ object LoanCalculator {
         installmentsCount: Int,
         paidInstallments: List<Int>,
         today: String = Jalali.todayString(),
+        /** 6.8.0: the loan's repayment plan ([LoanPlans.parse] of its notes); null = legacy maths. */
+        plan: LoanPlan? = null,
     ): List<Installment> {
         if (date == null || !DATE_RE.matches(date)) return emptyList()
         val count = maxOf(1, installmentsCount)
+        if (plan != null && !plan.isLegacy) {
+            val paidSet = paidInstallments.toHashSet()
+            val dues = LoanPlans.dueDates(plan, date, count)
+            val amounts = LoanPlans.amounts(plan, totalAmount, interestPercent, count)
+            return (1..count).map { i ->
+                val isPaid = paidSet.contains(i)
+                Installment(i, dues[i - 1], amounts[i - 1], isPaid, overdue = !isPaid && dues[i - 1] < today)
+            }
+        }
         val total = totalWithInterest(totalAmount, interestPercent)
         val per = jsRound(total.toDouble() / count)
         val paid = paidInstallments.toHashSet()
@@ -74,9 +90,10 @@ object LoanCalculator {
         interestPercent: Double,
         installmentsCount: Int,
         paidInstallments: List<Int>,
+        plan: LoanPlan? = null,
     ): Summary {
-        val sched = schedule(date, totalAmount, interestPercent, installmentsCount, paidInstallments)
-        val total = totalWithInterest(totalAmount, interestPercent)
+        val sched = schedule(date, totalAmount, interestPercent, installmentsCount, paidInstallments, plan = plan)
+        val total = if (plan == null || plan.isLegacy) totalWithInterest(totalAmount, interestPercent) else sched.sumOf { it.amount }
         val paidList = sched.filter { it.paid }
         val paidAmount = paidList.sumOf { it.amount }
         return Summary(

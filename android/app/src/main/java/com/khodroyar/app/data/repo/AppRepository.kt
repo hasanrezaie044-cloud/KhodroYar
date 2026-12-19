@@ -575,12 +575,15 @@ class AppRepository(context: Context) {
 
     private suspend fun ensureLoanSchedule(loan: LoanEntity) {
         val current = db.loanInstallments().forLoanOnce(loan.id)
+        val plan = com.khodroyar.app.core.finance.LoanPlans.parse(loan.notes)
         val generated = LoanCalculator.schedule(loan.date, loan.totalAmount, loan.interestPercent,
-            loan.installmentsCount, parseInstallments(loan.paidInstallments))
+            loan.installmentsCount, parseInstallments(loan.paidInstallments), plan = plan)
         if (generated.isEmpty()) return
         val existingByNumber = current.associateBy { it.number }
-        val total = LoanCalculator.totalWithInterest(loan.totalAmount, loan.interestPercent)
-        val fixed = loan.monthlyInstallment.takeIf { it > 0.0 }?.let { kotlin.math.round(it).toLong() }
+        val total = LoanCalculator.total(loan.totalAmount, loan.interestPercent, loan.installmentsCount, plan)
+        // 6.8.0: a plan's amounts (bank figures or the plan maths) win over the old single «fixed monthly» field.
+        val fixed = if (plan != null && !plan.isLegacy) null
+            else loan.monthlyInstallment.takeIf { it > 0.0 }?.let { kotlin.math.round(it).toLong() }
         var allocated = 0L
         val rows = generated.map { item ->
             val amount = if (fixed == null) item.amount else if (item.index == generated.size) total - allocated else fixed
@@ -663,7 +666,9 @@ class AppRepository(context: Context) {
             // (amount, due date, paid date, notes) and re-key all rows. Keep the schedule then.
             val termsChanged = com.khodroyar.app.core.finance.InstallmentEditRules.scheduleTermsChanged(
                 loan.totalAmount, loan.interestPercent, loan.date, loan.installmentsCount, loan.monthlyInstallment,
-                updated.totalAmount, updated.interestPercent, updated.date, updated.installmentsCount, updated.monthlyInstallment)
+                updated.totalAmount, updated.interestPercent, updated.date, updated.installmentsCount, updated.monthlyInstallment) ||
+                // 6.8.0: a different repayment plan (kind, fee mode, bank figures) is a new schedule too.
+                com.khodroyar.app.core.finance.LoanPlans.parse(loan.notes) != com.khodroyar.app.core.finance.LoanPlans.parse(updated.notes)
             if (!termsChanged) {
                 ensureLoanSchedule(updated)
                 return@withTransaction
@@ -839,7 +844,8 @@ class AppRepository(context: Context) {
                         if (row.paidDate.isBlank()) db.loanInstallments().insert(row.copy(paidDate = Jalali.todayString()))
                     }
                     check(db.loans().byId(loanId)?.let { index in parseInstallments(it.paidInstallments) } == true) { "بازخوانی تأیید نشد." }
-                    val schedule = LoanCalculator.schedule(loan.date, loan.totalAmount, loan.interestPercent, loan.installmentsCount, updated)
+                    val schedule = LoanCalculator.schedule(loan.date, loan.totalAmount, loan.interestPercent, loan.installmentsCount, updated,
+                        plan = com.khodroyar.app.core.finance.LoanPlans.parse(loan.notes))
                     if (schedule.isNotEmpty() && schedule.all { it.paid }) InstallmentPayment.MARKED_AND_COMPLETED
                     else InstallmentPayment.MARKED
                 }
@@ -869,13 +875,14 @@ class AppRepository(context: Context) {
     suspend fun markOverdueInstallments(): Int = withContext(io) {
         db.loans().allOnce().sumOf { loan ->
             LoanCalculator.schedule(loan.date, loan.totalAmount, loan.interestPercent, loan.installmentsCount,
-                parseInstallments(loan.paidInstallments)).count { it.overdue }
+                parseInstallments(loan.paidInstallments), plan = com.khodroyar.app.core.finance.LoanPlans.parse(loan.notes)).count { it.overdue }
         }
     }
 
     fun loanSummary(loan: LoanEntity): LoanCalculator.Summary = LoanCalculator.summarize(
         loan.date, loan.totalAmount, loan.interestPercent,
         loan.installmentsCount, parseInstallments(loan.paidInstallments),
+        plan = com.khodroyar.app.core.finance.LoanPlans.parse(loan.notes),
     )
 
     private fun parseInstallments(raw: String): List<Int> =
@@ -1348,6 +1355,8 @@ class AppRepository(context: Context) {
             reduceMotion = bool("reduceMotion"),
             showHomeTrend = bool("showHomeTrend"),
             serviceEntryMode = str("serviceEntryMode"),
+            defaultFuelType = str("defaultFuelType"),
+            historyDefaultCalendar = bool("historyDefaultCalendar"),
             monthlyIncomeGoal = dbl("monthlyIncomeGoal"),
             trafficLastLevels = str("trafficLastLevels"),
             remindDailySummary = bool("remindDailySummary"),

@@ -130,7 +130,7 @@ class AgentToolExecutor(private val repo: AppRepository) : AgentToolRunner {
                 (amt("amount")?.let { " · هزینه $it" } ?: "") + (a.dbl("km")?.let { " · ${n(it)} کیلومتر" } ?: "") +
                 " · تاریخ ${a.str("date") ?: Jalali.todayString()}"
             "add_fuel" -> "ثبت سوخت: ${a.dbl("liters")?.let { n(it) }} لیتر · ${amt("total_cost")}" +
-                " · ${FuelType.fromWire(a.str("fuel_type")).label} · تاریخ ${a.str("date") ?: Jalali.todayString()}"
+                " · ${fuelTypeOf(a).label} · تاریخ ${a.str("date") ?: Jalali.todayString()}"
             "create_reminder" -> "ایجاد یادآور: «${a.str("title")}» · انقضا ${a.str("expiry_date")}" +
                 (a.str("company")?.let { " · $it" } ?: "") + (amt("cost")?.let { " · $it" } ?: "")
             "update_expense", "update_maintenance", "update_fuel" -> {
@@ -413,11 +413,15 @@ class AgentToolExecutor(private val repo: AppRepository) : AgentToolRunner {
         else ToolOutcome(false, "ثبت تأیید نشد. لطفاً بخش تعمیرات را بررسی کنید.")
     }
 
+    /** 6.8.0: no explicit «fuel_type» → the type pinned on the fuel form (hold 5 s), else سهمیه‌ای. */
+    private fun fuelTypeOf(call: ValidatedCall): FuelType =
+        FuelType.fromWire(call.str("fuel_type") ?: repo.settingsNow.defaultFuelType.ifBlank { null })
+
     private suspend fun addFuel(call: ValidatedCall): ToolOutcome {
         val liters = call.dbl("liters") ?: return ToolOutcome(false, "مقدار لیتر مشخص نیست.")
         val total = call.dbl("total_cost") ?: return ToolOutcome(false, "مبلغ مشخص نیست.")
         val date = call.str("date") ?: Jalali.todayString()
-        val type = FuelType.fromWire(call.str("fuel_type"))
+        val type = fuelTypeOf(call)
         val carType = repo.ratesFor(curYear()).defaultCarType.wire
         val before = repo.fuelsByPrefixOnce("").size
         repo.addFuel(date, type.wire, liters, total, carType)

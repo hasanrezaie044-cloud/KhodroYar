@@ -7,6 +7,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -227,22 +228,36 @@ private fun HistoryRow(kind: RecordKind, title: String, subtitle: String, amount
     }
 }
 
-/** Board 06 header toggle: «فهرست» / «تقویم» as two pills, the active one filled. */
+/**
+ * Board 06 header toggle: «فهرست» / «تقویم» as two pills, the active one filled.
+ * 6.8.0: holding a pill for 5 seconds pins that view as the permanent default ([onPin]); the pinned pill shows
+ * a check instead of its icon until it is held again (or the other pill is held).
+ */
 @Composable
-fun HistoryViewToggle(calendarView: Boolean, onCalendarView: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+fun HistoryViewToggle(
+    calendarView: Boolean,
+    onCalendarView: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    pinnedCalendar: Boolean? = null,
+    onPin: ((Boolean) -> Unit)? = null,
+) {
     Row(modifier.testTag("history-view"), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         listOf(false to (tr("فهرست", "List") to Icons.Outlined.ViewAgenda), true to (tr("تقویم", "Calendar") to Icons.Outlined.CalendarMonth))
             .forEach { (calendar, labelIcon) ->
                 val selected = calendarView == calendar
+                val pinned = pinnedCalendar == calendar
                 Surface(
                     onClick = { onCalendarView(calendar) },
-                    modifier = Modifier.heightIn(min = 36.dp).semantics { this.selected = selected; role = Role.Tab },
+                    modifier = Modifier.heightIn(min = 36.dp)
+                        .then(if (onPin != null) Modifier.holdToPin { onPin(calendar) } else Modifier)
+                        .semantics { this.selected = selected; role = Role.Tab }
+                        .testTag("history-view-${if (calendar) "calendar" else "list"}${if (pinned) "-pinned" else ""}"),
                     shape = RoundedCornerShape(50),
                     color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
                     contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                 ) {
                     Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(labelIcon.second, null, Modifier.size(18.dp))
+                        Icon(if (pinned) Icons.Filled.CheckCircle else labelIcon.second, if (pinned) "پیش‌فرض" else null, Modifier.size(18.dp))
                         Text(labelIcon.first, style = MaterialTheme.typography.labelMedium, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
                     }
                 }

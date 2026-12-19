@@ -120,13 +120,23 @@ fun String.asInt(): Int =
 fun String.digitsOnly(): String = toLatinDigits().substringBefore('.').filter { it.isDigit() }
 
 /**
- * A service request number: usually digits, sometimes with letters. Keeps Latin digits
- * (Persian/Arabic digits are normalised), letters of any script, '-' and '/'; drops spaces
- * and everything else. 6.0.0: no length limit by default (the old 12-character cap cut real
- * request numbers short); [maxLength] stays only for callers that explicitly want a cap.
+ * A service request number. 6.8.0 (user request): only the necessary validation — every printable
+ * character is kept, including spaces and symbols such as `* ﷼ & ; @ ( ) # + . ,`. Persian/Arabic digits
+ * are still normalised to Latin; line breaks and tabs become a single space and other control characters
+ * are dropped (the value is one line in lists, exports and the database). Leading/trailing spaces are kept
+ * while typing and trimmed on save. No length limit by default; [maxLength] only for explicit callers.
  */
-fun String.requestNumberChars(maxLength: Int = Int.MAX_VALUE): String =
-    toLatinDigits().filter { it in '0'..'9' || it.isLetter() || it == '-' || it == '/' }.take(maxLength)
+fun String.requestNumberChars(maxLength: Int = Int.MAX_VALUE): String {
+    val sb = StringBuilder(length)
+    for (ch in toLatinDigits()) {
+        when {
+            ch == '\n' || ch == '\r' || ch == '\t' -> if (sb.isNotEmpty() && sb.last() != ' ') sb.append(' ')
+            Character.isISOControl(ch) -> Unit
+            else -> sb.append(ch)
+        }
+    }
+    return sb.take(maxLength).toString()
+}
 
 /**
  * Groups a raw digit string in threes: "1000000" -> "1,000,000".

@@ -63,6 +63,13 @@ data class AppSettings(
     val showHomeTrend: Boolean = false,
     /** 6.7.0: how «ثبت سرویس» opens a new service (see ServiceEntryModes); «wizard» = the 3-step wizard. */
     val serviceEntryMode: String = "wizard",
+    /**
+     * 6.8.0: the fuel type pinned by a 5-second hold on its tile (gov/semi/free), "" = none. While set, every
+     * new fuel entry (Fuel tab, quick entry, assistant) starts with this type and its rate.
+     */
+    val defaultFuelType: String = "",
+    /** 6.8.0: History opens in the calendar view (pinned by a 5-second hold on the calendar icon). */
+    val historyDefaultCalendar: Boolean = false,
     val monthlyIncomeGoal: Double = 0.0,
     // reminder switches — each independently switchable
     val remindDailySummary: Boolean = false,
@@ -230,6 +237,8 @@ class SettingsStore private constructor(context: Context) {
         reduceMotion = prefs.getBoolean(K_REDUCE_MOTION, false),
         showHomeTrend = prefs.getBoolean(K_HOME_TREND, false),
         serviceEntryMode = prefs.getString(K_ENTRY_MODE, "wizard") ?: "wizard",
+        defaultFuelType = prefs.getString(K_DEFAULT_FUEL, "") ?: "",
+        historyDefaultCalendar = prefs.getBoolean(K_HISTORY_CALENDAR, false),
         monthlyIncomeGoal = prefs.getFloat(K_GOAL, 0f).toDouble(),
         remindDailySummary = prefs.getBoolean(K_R_DAILY, false),
         remindWeeklySummary = prefs.getBoolean(K_R_WEEKLY, false),
@@ -296,6 +305,8 @@ class SettingsStore private constructor(context: Context) {
             .putBoolean(K_REDUCE_MOTION, s.reduceMotion)
             .putBoolean(K_HOME_TREND, s.showHomeTrend)
             .putString(K_ENTRY_MODE, s.serviceEntryMode)
+            .putString(K_DEFAULT_FUEL, s.defaultFuelType)
+            .putBoolean(K_HISTORY_CALENDAR, s.historyDefaultCalendar)
             .putFloat(K_GOAL, s.monthlyIncomeGoal.toFloat())
             .putBoolean(K_R_DAILY, s.remindDailySummary)
             .putBoolean(K_R_WEEKLY, s.remindWeeklySummary)
@@ -416,6 +427,14 @@ class SettingsStore private constructor(context: Context) {
 
     fun markBackupDone() = update { it.copy(lastBackupAt = System.currentTimeMillis()) }
 
+    /**
+     * 6.8.0: the versionCode for which the one-time «before this update» backup was handled. Device-only
+     * (never exported or restored): it describes this install's history, like [AppSettings.lastBackupAt].
+     */
+    val preUpgradeBackupVersion: Int get() = prefs.getInt(K_PRE_UPGRADE_BACKUP, 0)
+
+    fun markPreUpgradeBackup(versionCode: Int) { prefs.edit().putInt(K_PRE_UPGRADE_BACKUP, versionCode).apply() }
+
     /** JSON fragment embedded in the backup file. No PIN, no security material. */
     fun toBackupJson(): String {
         val s = _state.value
@@ -462,6 +481,8 @@ class SettingsStore private constructor(context: Context) {
             "\"reduceMotion\":" + b(s.reduceMotion) + "," +
             "\"showHomeTrend\":" + b(s.showHomeTrend) + "," +
             "\"serviceEntryMode\":" + q(s.serviceEntryMode) + "," +
+            "\"defaultFuelType\":" + q(s.defaultFuelType) + "," +
+            "\"historyDefaultCalendar\":" + b(s.historyDefaultCalendar) + "," +
             "\"monthlyIncomeGoal\":" + s.monthlyIncomeGoal + "," +
             "\"remindDailySummary\":" + b(s.remindDailySummary) + "," +
             "\"remindWeeklySummary\":" + b(s.remindWeeklySummary) + "," +
@@ -502,6 +523,7 @@ class SettingsStore private constructor(context: Context) {
         oilCurrentKm: Double?, oilNextKm: Double?, privacyMode: Boolean?,
         textScale: Double? = null, reduceMotion: Boolean? = null, showHomeTrend: Boolean? = null,
         serviceEntryMode: String? = null,
+        defaultFuelType: String? = null, historyDefaultCalendar: Boolean? = null,
         monthlyIncomeGoal: Double?,
         vehicleCurrentKm: Double? = null, isRental: Boolean? = null,
         beltCurrentKm: Double? = null, beltNextKm: Double? = null,
@@ -551,6 +573,8 @@ class SettingsStore private constructor(context: Context) {
             reduceMotion = reduceMotion ?: c.reduceMotion,
             showHomeTrend = showHomeTrend ?: c.showHomeTrend,
             serviceEntryMode = serviceEntryMode?.takeIf { it.length <= 16 } ?: c.serviceEntryMode,
+            defaultFuelType = defaultFuelType?.takeIf { it in setOf("", "gov", "semi", "free") } ?: c.defaultFuelType,
+            historyDefaultCalendar = historyDefaultCalendar ?: c.historyDefaultCalendar,
             monthlyIncomeGoal = monthlyIncomeGoal ?: c.monthlyIncomeGoal,
             remindDailySummary = remindDailySummary ?: c.remindDailySummary,
             remindWeeklySummary = remindWeeklySummary ?: c.remindWeeklySummary,
@@ -608,6 +632,8 @@ class SettingsStore private constructor(context: Context) {
         private const val K_REDUCE_MOTION = "reduceMotion"
         private const val K_HOME_TREND = "showHomeTrend"
         private const val K_ENTRY_MODE = "serviceEntryMode"
+        private const val K_DEFAULT_FUEL = "defaultFuelType"
+        private const val K_HISTORY_CALENDAR = "historyDefaultCalendar"
         private const val K_GOAL = "monthlyIncomeGoal"
         private const val K_R_DAILY = "remindDailySummary"
         private const val K_R_WEEKLY = "remindWeeklySummary"
@@ -623,6 +649,7 @@ class SettingsStore private constructor(context: Context) {
         private const val K_D_INSPECT = "inspectionDate"
         private const val K_BACKUP_DAYS = "backupIntervalDays"
         private const val K_BACKUP_AT = "lastBackupAt"
+        private const val K_PRE_UPGRADE_BACKUP = "preUpgradeBackupVersion"
         private const val K_AUTO_SAVED = "autoServicePresetSaved"
         private const val K_AUTO_ENABLED = "autoServiceEnabled"
         private const val K_AUTO_TYPE = "autoServiceType"

@@ -6,6 +6,8 @@ import android.content.Context
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import com.khodroyar.app.ui.nav.NavBackStack
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -125,7 +127,51 @@ fun CarManagerRoot(
     // straight on its entry form with that date, and returns to the calendar afterwards.
     var quick by remember { mutableStateOf<QuickEntry?>(null) }
     // 6.0.0: the History tab has two views; the calendar view is what the old Calendar tab showed.
-    var historyCalendar by remember { mutableStateOf(false) }
+    // 6.8.0: it opens in the view pinned with a 5-second hold (default: the list).
+    var historyCalendar by remember { mutableStateOf(repository.settingsNow.historyDefaultCalendar) }
+    // 6.8.0 (round 16): a real back stack — «back» returns to the exact previous screen with its state.
+    val navStack = remember { NavBackStack<NavSnap>() }
+    val screenStates = rememberSaveableStateHolder()
+    val routeKey = shellRouteKey(overlay, tool, companyReportOpen, destination)
+    val stateKey = remember(routeKey) { navStack.stateKeyFor(routeKey) }
+    val currentSnap = NavSnap(destination, tool, overlay, companyReportOpen, quick, historyCalendar, settingsPage, agentReturn)
+    SideEffect {
+        navStack.onShown(currentSnap, routeKey, stateKey)
+        navStack.drainDropped().forEach { screenStates.removeState(it) }
+    }
+    /** Restores the previous screen (tab, tool, overlay, quick form, history view, settings page). */
+    fun popScreen(): Boolean {
+        val snap = navStack.pop() ?: return false
+        destination = snap.destination; tool = snap.tool; overlay = snap.overlay; companyReportOpen = snap.companyReport
+        quick = snap.quick; historyCalendar = snap.historyCalendar; settingsPage = snap.settingsPage; agentReturn = snap.agentReturn
+        return true
+    }
+    /** A screen closing itself (✕, «ذخیره», «بازگشت»): back to whatever opened it, else [fallback]. */
+    fun closeScreen(fallback: () -> Unit) { if (!popScreen()) fallback() }
+    var exitRequested by remember { mutableStateOf(false) }
+    val reportStateForBack = reportState
+    /**
+     * ONE back rule for the system back and the header ←: in-screen layers first (keyboard, the assistant
+     * return, the report type detail, a settings sub-page), then the back stack, then the old fallbacks.
+     * The exit confirmation stays the very last branch (home tab, nothing stacked).
+     */
+    fun goBack(fromHeader: Boolean) {
+        val onTabNow = overlay == null && tool == null && !companyReportOpen
+        when {
+            keyboardVisible -> { focus.clearFocus(force = true); keyboard?.hide() }
+            agentReturn -> { overlay = null; tool = ToolDestination.AI_ASSISTANT; agentReturn = false }
+            onTabNow && destination == AppDestination.REPORTS && reportStateForBack.detail != null -> reportStateForBack.detail = null
+            onTabNow && destination == AppDestination.SETTINGS && settingsPage != null -> settingsPage = null
+            popScreen() -> Unit
+            overlay != null -> overlay = null
+            tool != null -> tool = null
+            companyReportOpen -> companyReportOpen = false
+            destination == AppDestination.SETTINGS -> destination = AppDestination.TOOLS
+            fromHeader -> destination = AppDestination.TOOLS
+            destination != AppDestination.HOME -> destination = AppDestination.HOME
+            else -> exitRequested = true
+        }
+    }
     LaunchedEffect(tool) { if (tool == null) quick = null }
     // Tapping a notification lands on the part of the app it is about.
     LaunchedEffect(launchTarget) {
@@ -151,7 +197,6 @@ fun CarManagerRoot(
         }
         onLaunchHandled()
     }
-    var showExitDialog by remember { mutableStateOf(false) }
     val attention by remember(repository) { repository.attentionFeed() }
         .collectAsState(initial = emptyList<com.khodroyar.app.core.analytics.AttentionItem>())
     val openTarget: (String) -> Unit = { target ->
@@ -185,6 +230,11 @@ fun CarManagerRoot(
     LaunchedEffect(settings.autoServiceEnabled) { AutoServiceScheduler.sync(context) }
     // Nightly automatic backup: its own switch, its own schedule.
     LaunchedEffect(settings.autoBackupEnabled) { AutoBackupScheduler.sync(context) }
+    // 6.8.0: one encrypted safety copy of the data on the first launch after an update.
+    val preUpgradeDone = tr("پیش از استفاده از نسخهٔ جدید، یک پشتیبان رمزنگاری‌شده از اطلاعات گرفته شد", "A backup of your data was taken before this update")
+    LaunchedEffect(Unit) {
+        if (com.khodroyar.app.data.backup.AutoBackup.beforeFirstLaunchOfVersion(context)) toast.show(preUpgradeDone)
+    }
 
     /*
      * ROOT CAUSE OF "no notifications": POST_NOTIFICATIONS was only ever requested from
@@ -266,8 +316,10 @@ fun CarManagerRoot(
                         // Tools and Settings live under the tools hub, so the hub tab stays lit while they are open.
                         selected = if (tool != null || destination == AppDestination.SETTINGS) AppDestination.TOOLS else destination,
                         onSelect = { picked ->
+                            // A bottom tab is top-level navigation: the back stack starts over (back → Home).
+                            navStack.reset(routeChanges = routeKey != shellRouteKey(null, null, false, picked))
                             agentReturn = false
-                            if (picked == AppDestination.CALENDAR && destination != AppDestination.CALENDAR) historyCalendar = false
+                            if (picked == AppDestination.CALENDAR && destination != AppDestination.CALENDAR) historyCalendar = settings.historyDefaultCalendar
                             destination = picked
                             companyReportOpen = false
                             tool = null
@@ -318,7 +370,16 @@ fun CarManagerRoot(
                             title = title, subtitle = if (destination == AppDestination.REPORTS && reportSubtitle.isNotBlank()) reportSubtitle else tabSubtitle(destination), avatar = avatar, privacyMode = settings.privacyMode,
                             onAvatar = goSettings,
                             trailing = if (destination == AppDestination.CALENDAR) {
-                                { HistoryViewToggle(historyCalendar, { historyCalendar = it }) }
+                                { HistoryViewToggle(historyCalendar, { historyCalendar = it },
+                                    pinnedCalendar = settings.historyDefaultCalendar,
+                                    onPin = { calendar ->
+                                        // Holding the pinned view (or the list) un-pins; holding the calendar pins it.
+                                        val pin = calendar && !settings.historyDefaultCalendar
+                                        repository.updateSettings { it.copy(historyDefaultCalendar = pin) }
+                                        historyCalendar = calendar
+                                        toast.show(if (pin) "نمای تقویم پیش‌فرض تاریخچه شد؛ تا غیرفعال‌کردن با همین نما باز می‌شود"
+                                            else "پیش‌فرض تقویم غیرفعال شد؛ تاریخچه با فهرست باز می‌شود")
+                                    }) }
                             } else null,
                         ) {
                             if (destination == AppDestination.CALENDAR && !historyCalendar) {
@@ -349,16 +410,8 @@ fun CarManagerRoot(
                                 else if (tool != null && overlay == null) toolHeader.subtitle else "",
                             privacyMode = settings.privacyMode,
                             onBack = {
-                                when {
-                                    keyboardVisible -> { focus.clearFocus(force = true); keyboard?.hide() }
-                                    overlay is Overlay.FastEntry -> (context as? androidx.activity.ComponentActivity)?.onBackPressedDispatcher?.onBackPressed()
-                                    agentReturn -> { overlay = null; tool = ToolDestination.AI_ASSISTANT; agentReturn = false }
-                                    overlay != null -> overlay = null
-                                    tool != null -> tool = null
-                                    companyReportOpen -> companyReportOpen = false
-                                    settingsPage != null -> settingsPage = null
-                                    else -> destination = AppDestination.TOOLS
-                                }
+                                if (overlay is Overlay.FastEntry && !keyboardVisible) (context as? androidx.activity.ComponentActivity)?.onBackPressedDispatcher?.onBackPressed()
+                                else goBack(fromHeader = true)
                             },
                         ) {
                             if (overlay is Overlay.NotificationCenter) IconButton(onClick = goSettings) {
@@ -368,47 +421,55 @@ fun CarManagerRoot(
                         }
                     }
                     AnimatedContent(
-                        targetState = (overlay ?: tool ?: if (companyReportOpen && destination == AppDestination.REPORTS) CompanyReportRoute else destination) as Any,
+                        targetState = ShellScreen((overlay ?: tool ?: if (companyReportOpen && destination == AppDestination.REPORTS) CompanyReportRoute else destination) as Any, stateKey),
                         transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
                         label = "screen",
                         modifier = Modifier.fillMaxSize(),
-                    ) { target ->
+                    ) { screen ->
+                        val target = screen.target
+                        // 6.8.0: each visit keeps its own saved UI state; returning with «back» restores it.
+                        screenStates.SaveableStateProvider(screen.stateKey) {
                         when (target) {
                             /* ------------------------------------------- overlays */
                             is Overlay.FastEntry -> key(target.kind, target.maintenanceType, target.editing?.revision) {
                                 QuickEntryScreen(repository, initialKind = target.kind,
                                     initialMaintenanceType = target.maintenanceType, editing = target.editing,
                                     onFullService = { date -> overlay = Overlay.NewServiceOn(date) },
-                                    onDone = { overlay = null })
+                                    onDone = { closeScreen { overlay = null } })
                             }
                             is Overlay.EditService -> ServiceEntryScreen(
                                 repository = repository,
                                 initialDate = target.service.date,
                                 editing = target.service,
-                                onDone = { overlay = null },
-                                onClose = { overlay = null },
+                                onDone = { closeScreen { overlay = null } },
+                                onClose = { closeScreen { overlay = null } },
                             )
                             is Overlay.NewServiceOn -> ServiceEntryScreen(
                                 repository = repository,
                                 initialDate = target.date,
                                 editing = null,
-                                onDone = { overlay = null },
-                                onClose = { overlay = null },
+                                onDone = { closeScreen { overlay = null } },
+                                onClose = { closeScreen { overlay = null } },
                             )
                             is Overlay.NewServiceLike -> ServiceEntryScreen(
                                 repository = repository,
                                 initialDate = Jalali.todayString(),
                                 editing = null,
-                                onDone = { overlay = null },
-                                onClose = { overlay = null },
+                                onDone = { closeScreen { overlay = null } },
+                                onClose = { closeScreen { overlay = null } },
                                 template = target.template,
                             )
                             is Overlay.PersonnelDetail -> PersonnelDetailScreen(
                                 repository = repository,
                                 personnelId = target.person.id,
                                 startEditing = target.edit,
-                                onBack = { overlay = null },
+                                onBack = { closeScreen { overlay = null } },
                                 onEditService = { service -> overlay = Overlay.EditService(service) },
+                            )
+                            is Overlay.Odometer -> OdometerScreen(
+                                repository = repository,
+                                onOpenMaintenance = { overlay = null; tool = ToolDestination.MAINTENANCE },
+                                onDone = { closeScreen { overlay = null } },
                             )
                             is Overlay.NotificationCenter -> NotificationCenterScreen(
                                 items = attention,
@@ -419,7 +480,7 @@ fun CarManagerRoot(
                                 onEditService = { overlay = Overlay.EditService(it) },
                                 onOpenTool = { t -> overlay = null; quick = null; tool = t },
                                 onOpenPerson = { person -> overlay = Overlay.PersonnelDetail(person) },
-                                onClose = { overlay = null },
+                                onClose = { closeScreen { overlay = null } },
                             )
 
                             /* ---------------------------------------------- tools */
@@ -427,23 +488,23 @@ fun CarManagerRoot(
                             ToolDestination.FUEL -> FuelScreen(
                                 repository,
                                 quickDate = quick?.takeIf { it.tool == ToolDestination.FUEL }?.date,
-                                onQuickDone = { quick = null; tool = null },
+                                onQuickDone = { closeScreen { quick = null; tool = null } },
                             )
                             ToolDestination.FINANCE -> key(quick) { FinanceScreen(
                                 repository,
                                 quickDate = quick?.takeIf { it.tool == ToolDestination.FINANCE && it.action.isEmpty() }?.date,
-                                onQuickDone = { quick = null; tool = null },
+                                onQuickDone = { closeScreen { quick = null; tool = null } },
                                 quickAction = quick?.takeIf { it.tool == ToolDestination.FINANCE }?.action?.ifEmpty { null },
                             ) }
                             ToolDestination.MAINTENANCE -> MaintenanceScreen(
                                 repository,
                                 quickDate = quick?.takeIf { it.tool == ToolDestination.MAINTENANCE }?.date,
-                                onQuickDone = { quick = null; tool = null },
+                                onQuickDone = { closeScreen { quick = null; tool = null } },
                             )
                             ToolDestination.RATES -> RatesScreen(repository)
                             ToolDestination.INSURANCE -> key(quick) { InsuranceScreen(repository, openForm = quick?.tool == ToolDestination.INSURANCE) }
                             ToolDestination.TRAFFIC -> TrafficAssistantScreen(repository)
-                            ToolDestination.AI_ASSISTANT -> AiAssistantScreen(initialSheet = assistantSheet, onBack = { agentReturn = false; tool = null }, onNavigate = { section ->
+                            ToolDestination.AI_ASSISTANT -> AiAssistantScreen(initialSheet = assistantSheet, onBack = { agentReturn = false; closeScreen { tool = null } }, onNavigate = { section ->
                                 overlay = null
                                 quick = null
                                 agentReturn = true
@@ -483,6 +544,7 @@ fun CarManagerRoot(
                                 onUndoQuick = { pendingUndo = recentEntry },
                                 onRecordMaintenance = { type -> overlay = Overlay.FastEntry(QuickKind.MAINTENANCE, type.wire) },
                                 onOpenMaintenance = { tool = ToolDestination.MAINTENANCE },
+                                onOpenOdometer = { overlay = Overlay.Odometer },
                                 onOpenAssistant = { agentReturn = false; tool = ToolDestination.AI_ASSISTANT },
                                 onOpenFuel = { tool = ToolDestination.FUEL },
                                 attention = attention,
@@ -494,7 +556,7 @@ fun CarManagerRoot(
                                 focusQuick = false,
                                 onQuickFocused = {},
                             )
-                            AppDestination.SERVICES -> ServicesScreen(repository, onClose = { destination = AppDestination.HOME })
+                            AppDestination.SERVICES -> ServicesScreen(repository, onClose = { closeScreen { destination = AppDestination.HOME } })
                             AppDestination.TOOLS -> ToolsHubScreen(
                                 activeTool = tool,
                                 attentionCount = attention.size,
@@ -544,6 +606,7 @@ fun CarManagerRoot(
                                 onUndoQuick = { pendingUndo = recentEntry },
                                 onRecordMaintenance = { type -> overlay = Overlay.FastEntry(QuickKind.MAINTENANCE, type.wire) },
                                 onOpenMaintenance = { tool = ToolDestination.MAINTENANCE },
+                                onOpenOdometer = { overlay = Overlay.Odometer },
                                 onOpenAssistant = { agentReturn = false; tool = ToolDestination.AI_ASSISTANT },
                                 onOpenFuel = { tool = ToolDestination.FUEL },
                                 attention = attention,
@@ -556,6 +619,7 @@ fun CarManagerRoot(
                                 onQuickFocused = {},
                             )
                         }
+                        }
                     }
                 }
             }
@@ -566,20 +630,7 @@ fun CarManagerRoot(
          * nothing is open and we are already on the home tab.
          */
         if (repeatLastOpen) RepeatLastServiceDialog(repository, onDismiss = { repeatLastOpen = false })
-        BackHandler(enabled = overlay !is Overlay.FastEntry) {
-            when {
-                keyboardVisible -> { focus.clearFocus(force = true); keyboard?.hide() }
-                agentReturn -> { overlay = null; tool = ToolDestination.AI_ASSISTANT; agentReturn = false }
-                overlay != null -> overlay = null
-                tool != null -> tool = null
-                companyReportOpen -> companyReportOpen = false
-                destination == AppDestination.SETTINGS && settingsPage != null -> settingsPage = null
-                destination == AppDestination.SETTINGS -> destination = AppDestination.TOOLS
-                destination == AppDestination.REPORTS && reportState.detail != null -> reportState.detail = null
-                destination != AppDestination.HOME -> destination = AppDestination.HOME
-                else -> showExitDialog = true
-            }
-        }
+        BackHandler(enabled = overlay !is Overlay.FastEntry) { goBack(fromHeader = false) }
 
         pendingUndo?.let { receipt ->
             val undoError = tr("ثبت یا کیلومتر بعداً تغییر کرده؛ برای ایمنی چیزی برگردانده نشد. از فهرست اصلی ویرایش کن.", "Entry or mileage changed; nothing was undone. Edit it from the ledger.")
@@ -601,7 +652,7 @@ fun CarManagerRoot(
                 dismissButton = { TextButton(enabled = !undoBusy, onClick = { pendingUndo = null }) { Text(tr("انصراف", "Cancel")) } })
         }
 
-        if (showExitDialog) {
+        if (exitRequested) {
             ConfirmDialog(
                 title = "خروج از برنامه",
                 message = "آیا مطمئن هستید که می‌خواهید از برنامه خارج شوید؟",
@@ -609,10 +660,10 @@ fun CarManagerRoot(
                 dismissLabel = "انصراف",
                 destructive = true,
                 onConfirm = {
-                    showExitDialog = false
+                    exitRequested = false
                     (context as? Activity)?.finish()
                 },
-                onDismiss = { showExitDialog = false },
+                onDismiss = { exitRequested = false },
             )
         }
     }
@@ -650,6 +701,43 @@ sealed interface Overlay {
     data object NotificationCenter : Overlay {
         override val title: String get() = "مرکز اعلان‌ها"
     }
+
+    /** 6.8.0: the Home km chip's page — the current odometer, editable; used everywhere in the app. */
+    data object Odometer : Overlay {
+        override val title: String get() = "کیلومترشمار"
+    }
+}
+
+/** 6.8.0: one shell screen as the back stack remembers it (everything needed to show it again). */
+private data class NavSnap(
+    val destination: AppDestination,
+    val tool: ToolDestination?,
+    val overlay: Overlay?,
+    val companyReport: Boolean,
+    val quick: QuickEntry?,
+    val historyCalendar: Boolean,
+    val settingsPage: String?,
+    val agentReturn: Boolean,
+)
+
+/** The AnimatedContent target: the screen plus the key of its saved UI state. */
+private data class ShellScreen(val target: Any, val stateKey: String)
+
+/** A stable string per screen (record screens include the record id), used by the back stack. */
+private fun shellRouteKey(overlay: Overlay?, tool: ToolDestination?, companyReport: Boolean, destination: AppDestination): String = when {
+    overlay != null -> when (overlay) {
+        is Overlay.FastEntry -> "fast:${overlay.kind.name}:${overlay.maintenanceType.orEmpty()}:${overlay.editing?.revision ?: ""}"
+        is Overlay.EditService -> "edit:${overlay.service.id}"
+        is Overlay.NewServiceOn -> "new:${overlay.date}"
+        is Overlay.NewServiceLike -> "like:${overlay.template.id}"
+        is Overlay.PersonnelDetail -> "person:${overlay.person.id}:${overlay.edit}"
+        Overlay.Search -> "search"
+        Overlay.NotificationCenter -> "notifications"
+        Overlay.Odometer -> "odometer"
+    }
+    tool != null -> "tool:${tool.name}"
+    companyReport && destination == AppDestination.REPORTS -> "company-report"
+    else -> "tab:${destination.name}"
 }
 
 

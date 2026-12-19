@@ -21,6 +21,8 @@ class LocalDialogueEngine(
     private val zone: () -> String = { ZoneId.systemDefault().id },
     private val rules: () -> List<AutomationRule> = { emptyList() },
     private val legacy: LocalIntentParser = LocalIntentParser(),
+    /** 6.8.0: the fuel type pinned in the app ("" = none → سهمیه‌ای); an explicit «آزاد»/«نیمه» still wins. */
+    private val defaultFuelType: () -> String = { "" },
 ) {
     private enum class Kind { EXPENSE, FUEL, MAINTENANCE, REMINDER, SERVICE, TRAFFIC, EDIT_RULE }
     private data class Draft(
@@ -143,7 +145,8 @@ class LocalDialogueEngine(
         val existingDraft = draft
         if (draft == null) {
             val kind = detectKind(t) ?: return legacy.parse(t)
-            draft = Draft(kind, date = today(), recurring = isRecurring(t))
+            draft = Draft(kind, date = today(), recurring = isRecurring(t),
+                fuelType = defaultFuelType().takeIf { it in setOf("gov", "semi", "free") } ?: "gov")
         }
         val d = requireNotNull(draft)
         val incoming = detectKind(t)
@@ -153,6 +156,17 @@ class LocalDialogueEngine(
         val before = d.copy()
         update(d, t)?.let { return it }
         if (existingDraft != null && before == d && incoming == null && !has(t, "فردا", "امروز", "دیروز", "روزهای کاری", "هر روز", "ساعت", "الگو", "ذخیره کردم", "تومان", "لیتر")) {
+            // 6.8.0: stay in the conversation instead of dead-ending it. A short free answer to the title question
+            // becomes the title; anything else re-asks exactly what is still missing (or shows the summary again).
+            // A finished draft (summary already shown) is never changed or re-sent by unrelated text.
+            if (d.kind == Kind.EXPENSE && d.title.isBlank() && t.length <= 40 && !isQuestion(t)) {
+                val title = titleFrom(t)
+                if (title.isNotBlank()) { d.title = title; return ready(d) }
+            }
+            val waitingFor = waiting
+            val next = ready(d)
+            if (next is LocalIntent.Reply && waitingFor != "review") return LocalIntent.Reply("این را به درخواست فعلی ربط ندادم؛ چیزی تغییر نکرد.\n${next.text}")
+            waiting = waitingFor
             return reply("این پاسخ را به درخواست فعلی ربط ندادم. جواب سؤال آخر را کوتاه بگو، یا برای شروع کار دیگری «لغو» بنویس؛ چیزی تغییر نکرد.", context.suggestions)
         }
         return ready(d)
@@ -225,6 +239,7 @@ class LocalDialogueEngine(
             }
             if (has(t, "آزاد", "ازاد")) d.fuelType = "free"
             if (has(t, "نیمه")) d.fuelType = "semi"
+            if (has(t, "سهمیه", "دولتی")) d.fuelType = "gov"
         }
         if (d.kind == Kind.SERVICE) {
             val types = listOf("night" to listOf("شب", "شبانه"), "holiday" to listOf("تعطیل"), "request" to listOf("درخواستی"),
@@ -432,6 +447,7 @@ class LocalDialogueEngine(
     private fun isResume(t: String) = !isPause(t) && has(t, "فعال کن", "دوباره فعال", "ادامه بده")
     private fun isRuleEdit(t: String) = has(t, "مبلغش", "مبلغ قانون", "تغییر مبلغ", "مبلغ هزینه") && !has(t, "ثبت کن")
     private fun has(t: String, vararg values: String) = values.any { t.contains(it) }
+    private fun isQuestion(t: String) = has(t, "چی", "چه", "چطور", "چرا", "کجا", "کی ", "چند", "?", "؟")
 
     companion object {
         val STARTERS = listOf("روزای کاری هزینه قهوه‌مو ثبت کن", "هر روز برام سرویس ثبت کن", "ترافیک الان چطوره", "کارهای خودکارم")
@@ -454,7 +470,12 @@ class LocalDialogueEngine(
             ("رفت‌وآمد" to "transport") to listOf("کرایه", "تاکسی", "مترو", "اتوبوس"),
             ("قبض و اینترنت" to "bills") to listOf("قبض", "اینترنت", "تلفن"),
             ("درمان" to "health") to listOf("دارو", "درمان", "پزشک"),
-            ("سیگار" to "cigarette") to listOf("سیگار"),
+            // 6.8.0: tobacco in all its everyday words goes to «دخانیات».
+            ("دخانیات" to "cigarette") to listOf("سیگار", "دخانیات", "تنباکو", "توتون", "قلیان", "قلیون", "ویپ", "پاکت سیگار"),
+            ("لباس" to "clothing") to listOf("لباس", "پوشاک", "کفش", "شلوار", "پیراهن"),
+            ("خانه و لوازم" to "home") to listOf("لوازم خانه", "وسایل خانه", "لوازم منزل", "اجاره"),
+            ("تفریح" to "entertainment") to listOf("تفریح", "سینما", "بازی", "کنسرت"),
+            ("آموزش" to "education") to listOf("کتاب", "شهریه", "کلاس", "دوره آموزشی"),
             ("پارکینگ" to "other") to listOf("پارکینگ"),
         )
         private val maintenanceTypes = listOf("oil-change" to listOf("روغن"), "timing-belt" to listOf("تسمه"),

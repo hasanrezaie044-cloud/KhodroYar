@@ -78,7 +78,7 @@ fun SearchScreen(
             }
             val loanTitles = loans.associate { it.id to it.title.ifBlank { "وام" } }
             loans.forEach { l ->
-                if (hit("وام", l.title, l.date, l.totalAmount, l.notes)) add(SearchHit.Loan(l))
+                if (hit("وام", l.title, l.date, l.totalAmount, com.khodroyar.app.core.finance.LoanPlans.userNotes(l.notes))) add(SearchHit.Loan(l))
             }
             installments.forEach { i ->
                 val title = loanTitles[i.loanId] ?: return@forEach // an orphan row has no loan to show

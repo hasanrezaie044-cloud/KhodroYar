@@ -55,7 +55,8 @@ class AssistantAgentTools(private val repo: AppRepository, private val memory: A
     private fun money(v: Double) = Analytics.formatNumber(v) + " تومان"
     private fun money(v: Long) = Analytics.formatNumber(v) + " تومان"
     private fun paid(loan: LoanEntity) = loan.paidInstallments.split(',').mapNotNull { it.trim().toIntOrNull() }
-    private fun summary(loan: LoanEntity) = LoanCalculator.summarize(loan.date, loan.totalAmount, loan.interestPercent, loan.installmentsCount, paid(loan))
+    private fun summary(loan: LoanEntity) = LoanCalculator.summarize(loan.date, loan.totalAmount, loan.interestPercent, loan.installmentsCount, paid(loan),
+        plan = com.khodroyar.app.core.finance.LoanPlans.parse(loan.notes))
     private fun income(row: PersonalIncomeEntity) = "${row.id.take(8)} · ${row.date} · ${PersonalIncomeCategory.fromWire(row.category).label} · «${row.title}» · ${money(row.amount)}"
 
     override suspend fun prepare(call: ValidatedCall): ValidatedCall = withContext(Dispatchers.IO) {

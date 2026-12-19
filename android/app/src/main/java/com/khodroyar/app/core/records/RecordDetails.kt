@@ -224,6 +224,7 @@ object RecordDetails {
         val open = rows.filter { it.paidDate.isBlank() }
         val next = open.minByOrNull { it.dueDate }
         val overdue = open.count { it.dueDate < today }
+        val plan = com.khodroyar.app.core.finance.LoanPlans.parse(e.notes)?.takeIf { !it.isLegacy }
         return RecordDetail(
             key = RecordKey(RecordKind.LOAN, e.id),
             title = e.title.ifBlank { "وام" },
@@ -236,9 +237,10 @@ object RecordDetails {
                 section("مشخصات وام",
                     date("تاریخ دریافت", e.date),
                     money("اصل وام", e.totalAmount, showZero = true),
-                    DetailField("سود", DetailValue.Number(e.interestPercent, "درصد")),
+                    text("نوع بازپرداخت", plan?.let { com.khodroyar.app.core.finance.LoanPlans.describe(it) }),
+                    DetailField(if (plan?.kind?.feeBased == true) "کارمزد سالانه" else "سود", DetailValue.Number(e.interestPercent, "درصد")),
                     DetailField("تعداد اقساط", DetailValue.Number(e.installmentsCount.toDouble(), "قسط")),
-                    money("قسط ماهانه (ثابت)", e.monthlyInstallment)),
+                    money("قسط ماهانه (ثابت)", if (plan == null) e.monthlyInstallment else 0.0)),
                 section("وضعیت پرداخت",
                     money("مبلغ کل با سود", rows.sumOf { it.amount }.toDouble(), showZero = true),
                     money("پرداخت‌شده", paid.sumOf { it.amount }.toDouble(), showZero = true),
@@ -246,7 +248,7 @@ object RecordDetails {
                     DetailField("اقساط پرداخت‌شده", DetailValue.Text("${paid.size} از ${rows.size}")),
                     next?.let { DetailField("قسط بعدی", DetailValue.Text("${it.dueDate} · قسط ${it.number}")) }),
             ),
-            notes = e.notes,
+            notes = com.khodroyar.app.core.finance.LoanPlans.userNotes(e.notes),
             deleteTitle = "حذف وام",
             deleteMessage = "وام «${e.title.ifBlank { "وام" }}» همراه جدول ${rows.size} قسط و پیوست‌هایش حذف شود؟ این کار برگشت‌پذیر نیست.",
         )

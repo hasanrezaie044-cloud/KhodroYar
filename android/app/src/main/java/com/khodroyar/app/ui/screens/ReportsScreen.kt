@@ -69,6 +69,8 @@ import com.khodroyar.app.ui.theme.appAccents
 import com.khodroyar.app.ui.theme.heroBrush
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import com.khodroyar.app.core.records.RecordKey
+import com.khodroyar.app.core.records.RecordKind
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
@@ -167,6 +169,12 @@ fun ReportsScreen(
     val expense = remember(data, range, state.expenseFilter, loans, installments, tollRate) {
         ReportBuilder.expenses(data.purchases, data.fuels, data.maintenance, loans, installments, data.services, range, state.expenseFilter, tollRate)
     }
+    // 6.8.0 (round 16): tapping a service anywhere in Reports opens its details page (every type); editing is
+    // one step further, from the details page's «ویرایش».
+    var detailsKey by remember { mutableStateOf<RecordKey?>(null) }
+    val openDetails: (ServiceEntity) -> Unit = { detailsKey = RecordKey(RecordKind.SERVICE, it.id) }
+    // 6.8.0: the custom range lives behind the calendar segment of the range row (the old bottom section is gone).
+    var rangeDialog by remember { mutableStateOf(false) }
     val detailWire = state.detail
     val detailReport = remember(data, range, detailWire, tollRate) {
         detailWire?.let { ReportBuilder.services(data.services, range, setOf(it), tollRate) }
@@ -284,7 +292,7 @@ fun ReportsScreen(
     if (detailWire != null && detailReport != null) {
         TypeDetail(
             wire = detailWire, report = detailReport, allOptions = services.options, state = state,
-            onBack = { state.detail = null }, onOpenService = onOpenService,
+            onBack = { state.detail = null }, onOpenService = openDetails,
             onShare = { openSheet(ReportKind.SERVICES, setOf(detailWire)) },
             onPdf = { share(true) { ReportExport.build(ReportKind.SERVICES, detailReport, null, null, true, "نوع: ${ReportBuilder.typeLabel(detailWire)}") } },
             onExcel = { save(false) { ReportExport.build(ReportKind.SERVICES, detailReport, null, null, true, "نوع: ${ReportBuilder.typeLabel(detailWire)}") } },
@@ -321,8 +329,7 @@ fun ReportsScreen(
                     }
                 }
                 RangeSegment(null, selectedPreset == null && fullYear == null, Modifier.width(52.dp).testTag("report-range-custom")) {
-                    // The custom range is always the last item.
-                    scope.launch { listState.animateScrollToItem((listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)) }
+                    rangeDialog = true
                 }
             }
         }
@@ -351,7 +358,7 @@ fun ReportsScreen(
         }
 
         when (state.section) {
-            1 -> incomeItems(income, data, state, onOpenService,
+            1 -> incomeItems(income, data, state, openDetails,
                 caption = "خروجی گزارش درآمد با همین فیلترها",
                 onPdf = { share(true, sectionDoc(ReportKind.INCOME)) }, onExcel = { save(false, sectionDoc(ReportKind.INCOME)) })
             2 -> expenseItems(expense, data, state,
@@ -371,12 +378,6 @@ fun ReportsScreen(
             Box(Modifier.testTag("open-work-report")) {
                 ActionRow(title = "مقایسهٔ کارکرد شرکت", subtitle = "تاریخ و تعداد سرویس",
                     icon = Icons.Outlined.DocumentScanner, onClick = onWorkReport)
-            }
-        }
-        /* -------------------------------------------- unchanged: custom range (calendar segment) */
-        item(key = "custom-range") {
-            FormSection(tr("بازهٔ دلخواه", "Custom range"), Icons.Outlined.DateRange) {
-                DateFields(state.from, state.to, { state.from = it }, { state.to = it }, Modifier.testTag("report-date-fields"))
             }
         }
     }
@@ -407,6 +408,40 @@ fun ReportsScreen(
             onShare = { pdf, build -> sheet = null; share(pdf, build) },
         )
     }
+    if (rangeDialog) CustomRangeDialog(state.from, state.to, onDismiss = { rangeDialog = false }) { f, t ->
+        state.from = f; state.to = t; rangeDialog = false
+    }
+    detailsKey?.let { key ->
+        RecordDetailsPage(
+            repository = repository,
+            key = key,
+            onDismiss = { detailsKey = null },
+            onEdit = { k ->
+                detailsKey = null
+                scope.launch { repository.service(k.id)?.let(onOpenService) }
+            },
+        )
+    }
+}
+
+/** 6.8.0: «بازهٔ دلخواه» from the range row's calendar segment — the same two Jalali date fields as before. */
+@Composable
+private fun CustomRangeDialog(initialFrom: String, initialTo: String, onDismiss: () -> Unit, onApply: (String, String) -> Unit) {
+    var from by remember { mutableStateOf(initialFrom) }
+    var to by remember { mutableStateOf(initialTo) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Outlined.CalendarMonth, null) },
+        title = { Text(tr("بازهٔ دلخواه", "Custom range")) },
+        text = { DateFields(from, to, { from = it }, { to = it }, Modifier.testTag("report-date-fields")) },
+        confirmButton = {
+            TextButton(onClick = { if (to < from) onApply(to, from) else onApply(from, to) }, modifier = Modifier.testTag("report-range-apply")) {
+                Text(tr("اعمال", "Apply"))
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("انصراف", "Cancel")) } },
+        modifier = Modifier.testTag("report-range-dialog"),
+    )
 }
 
 /* ======================================================================== R1: services */
@@ -828,9 +863,10 @@ private fun ExportSheet(
         ReportKind.INCOME -> incomeLabel
         ReportKind.EXPENSE -> expenseLabel
         ReportKind.FULL -> listOf(typeLabel?.let { "سرویس‌ها: $it" } ?: "همهٔ انواع", incomeLabel, expenseLabel).joinToString("  |  ")
+        ReportKind.BY_DATE -> (typeLabel?.let { "نوع: $it" } ?: "همهٔ سرویس‌ها و مأموریت‌ها") + "  |  به ترتیب تاریخ"
     }
     val build: () -> ExportDocument = {
-        ReportExport.build(kind, if (kind == ReportKind.SERVICES || kind == ReportKind.FULL) services else null,
+        ReportExport.build(kind, if (kind == ReportKind.SERVICES || kind == ReportKind.FULL || kind == ReportKind.BY_DATE) services else null,
             if (kind == ReportKind.INCOME || kind == ReportKind.FULL) income else null,
             if (kind == ReportKind.EXPENSE || kind == ReportKind.FULL) expense else null, details, filterLabel)
     }
@@ -846,7 +882,7 @@ private fun ExportSheet(
             }
             SheetLabel("چه گزارشی؟")
             PillSegmented(ReportKind.entries.toList(), kind, { it.label }, { kind = it }, Modifier.testTag("report-export-kind"))
-            if (kind == ReportKind.SERVICES || kind == ReportKind.FULL) {
+            if (kind == ReportKind.SERVICES || kind == ReportKind.FULL || kind == ReportKind.BY_DATE) {
                 SheetLabel("نوع سرویس (چندتایی)")
                 FlowRow(Modifier.testTag("report-export-types"), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     FilterChip(selected = types == null, onClick = { types = null }, label = { Text("همه") },
@@ -897,6 +933,7 @@ private fun ExportSheet(
                 ReportKind.INCOME -> "شامل ${money(income.lines.size)} رکورد درآمد، ${money(income.total)} تومان"
                 ReportKind.EXPENSE -> "شامل ${money(expense.lines.size)} رکورد هزینه، ${money(expense.total)} تومان"
                 ReportKind.FULL -> "شامل ${money(services.total.count)} سرویس، درآمد ${money(income.total)} و هزینه ${money(expense.total)} تومان (جدا از هم)"
+                ReportKind.BY_DATE -> "شامل ${money(services.total.count)} سرویس در ${money(services.groups.flatMap { it.lines }.map { it.service.date }.distinct().size)} روز، روزبه‌روز و همهٔ انواع پشت سر هم؛ ${money(services.total.income)} تومان"
             }
             InfoNote(summary, Icons.Outlined.Verified, Modifier.testTag("report-export-summary"))
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -70,6 +70,26 @@ object AutoBackup {
         true
     }
 
+    /**
+     * 6.8.0: on the first launch after an app update, take one encrypted backup of the data as it was
+     * before anything in the new version could change it (it appears as today's automatic copy in
+     * Settings → Backup). Runs once per versionCode, whether or not the daily backup is switched on;
+     * a fresh install has nothing to protect and is only marked.
+     */
+    suspend fun beforeFirstLaunchOfVersion(context: Context): Boolean = withContext(Dispatchers.IO) {
+        val store = SettingsStore.get(context)
+        val version = BuildConfig.VERSION_CODE
+        if (store.preUpgradeBackupVersion >= version) return@withContext false
+        val updated = runCatching {
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            info.lastUpdateTime > info.firstInstallTime
+        }.getOrDefault(false)
+        val ok = !updated || runCatching { run(context, force = true) }.getOrDefault(false)
+        // A failed attempt (e.g. no device key yet) is retried on the next launch.
+        if (ok) store.markPreUpgradeBackup(version)
+        updated && ok
+    }
+
     fun list(context: Context): List<Entry> =
         directory(context).listFiles { f -> f.isFile && f.name.startsWith(PREFIX) && f.name.endsWith("." + EncryptedBackups.EXTENSION) }
             .orEmpty()

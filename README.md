@@ -1,10 +1,20 @@
 # مدیریت خودرو — Native Android
 
-## Current source: 6.7.0 (versionCode 670), targetSdk/compileSdk 36, minSdk 24, Room 10
+## Current source: 6.8.0 (versionCode 680), targetSdk/compileSdk 36, minSdk 24, Room 10
 
 Same `com.khodroyar.app` package and original signing identity; JDK 25, AGP 9.2, Kotlin 2.3.
 Only a signed Release APK is produced (no Debug APK, no AAB) and CI enforces an APK size budget.
 
+- **6.8.0**: Home km chip always shown and opens a full odometer page; a real back stack (back
+  returns to the previous screen with its state); a 5-second hold pins the default fuel type and the
+  default history view (calendar/list) everywhere, including the assistant, until unpinned; the
+  request number accepts any character; reports: custom range as a dialog from the range row, a new
+  «به ترتیب تاریخ» export (services and missions per day with a daily subtotal) and records open their
+  details page first; assistant: more expense categories (tobacco → cigarette, home, fun, education,
+  clothing) and on-topic follow-ups update the current draft; loans: presets (qard-al-hasaneh,
+  murabaha, marriage, childbearing) and bank-style custom schedules (first due date and amount,
+  monthly amount, a larger amount every N-th instalment); an encrypted backup is taken automatically
+  before the first launch of an updated version.
 - **6.7.0**: «روش ثبت» on the service page — the existing step-by-step wizard (still the default)
   and one-page form plus seven new methods: compact form, my templates (incl. «مثل آخرین سرویس»),
   live start/end with a silent ongoing notification, big in-app keypad, sentence form, several

@@ -143,6 +143,8 @@ fun R11ChoiceTile(
     selected: Boolean,
     modifier: Modifier = Modifier,
     sub: String? = null,
+    /** 6.8.0: pinned as the permanent default (5-second hold) — shows the «پیش‌فرض» badge. */
+    pinned: Boolean = false,
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -159,6 +161,7 @@ fun R11ChoiceTile(
                 if (sub != null) Text(sub, style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant, maxLines = 1)
             }
             if (selected) Box(Modifier.align(Alignment.TopEnd).padding(6.dp)) { R11CheckBadge(20.dp) }
+            if (pinned) PinnedBadge(Modifier.align(Alignment.TopStart).padding(5.dp), compact = true)
         }
     }
 }

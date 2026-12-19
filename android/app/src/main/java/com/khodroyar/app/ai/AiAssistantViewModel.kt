@@ -54,7 +54,9 @@ class AiAssistantViewModel @JvmOverloads constructor(
     private val taskStore = AssistantAgentTools.tasksFor(app)
     private val agent = PersianToolAgent(managedModels, tools, { settingsStore.load().effectiveUsage() }, { memory.count() },
         taskStore, { conversationId })
-    private val local = LocalAssistant(tools, dialogue = LocalDialogueEngine(rules = { automationStore.rules.value }))
+    private val local = LocalAssistant(tools, dialogue = LocalDialogueEngine(rules = { automationStore.rules.value },
+        // 6.8.0: a fuel type pinned on the fuel form (hold 5 s) is the assistant's default too.
+        defaultFuelType = { com.khodroyar.app.data.prefs.SettingsStore.get(app).current.defaultFuelType }))
 
     var localContext by mutableStateOf(LocalDialogueContext())
         private set

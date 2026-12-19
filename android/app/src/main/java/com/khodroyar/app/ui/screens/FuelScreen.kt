@@ -268,7 +268,12 @@ private fun FuelForm(repository: AppRepository, initialDate: String?, existing: 
     val ratesByYear by repository.ratesByYear.collectAsState(initial = RatesByYear.empty())
 
     var date by remember { mutableStateOf(existing?.date ?: initialDate ?: Jalali.todayString()) }
-    var fuelType by remember { mutableStateOf(existing?.let { FuelType.fromWire(it.type) } ?: FuelType.GOV) }
+    // 6.8.0: a pinned fuel type (5-second hold on its tile) is the starting type of every new entry.
+    val settings by repository.settings.collectAsState(initial = repository.settingsNow)
+    val pinnedFuel = settings.defaultFuelType.takeIf { it.isNotBlank() }?.let(FuelType::fromWire)
+    var fuelType by remember { mutableStateOf(existing?.let { FuelType.fromWire(it.type) } ?: pinnedFuel ?: FuelType.GOV) }
+    var fuelTouched by remember { mutableStateOf(existing != null) }
+    LaunchedEffect(pinnedFuel) { if (!fuelTouched && pinnedFuel != null) fuelType = pinnedFuel }
     var carType by remember { mutableStateOf(existing?.let { CarType.fromWire(it.carType) } ?: CarType.SOREN) }
     var litersText by remember { mutableStateOf(existing?.liters?.let { it.trimNumber().digitsOnly() } ?: "") }
     var kmText by remember { mutableStateOf(existing?.km?.takeIf { it > 0 }?.trimNumber()?.digitsOnly().orEmpty()) }
@@ -318,12 +323,15 @@ private fun FuelForm(repository: AppRepository, initialDate: String?, existing: 
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             R11CarSegment(carType, { carType = it }, tagPrefix = "fuel-car")
-            R11SectionLabel("نوع سوخت", icon = Icons.Outlined.LocalGasStation, hint = "نرخ $year")
+            R11SectionLabel("نوع سوخت", icon = Icons.Outlined.LocalGasStation,
+                hint = if (pinnedFuel != null) "پیش‌فرض: ${pinnedFuel.label} · نرخ $year" else "نرخ $year · ۵ ثانیه نگه دارید = پیش‌فرض")
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FuelType.entries.forEach { t ->
                     val tone = when (t) { FuelType.GOV -> Tone.PRIMARY; FuelType.SEMI -> Tone.WARNING; FuelType.FREE -> Tone.ERROR }
                     R11ChoiceTile(t.label, Icons.Outlined.LocalGasStation, tone, t == fuelType,
-                        Modifier.weight(1f).fillMaxHeight().testTag("fuel-type-${t.wire}"), sub = "${money(rates.fuelPriceFor(t))} / لیتر") { fuelType = t }
+                        Modifier.weight(1f).fillMaxHeight().holdToPin { scope.launch { toast.show(toggleDefaultFuel(repository, t)) } }
+                            .testTag("fuel-type-${t.wire}"),
+                        sub = "${money(rates.fuelPriceFor(t))} / لیتر", pinned = pinnedFuel == t) { fuelType = t; fuelTouched = true }
                 }
             }
             R11SectionLabel("مقدار", icon = Icons.Outlined.WaterDrop)
@@ -380,4 +388,14 @@ private fun FuelForm(repository: AppRepository, initialDate: String?, existing: 
             saveTag = "fuel-save", cancelTag = "fuel-cancel",
         )
     }
+}
+
+/**
+ * 6.8.0: a 5-second hold pins [type] as the permanent default fuel (or unpins it when it already is).
+ * Persisted in settings, so it survives restarts and is included in backups. Returns the toast text.
+ */
+internal suspend fun toggleDefaultFuel(repository: AppRepository, type: FuelType): String {
+    val unpin = repository.settingsNow.defaultFuelType == type.wire
+    repository.updateSettings { it.copy(defaultFuelType = if (unpin) "" else type.wire) }
+    return if (unpin) "پیش‌فرض سوخت ${type.label} غیرفعال شد" else "${type.label} سوخت پیش‌فرض شد؛ تا غیرفعال‌کردن برای همهٔ ثبت‌ها استفاده می‌شود"
 }

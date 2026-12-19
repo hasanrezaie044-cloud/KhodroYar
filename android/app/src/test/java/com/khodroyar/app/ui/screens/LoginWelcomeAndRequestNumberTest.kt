@@ -39,15 +39,21 @@ class LoginWelcomeAndRequestNumberTest {
     @Test fun requestNumberKeepsDigitsLettersAndSeparators() {
         assertEquals("1405", "۱۴۰۵".requestNumberChars())
         assertEquals("1405", "١٤٠٥".requestNumberChars())
-        assertEquals("1405ب/A7", "1405ب/A 7".requestNumberChars())
+        assertEquals("1405ب/A 7", "1405ب/A 7".requestNumberChars())
         assertEquals("AB-12", "AB-12".requestNumberChars())
-        assertEquals("12", "1.2,".requestNumberChars())
+        assertEquals("1.2,", "1.2,".requestNumberChars())
         // 6.0.0: no length cap any more — long real-world request numbers are kept whole.
         assertEquals("1234567890123456", "1234567890123456".requestNumberChars())
         assertEquals("14050911-004573-ب", "۱۴۰۵۰۹۱۱-۰۰۴۵۷۳-ب".requestNumberChars())
         assertEquals(40, "1".repeat(40).requestNumberChars().length)
         assertEquals("ab", "abc".requestNumberChars(2))
         assertEquals("", "".requestNumberChars())
+        // 6.8.0: spaces and special characters are accepted; only control characters are cleaned.
+        assertEquals("REQ *12 ﷼ & ; @ (7)", "REQ *12 ﷼ & ; @ (7)".requestNumberChars())
+        assertEquals("#45+6 %=!؟«»", "#45+6 %=!؟«»".requestNumberChars())
+        assertEquals("12 34", "12\n34".requestNumberChars())
+        assertEquals("1234", "12\u000734".requestNumberChars())
+        assertEquals("  1 ", "  ۱ ".requestNumberChars())
     }
 
     @Test fun existingDigitOnlyRequestNumbersEditUnchanged() {

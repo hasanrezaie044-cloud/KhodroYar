@@ -60,6 +60,8 @@ fun DashboardScreen(
     onUndoQuick: () -> Unit = {},
     onRecordMaintenance: (MaintenanceType) -> Unit = {},
     onOpenMaintenance: () -> Unit = {},
+    /** 6.8.0: the top-left km chip opens the current-odometer page. */
+    onOpenOdometer: () -> Unit = onOpenMaintenance,
     onOpenFuel: () -> Unit = {},
     attention: List<AttentionItem> = emptyList(),
     onOpenAttention: (AttentionItem) -> Unit = {},
@@ -114,7 +116,7 @@ fun DashboardScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "home-chips") {
-                VehicleChips(settings, onEditVehicle = { vehicleDialog = true }, onOdometer = onOpenMaintenance)
+                VehicleChips(settings, onEditVehicle = { vehicleDialog = true }, onOdometer = onOpenOdometer)
             }
             item(key = "home-hero") {
                 MonthHero(
@@ -214,10 +216,15 @@ private fun VehicleChips(settings: AppSettings, onEditVehicle: () -> Unit, onOdo
         if (plate != null) InfoChip(onClick = onEditVehicle, contentDescription = tr("پلاک ${settings.vehiclePlate}", "Plate ${settings.vehiclePlate}")) {
             IranPlate(plate[0], plate[1], plate[2], plate[3])
         }
-        if (settings.vehicleCurrentKm > 0) InfoChip(onClick = onOdometer,
-            contentDescription = tr("کیلومترشمار ${money(settings.vehicleCurrentKm)} کیلومتر", "Odometer ${money(settings.vehicleCurrentKm)} km")) {
-            Icon(Icons.Outlined.Speed, null, Modifier.size(18.dp))
-            Text(money(settings.vehicleCurrentKm) + " " + tr("کم", "km"), style = MaterialTheme.typography.labelLarge, maxLines = 1)
+        // 6.8.0: always shown (also before the first reading) and opens the current-odometer page.
+        Box(Modifier.testTag("home-odometer-chip")) {
+            InfoChip(onClick = onOdometer,
+                contentDescription = if (settings.vehicleCurrentKm > 0) tr("کیلومترشمار ${money(settings.vehicleCurrentKm)} کیلومتر؛ به‌روزرسانی", "Odometer ${money(settings.vehicleCurrentKm)} km; update")
+                    else tr("ثبت کیلومتر فعلی خودرو", "Record the current odometer")) {
+                Icon(Icons.Outlined.Speed, null, Modifier.size(18.dp))
+                Text(if (settings.vehicleCurrentKm > 0) money(settings.vehicleCurrentKm) + " " + tr("کم", "km") else tr("ثبت کیلومتر", "Set km"),
+                    style = MaterialTheme.typography.labelLarge, maxLines = 1)
+            }
         }
     }
 }

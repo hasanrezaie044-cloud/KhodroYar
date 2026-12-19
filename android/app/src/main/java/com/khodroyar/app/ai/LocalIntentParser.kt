@@ -19,6 +19,8 @@ class LocalIntentParser(private val today: () -> Jalali.Ymd = { Jalali.today() }
     companion object {
         const val HELP = LocalDialogueEngine.HELP
 
+        /** 6.8.0: every everyday word for tobacco → «دخانیات». */
+        private val TOBACCO = arrayOf("سیگار", "دخانیات", "تنباکو", "توتون", "قلیان", "قلیون", "ویپ")
         private val DATE = Regex("(?<!\\d)\\d{4}[/.-]\\d{1,2}[/.-]\\d{1,2}(?!\\d)")
         private val WRITE = Regex("(?:^(?:لطفا\\s+)?ثبت\\s+(?:هزینه|تعمیر|سوخت|بنزین|تعویض|سرویس|یادآور|یاداوری|درآمد|درامد|بیمه))|(?:ثبت(?:ش|شان)?\\s*(?:کن|بکن|شود|بشه)(?![\\p{L}]))|(?:اضافه\\s*کن(?![\\p{L}]))|(?:ذخیره\\s*کن(?![\\p{L}]))|(?:\\b(?:add|record|save)\\b)")
         private val NEGATED = Regex("نکن|نشه|نشود|نمی\\s*خوا|نمیخوام|بدون ثبت|فقط مثال|فرض کن|اگر|\\b(?:don't|dont|do not)\\b")
@@ -100,12 +102,16 @@ class LocalIntentParser(private val today: () -> Jalali.Ymd = { Jalali.today() }
                 is LocalNumbers.Value.Found -> value.number
                 else -> return LocalIntent.Reply("مقدار سوخت را هم دقیق و با واحد لیتر بنویسید؛ مثلاً «ثبت سوخت ۴۰ لیتر ۱۲۰ هزار تومان».")
             }
+            // 6.8.0: an unnamed type is left out, so the executor applies the pinned default fuel (else سهمیه‌ای).
             val type = when {
                 has(text, "آزاد", "ازاد") -> "free"
                 has(text, "نیمه") -> "semi"
-                else -> "gov"
+                has(text, "سهمیه", "دولتی") -> "gov"
+                else -> null
             }
-            return LocalIntent.Tool("add_fuel", args.put("liters", liters).put("total_cost", amount).put("fuel_type", type))
+            args.put("liters", liters).put("total_cost", amount)
+            if (type != null) args.put("fuel_type", type)
+            return LocalIntent.Tool("add_fuel", args)
         }
         if (repair || serviceTypes.isNotEmpty()) {
             when (val km = LocalNumbers.kilometers(text)) {
@@ -119,7 +125,7 @@ class LocalIntentParser(private val today: () -> Jalali.Ymd = { Jalali.today() }
             return if (serviceTypes.isEmpty()) LocalIntent.Tool("add_repair", args)
             else LocalIntent.Tool("add_car_service", args.put("service_type", serviceTypes.single()))
         }
-        if (!has(text, "هزینه", "خرج", "خرید", "expense", "قهوه", "غذا", "ناهار", "شام", "قبض", "کرایه")) {
+        if (!has(text, "هزینه", "خرج", "خرید", "expense", "قهوه", "غذا", "ناهار", "شام", "قبض", "کرایه", *TOBACCO)) {
             return LocalIntent.Reply("نوع ثبت مشخص نیست. هزینه، تعمیر، سوخت یا یادآور را صریح بنویسید. برای نمونه‌ها «راهنما» بفرستید.")
         }
         val category = when {
@@ -129,7 +135,11 @@ class LocalIntentParser(private val today: () -> Jalali.Ymd = { Jalali.today() }
             has(text, "کرایه", "تاکسی", "مترو", "اتوبوس") -> "transport"
             has(text, "دارو", "درمان", "پزشک") -> "health"
             has(text, "قبض", "اینترنت", "تلفن") -> "bills"
-            has(text, "لباس", "پوشاک") -> "clothing"
+            has(text, "لباس", "پوشاک", "کفش") -> "clothing"
+            has(text, *TOBACCO) -> "cigarette"
+            has(text, "لوازم خانه", "وسایل خانه", "لوازم منزل", "اجاره") -> "home"
+            has(text, "تفریح", "سینما", "کنسرت") -> "entertainment"
+            has(text, "کتاب", "شهریه", "کلاس", "دوره آموزشی") -> "education"
             else -> "other"
         }
         return LocalIntent.Tool("add_expense", args.put("amount", amount).put("title", text.take(80)).put("category", category))

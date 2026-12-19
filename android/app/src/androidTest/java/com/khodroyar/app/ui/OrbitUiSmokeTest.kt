@@ -369,10 +369,10 @@ class OrbitUiSmokeTest {
         compose.onAllNodesWithText("کیبورد حروف", substring = true).assertCountEquals(0)
         compose.onAllNodesWithText("کیبورد عددی", substring = true).assertCountEquals(0)
         field.performTextInput("ب/A 7")
-        compose.runOnIdle { assertEquals("1405ب/A7", value) }
+        compose.runOnIdle { assertEquals("1405ب/A 7", value) }
         field.performTextInput("123456789")
         // 6.0.0: no 12-character cap any more; the whole request number is kept.
-        compose.runOnIdle { assertEquals("1405ب/A7123456789", value); assertEquals(17, value.length) }
+        compose.runOnIdle { assertEquals("1405ب/A 7123456789", value); assertEquals(18, value.length) }
         shot("16d-request-number-letters-keyboard")
         compose.onNodeWithContentDescription("تغییر کیبورد به عدد").performClick()
         compose.onNodeWithContentDescription("تغییر کیبورد به حروف").assertExists()
@@ -473,7 +473,8 @@ class OrbitUiSmokeTest {
         compose.onAllNodesWithText("نیاز به توجه").assertCountEquals(0)
         compose.onNodeWithTag("nav-REPORTS").performClick()
         val list = compose.onNodeWithTag("report-list")
-        list.performScrollToNode(hasTestTag("report-date-fields"))
+        // 6.8.0: the custom range moved into the calendar segment's dialog; the old bottom section is gone.
+        compose.onAllNodesWithTag("report-date-fields").assertCountEquals(0)
         listOf("financial-comparison", "report-by-type", "report-annual-toggle", "report-recent-toggle", "report-summary-table").forEach {
             compose.onAllNodesWithTag(it).assertCountEquals(0)
         }
@@ -573,17 +574,20 @@ class OrbitUiSmokeTest {
         }
         compose.onNodeWithTag("compact-app").assertWidthIsEqualTo(320.dp)
         compose.onNodeWithTag("nav-REPORTS").performClick()
-        val list = compose.onNodeWithTag("report-list")
+        compose.onNodeWithTag("report-list").assertIsDisplayed()
         // Date fields deliberately expose one accessible button description,
         // not their decorative inner Text/OutlinedTextField semantics.
         // Bring the entire pair into view, not merely the first field while the
         // next field is below the viewport after the new work-report entry.
-        list.performScrollToNode(hasTestTag("report-date-fields"))
-        compose.onNodeWithTag("report-date-fields").performScrollTo().assertIsDisplayed()
+        // 6.8.0: the calendar segment of the range row opens the custom-range dialog.
+        compose.onNodeWithTag("report-range-custom").performClick()
+        compose.onNodeWithTag("report-date-fields").assertIsDisplayed()
         val fromField = compose.onNodeWithContentDescription("از تاریخ", substring = true).assertIsDisplayed()
         val toField = compose.onNodeWithContentDescription("تا تاریخ", substring = true).assertIsDisplayed()
         assertTrue(fromField.fetchSemanticsNode().boundsInRoot.bottom <= toField.fetchSemanticsNode().boundsInRoot.top)
         shot("23-report-table-320-large-text")
+        compose.onNodeWithTag("report-range-apply").performClick()
+        compose.onAllNodesWithTag("report-range-dialog").assertCountEquals(0)
         compose.onNodeWithTag("nav-HOME").performClick()
         compose.onNodeWithTag("nav-HOME").assertIsSelected()
         compose.onNodeWithTag("nav-REPORTS").assertIsNotSelected()

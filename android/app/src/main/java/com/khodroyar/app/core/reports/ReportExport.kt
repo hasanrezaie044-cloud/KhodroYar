@@ -8,6 +8,12 @@ enum class ReportKind(val label: String, val fileStem: String) {
     INCOME("درآمد", "income"),
     EXPENSE("هزینه", "expenses"),
     FULL("کامل", "full"),
+    /**
+     * 6.8.0 (round 16): every service and mission in one chronological list — day by day, and under each
+     * day all of that day's types one after another (ثابت، درخواستی، شب، …) with a subtotal per day.
+     * The per-type export ([SERVICES]) is unchanged.
+     */
+    BY_DATE("ترکیبی", "by-date"),
 }
 
 sealed interface ExportCell {
@@ -65,12 +71,14 @@ object ReportExport {
             if ((kind == ReportKind.INCOME || kind == ReportKind.FULL) && income != null) addAll(incomeTables(income, details))
             if ((kind == ReportKind.EXPENSE || kind == ReportKind.FULL) && expense != null) addAll(expenseTables(expense, details))
             if (kind == ReportKind.FULL && income != null && expense != null) addAll(financialSummary(income, expense))
+            if (kind == ReportKind.BY_DATE && services != null) addAll(byDateTables(services))
         }
         val title = when (kind) {
             ReportKind.SERVICES -> "گزارش سرویس‌ها به تفکیک نوع"
             ReportKind.INCOME -> "گزارش درآمد"
             ReportKind.EXPENSE -> "گزارش هزینه"
             ReportKind.FULL -> "گزارش کامل (سرویس‌ها، درآمد و هزینه)"
+            ReportKind.BY_DATE -> "گزارش ترکیبی سرویس‌ها و مأموریت‌ها به ترتیب تاریخ"
         }
         val stem = "khodroyar-${kind.fileStem}-${range.from.replace("/", "-")}_${range.to.replace("/", "-")}"
         return ExportDocument(title, subtitle(range, filterLabel), tables, stem)
@@ -109,6 +117,72 @@ object ReportExport {
             )
             add(ExportTable(g.label, compact.title, full, rows, footer, emptyList(), null, compact))
         }
+    }
+
+    /** Within one day the types follow this order (the user's example: ثابت، درخواستی، شب); unknown types last. */
+    val BY_DATE_TYPE_ORDER = listOf("fixed", "request", "night", "holiday", "available", "mission", "fixed-salary", "leave")
+
+    /** «۲ آذر ۱۴۰۵ (یکشنبه)» for a stored "1405/09/02"; the raw value when it is not a date. */
+    fun dayTitle(date: String): String {
+        val d = com.khodroyar.app.core.jalali.Jalali.parse(date) ?: return date
+        val weekday = runCatching { com.khodroyar.app.core.jalali.Jalali.weekdayName(d.year, d.month, d.day) }.getOrDefault("")
+        val base = "${d.day} ${com.khodroyar.app.core.jalali.Jalali.monthName(d.month)} ${d.year}"
+        return if (weekday.isBlank()) base else "$base ($weekday)"
+    }
+
+    /** The services of [r] oldest day first; inside a day by [BY_DATE_TYPE_ORDER], then start time. */
+    fun chronological(r: ServicesReport): List<ServiceLine> = r.groups.flatMap { it.lines }.sortedWith(
+        compareBy<ServiceLine> { it.service.date }
+            .thenBy { BY_DATE_TYPE_ORDER.indexOf(it.service.type).let { i -> if (i < 0) Int.MAX_VALUE else i } }
+            .thenBy { it.service.startTime.ifBlank { "99:99" } }
+            .thenBy { it.service.id },
+    )
+
+    /**
+     * 6.8.0: one table, day by day. Each day starts with its first service (the date is written once), all of
+     * the day's services follow consecutively by type, then a «جمع <روز>» row; the footer is the range total.
+     */
+    fun byDateTables(r: ServicesReport): List<ExportTable> {
+        val lines = chronological(r)
+        val full = listOf("ردیف", "تاریخ", "نوع سرویس", "شروع", "پایان", "ساعت کارکرد", "کیلومتر", "تعداد عوارضی", "جانبی",
+            "مبدأ", "مقصد", "سرنشین", "شماره درخواست", "درآمد (تومان)")
+        val compactHeader = listOf("#", "تاریخ", "نوع", "شروع–پایان", "ساعت", "کم", "مسیر", "درآمد")
+        val rows = ArrayList<List<ExportCell>>()
+        val compactRows = ArrayList<List<ExportCell>>()
+        var index = 0
+        lines.groupBy { it.service.date }.forEach { (date, day) ->
+            day.forEachIndexed { i, l ->
+                val s = l.service
+                index += 1
+                val dateCell = if (i == 0) dayTitle(date) else ""
+                rows += listOf(n(index), t(dateCell), t(ReportBuilder.typeLabel(s.type)), t(s.startTime), t(s.endTime), n(s.hours), m(s.km),
+                    n(s.tollCount), m(l.extras), t(s.origin), t(s.destination), t(s.passengers), t(s.requestNumber), m(s.income))
+                val time = if (s.startTime.isBlank() && s.endTime.isBlank()) "" else "${s.startTime.ifBlank { "--:--" }}–${s.endTime.ifBlank { "--:--" }}"
+                compactRows += listOf(n(index), t(dateCell), t(ReportBuilder.typeLabel(s.type)), t(time), n(s.hours), m(s.km),
+                    t(listOf(s.origin, s.destination).filter { it.isNotBlank() }.joinToString(" ← ")), m(s.income))
+            }
+            val hours = day.sumOf { it.service.hours }
+            val km = day.sumOf { it.service.km }
+            val income = day.sumOf { it.service.income }
+            val label = "جمع ${dayTitle(date).substringBefore(" (")} — ${day.size} سرویس"
+            rows += listOf(t(""), t(label), t(""), t(""), t(""), n(hours), m(km), n(day.sumOf { it.service.tollCount }), m(day.sumOf { it.extras }),
+                t(""), t(""), t(""), t(""), m(income))
+            compactRows += listOf(t(""), t(label), t(""), t(""), n(hours), m(km), t(""), m(income))
+        }
+        val days = lines.map { it.service.date }.distinct().size
+        val compact = ExportTable(
+            sheetName = "ترکیبی تاریخ", title = "همهٔ سرویس‌ها و مأموریت‌ها به ترتیب تاریخ ($days روز، ${lines.size} سرویس)",
+            header = compactHeader, rows = compactRows,
+            footer = listOf(t(""), t("جمع کل"), t(""), t(""), n(r.total.hours), m(r.total.km), t(""), m(r.total.income)),
+            weights = listOf(0.4f, 1.7f, 0.9f, 1.2f, 0.6f, 0.8f, 2.2f, 1.2f),
+        )
+        return listOf(ExportTable(
+            sheetName = "ترکیبی تاریخ", title = compact.title, header = full, rows = rows,
+            footer = listOf(t("جمع کل"), t(""), t(""), t(""), t(""), n(r.total.hours), m(r.total.km), n(r.total.tollCount), m(r.total.extras),
+                t(""), t(""), t(""), t(""), m(r.total.income)),
+            note = "در هر روز همهٔ انواع سرویس پشت سر هم آمده‌اند و ردیف «جمع» آن روز بعد از آخرین سرویس است. $HOURS_NOTE",
+            compact = compact,
+        ))
     }
 
     fun incomeTables(r: IncomeReport, details: Boolean): List<ExportTable> = buildList {

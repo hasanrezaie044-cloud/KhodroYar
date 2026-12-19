@@ -273,7 +273,7 @@ private fun DraftForm(env: EntryEnv, d: ServiceDraft, onChange: (ServiceDraft) -
             Text(if (open) "جزئیات کمتر" else "جزئیات بیشتر: شماره درخواست، عوارضی، سرنشین")
         }
         if (open) {
-            R11TextTile("شماره درخواست", d.requestNumber, { onChange(d.copy(requestNumber = it.take(20))) }, Modifier.testTag("entry-request"))
+            R11TextTile("شماره درخواست", d.requestNumber, { onChange(d.copy(requestNumber = it.requestNumberChars())) }, Modifier.testTag("entry-request"))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 NumTile("تعداد عوارضی", d.tollCount, "entry-toll", Modifier.weight(1f)) { onChange(d.copy(tollCount = it)) }
                 R11TextTile("سرنشین", d.passengers, { onChange(d.copy(passengers = it.take(80))) }, Modifier.weight(1f).testTag("entry-passengers"))

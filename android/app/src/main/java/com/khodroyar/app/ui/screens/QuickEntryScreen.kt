@@ -44,7 +44,10 @@ fun QuickEntryScreen(
     val fuels by remember { repository.insights.recentFuels() }.collectAsState(initial = emptyList())
     val services by remember { repository.insights.recentServices() }.collectAsState(initial = emptyList())
     val repairs by remember { repository.insights.recentMaintenance() }.collectAsState(initial = emptyList())
-    val original = editing?.draft ?: QuickDraft(initialKind, maintenanceType = initialMaintenanceType ?: "repair", km = if (initialMaintenanceType != null) settings.vehicleCurrentKm else 0.0)
+    // 6.8.0: a pinned fuel type (5-second hold on a Fuel-tab tile) is the starting type here too.
+    val pinnedFuel = settings.defaultFuelType.takeIf { w -> FuelType.entries.any { it.wire == w } }
+    val original = editing?.draft ?: QuickDraft(initialKind, maintenanceType = initialMaintenanceType ?: "repair",
+        km = if (initialMaintenanceType != null) settings.vehicleCurrentKm else 0.0, fuelType = pinnedFuel ?: "gov")
     var draft by remember { mutableStateOf(original) }
     var amountText by rememberSaveable { mutableStateOf(if (editing != null || original.amount > 0) original.amount.trimNumber() else "") }
     var litersText by rememberSaveable { mutableStateOf(if (original.liters > 0) original.liters.trimNumber() else "") }
@@ -92,7 +95,7 @@ fun QuickEntryScreen(
             if (!reviewing) {
                 if (editing == null) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     QuickKind.entries.forEach { kind -> FilterChip(selected = draft.kind == kind, onClick = {
-                        fill(QuickDraft(kind = kind, date = draft.date, carType = draft.carType))
+                        fill(QuickDraft(kind = kind, date = draft.date, carType = draft.carType, fuelType = pinnedFuel ?: "gov"))
                     }, label = { Text(tr(kind.label, kind.english)) }, modifier = Modifier.heightIn(min = 48.dp).testTag("quick-kind-${kind.name}")) }
                 }
                 if (editing == null) {
@@ -130,6 +133,15 @@ fun QuickEntryScreen(
                             MoneyField(tr("مبلغ پرداختی", "Paid amount"), amountText, { amountText = it }, modifier = Modifier.testTag("quick-amount"))
                             val rates by repository.ratesByYear.collectAsState(initial = RatesByYear.empty())
                             val rate = rates.forYear(Jalali.parse(draft.date)?.year ?: Jalali.currentYear()).fuelPriceFor(FuelType.fromWire(draft.fuelType))
+                            // 6.8.0: with a pinned default, the amount follows litres × the pinned rate until the user types one.
+                            var autoAmount by remember { mutableStateOf("") }
+                            LaunchedEffect(litersText, rate, draft.fuelType, pinnedFuel) {
+                                if (pinnedFuel != null && draft.fuelType == pinnedFuel && rate > 0 && editing == null &&
+                                    (amountText.isBlank() || amountText == autoAmount)) {
+                                    val next = if (litersText.asDouble() > 0) (rate * litersText.asDouble()).trimNumber() else ""
+                                    autoAmount = next; amountText = next
+                                }
+                            }
                             if (rate > 0 && litersText.asDouble() > 0) TextButton(onClick = { amountText = (rate * litersText.asDouble()).trimNumber() }) {
                                 Text(tr("استفاده از نرخ ذخیره‌شده", "Use saved fuel rate") + " · ${amount(rate * litersText.asDouble())}")
                             }
