@@ -9,8 +9,10 @@ data class AIProviderDescriptor(val mode: AiMode, val id: String, val title: Str
     val iran: String, val conditions: String, val sources: List<String>, val adapterImplemented: Boolean = true)
 object AIProviderRegistry {
     // Explicit policy snapshot: live model discovery alone cannot establish a provider's billing plan.
-    const val VERIFIED_ON = "2026-11-10"
-    val POLICY_EXPIRES_AT: Long = Instant.parse("2026-12-10T00:00:00Z").toEpochMilli()
+    // 6.8.0: re-verified against console.groq.com billing-faqs / rate-limits / services-agreement (Free tier still
+    // needs no payment method; agreement last modified 2026-06-22; documented GPT-OSS limits lowered). Same 30-day cadence.
+    const val VERIFIED_ON = "2026-12-19"
+    val POLICY_EXPIRES_AT: Long = Instant.parse("2027-01-18T00:00:00Z").toEpochMilli()
     /** Exactly three assistant systems: the deterministic offline assistant, OpenRouter and Groq. */
     val supportedModes = listOf(AiMode.LOCAL, AiMode.OPENROUTER, AiMode.GROQ)
     val providers = listOf(
@@ -20,7 +22,7 @@ object AIProviderRegistry {
             listOf("https://openrouter.ai/docs/api_reference/models", "https://openrouter.ai/docs/guides/routing/provider-selection")),
         AIProviderDescriptor(AiMode.GROQ, "groq", "Groq", AICostEvidence.FREE_QUOTA,
             "محدودیت صادرات/تحریم و حساب دارد؛ مجازبودن استفاده در ایران تأیید نشده و در برنامه مسدود است.",
-            "فقط حساب Free بدون روش پرداخت؛ Developer پولی است. سقف نمونهٔ مستند GPT-OSS: ۳۰ RPM، ۱۰۰۰ RPD، ۸۰۰۰ TPM و ۲۰۰۰۰۰ TPD؛ حساب ممکن است متفاوت باشد. باقی‌مانده فقط از هدر معتبر همان پاسخ نمایش داده می‌شود.",
+            "فقط حساب Free بدون روش پرداخت؛ Developer پولی است. سقف نمونهٔ مستند GPT-OSS: ۱۰ RPM، ۱۰۰ RPD، ۸۰۰۰ TPM و ۲۰۰۰۰۰ TPD؛ حساب ممکن است متفاوت باشد. باقی‌مانده فقط از هدر معتبر همان پاسخ نمایش داده می‌شود.",
             listOf("https://console.groq.com/docs/billing-faqs", "https://console.groq.com/docs/rate-limits", "https://console.groq.com/docs/legal/services-agreement")),
         AIProviderDescriptor(AiMode.LOCAL, "local", "دستیار آفلاین", AICostEvidence.ZERO_PRICE,
             "بدون شبکه", "روی همین دستگاه", emptyList()),

@@ -906,20 +906,12 @@ class NativeOpenRouterAgentTest {
         compose.onNodeWithTag("ai-send").performClick()
         compose.waitUntil(5000) { vm.needsConsent }; assertEquals(1, posts.size)
         compose.onNodeWithText("موافقم و ادامه").performClick()
-        val replied = runCatching { compose.waitUntil(10000) { !vm.busy && vm.messages.size == 4 } }
-        assertTrue("busy=${vm.busy} needsConsent=${vm.needsConsent} failure=${vm.failure?.kind}:${vm.failure?.message} posts=${posts.size} " +
-            "urls=${posts.map { it.url }} msgs=${vm.messages.map { it.role.name + ":" + it.text.take(40) }} mode=${vm.settings.mode} consented=${vm.settings.consented} " +
-            "model=${vm.settings.modelFor()} key=${vm.hasOpenRouterKey}", replied.isSuccess)
+        compose.waitUntil(10000) { !vm.busy && vm.messages.size == 4 }
         assertNull(vm.failure); assertEquals(2, posts.size)
         assertTrue(posts.last().url.startsWith("https://api.groq.com/"))
         assertTrue(posts.last().body.orEmpty().contains("PRIVATE NEW ACCOUNT DRAFT")); assertFalse(posts.last().body.orEmpty().contains("PRIVATE PREVIOUS CONTEXT"))
         assertEquals(before, vm.messages.take(2))
-        val saved = runCatching {
-            compose.waitUntil(10000) { runBlocking { ConversationRepository(context).load().any { it.mode == AiMode.GROQ && it.contextStart == 2 && it.messages.size == 4 } } }
-        }
-        // Diagnostic: on failure, say what was actually persisted instead of a bare timeout.
-        assertTrue("persisted: " + runBlocking { ConversationRepository(context).load() }.joinToString { "${it.mode}/start=${it.contextStart}/n=${it.messages.size}/${it.messages.map { m -> m.role }}" } +
-            " · vm: start-msgs=${vm.messages.size} mode=${vm.settings.mode} saveHistory=${vm.settings.usage.saveHistory}", saved.isSuccess)
+        compose.waitUntil(10000) { runBlocking { ConversationRepository(context).load().any { it.mode == AiMode.GROQ && it.contextStart == 2 && it.messages.size == 4 } } }
     }
 
     @Test fun serviceSuggestionLongPressDeletesOnlyThatPersistedSuggestionNotAnySourceRecord(): Unit = runBlocking {
