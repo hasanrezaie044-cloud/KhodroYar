@@ -906,7 +906,10 @@ class NativeOpenRouterAgentTest {
         compose.onNodeWithTag("ai-send").performClick()
         compose.waitUntil(5000) { vm.needsConsent }; assertEquals(1, posts.size)
         compose.onNodeWithText("موافقم و ادامه").performClick()
-        compose.waitUntil(10000) { !vm.busy && vm.messages.size == 4 }
+        val replied = runCatching { compose.waitUntil(10000) { !vm.busy && vm.messages.size == 4 } }
+        assertTrue("busy=${vm.busy} needsConsent=${vm.needsConsent} failure=${vm.failure?.kind}:${vm.failure?.message} posts=${posts.size} " +
+            "urls=${posts.map { it.url }} msgs=${vm.messages.map { it.role.name + ":" + it.text.take(40) }} mode=${vm.settings.mode} consented=${vm.settings.consented} " +
+            "model=${vm.settings.modelFor()} key=${vm.hasOpenRouterKey}", replied.isSuccess)
         assertNull(vm.failure); assertEquals(2, posts.size)
         assertTrue(posts.last().url.startsWith("https://api.groq.com/"))
         assertTrue(posts.last().body.orEmpty().contains("PRIVATE NEW ACCOUNT DRAFT")); assertFalse(posts.last().body.orEmpty().contains("PRIVATE PREVIOUS CONTEXT"))
