@@ -911,7 +911,12 @@ class NativeOpenRouterAgentTest {
         assertTrue(posts.last().url.startsWith("https://api.groq.com/"))
         assertTrue(posts.last().body.orEmpty().contains("PRIVATE NEW ACCOUNT DRAFT")); assertFalse(posts.last().body.orEmpty().contains("PRIVATE PREVIOUS CONTEXT"))
         assertEquals(before, vm.messages.take(2))
-        compose.waitUntil(10000) { runBlocking { ConversationRepository(context).load().any { it.mode == AiMode.GROQ && it.contextStart == 2 && it.messages.size == 4 } } }
+        val saved = runCatching {
+            compose.waitUntil(10000) { runBlocking { ConversationRepository(context).load().any { it.mode == AiMode.GROQ && it.contextStart == 2 && it.messages.size == 4 } } }
+        }
+        // Diagnostic: on failure, say what was actually persisted instead of a bare timeout.
+        assertTrue("persisted: " + runBlocking { ConversationRepository(context).load() }.joinToString { "${it.mode}/start=${it.contextStart}/n=${it.messages.size}/${it.messages.map { m -> m.role }}" } +
+            " · vm: start-msgs=${vm.messages.size} mode=${vm.settings.mode} saveHistory=${vm.settings.usage.saveHistory}", saved.isSuccess)
     }
 
     @Test fun serviceSuggestionLongPressDeletesOnlyThatPersistedSuggestionNotAnySourceRecord(): Unit = runBlocking {
