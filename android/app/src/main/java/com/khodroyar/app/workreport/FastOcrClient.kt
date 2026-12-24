@@ -138,7 +138,8 @@ class FastOcrClient(
             val status = status(apiKey, id)
             when (status.status) {
                 "completed", "partial" -> return status
-                "failed" -> throw IllegalStateException("پردازش FastOCR ناموفق بود: ${status.error ?: "بدون توضیح"}")
+                "failed" -> throw IllegalStateException("پردازش FastOCR ناموفق بود: ${status.error ?: "بدون توضیح"}" +
+                    if (status.error?.startsWith("no_text_detected") == true) " — سرویس در فایل ارسالی متن خوانا نیافت." else "")
             }
         }
         throw IllegalStateException("FastOCR در بازهٔ زمانی پاسخ نداد؛ بعداً دوباره تلاش کنید.")

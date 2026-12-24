@@ -1,5 +1,6 @@
 package com.khodroyar.app.workreport
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -17,11 +18,19 @@ class FastOcrReportReader(private val client: FastOcrClient = FastOcrClient()) {
         for ((i, page) in pages.withIndex()) {
             checkCancelled()
             progress("آماده‌سازی با وضوح بالا · صفحهٔ ${i + 1} از ${pages.size}…")
-            val pdf = withContext(Dispatchers.IO) { documents.pdfForUpload(page) }
+            val upload = withContext(Dispatchers.IO) { documents.uploadFor(page) }
             checkCancelled()
             progress("خواندن آنلاین · صفحهٔ ${i + 1} از ${pages.size} در api.fastocr.org…")
-            val (text, status) = withContext(Dispatchers.IO) {
-                client.ocrPage(key, "page-${i + 1}.pdf", pdf, "application/pdf", checkCancelled)
+            val (text, status) = try {
+                withContext(Dispatchers.IO) {
+                    client.ocrPage(key, upload.filename(i + 1), upload.bytes, upload.mime, checkCancelled)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IllegalStateException) {
+                // Name the exact payload (format/size/pixels only) so a failure is diagnosable
+                // from a screenshot without guessing or another paid request.
+                throw IllegalStateException("${e.message} · صفحهٔ ${i + 1}: ${upload.describe()}", e)
             }
             val incomplete = status.truncated || status.status == "partial" ||
                 status.pagesProcessed in 0 until status.pagesTotal || text.length > MAX_DRAFT_TEXT

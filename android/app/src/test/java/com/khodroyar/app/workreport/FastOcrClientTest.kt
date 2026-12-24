@@ -115,4 +115,19 @@ class FastOcrClientTest {
         assertFalse(s.contains("fok_live_secret"))
         assertFalse(s.contains("PAYLOAD"))
     }
+
+    @Test fun imagePayloadIsCreatedAsAnImageAndNoTextFailureKeepsTheServiceCode() = runBlocking {
+        val script = Script(
+            200 to """{"id":"d","upload_url":"https://up.example/put"}""",
+            200 to "",
+            200 to "",
+            200 to """{"status":"failed","error":{"type":"invalid_request","code":"no_text_detected","message":"The API found no readable text in the file."}}""",
+        )
+        val failure = runCatching { client(script).ocrPage("fok_live_x", "page-1.jpg", byteArrayOf(1, 2), "image/jpeg") }.exceptionOrNull()
+        assertTrue(failure is IllegalStateException)
+        assertTrue(failure!!.message!!.contains("no_text_detected"))
+        assertTrue(failure.message!!.contains("متن خوانا نیافت"))
+        assertTrue(String(script.requests[0].body!!, Charsets.UTF_8).contains("\"filename\":\"page-1.jpg\""))
+        assertEquals("image/jpeg", script.requests[1].headers["Content-Type"])
+    }
 }

@@ -302,10 +302,46 @@ class CompanyReportIntegrationTest {
                 check.writeBytes(rotated)
                 ParcelFileDescriptor.open(check, ParcelFileDescriptor.MODE_READ_ONLY).use { fd -> PdfRenderer(fd).use { renderer ->
                     assertEquals(1, renderer.pageCount)
-                    renderer.openPage(0).use { p -> assertTrue(p.width > p.height); assertTrue(p.width.toLong() * p.height <= 6_000_000) }
+                    renderer.openPage(0).use { p ->
+                        assertTrue(p.width > p.height); assertTrue(p.width.toLong() * p.height <= 6_000_000)
+                        // ~3561×1645 px raster declared at 220 dpi (≈1165×538 pt), not 72 dpi (px == pt).
+                        assertTrue("page declares a real print resolution", p.width in 1000..1300)
+                    }
                 } }
             } finally { check.delete() }
         } finally { file.delete() }
+    }
+
+    /** Image sources go to FastOCR as images (never a 72-dpi PDF page): untouched when possible,
+     *  otherwise oriented at native resolution. Synthetic page only; no private document. */
+    @Test fun imagePagesUploadAsOriginalOrOrientedJpegNeverAsPdf() {
+        val bitmap = Bitmap.createBitmap(1200, 2600, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(Color.WHITE)
+        android.graphics.Canvas(bitmap).drawText("SYNTHETIC 1405/07/01 80", 60f, 200f, Paint().apply { color = Color.BLACK; textSize = 48f })
+        val plain = File(context.cacheDir, "exports/image-upload-synthetic.jpg").also { it.parentFile!!.mkdirs() }
+        val rotated = File(context.cacheDir, "exports/image-upload-exif6-synthetic.jpg")
+        try {
+            plain.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.JPEG, 92, it)) }
+            plain.copyTo(rotated, overwrite = true)
+            androidx.exifinterface.media.ExifInterface(rotated).apply {
+                setAttribute(androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION, "6"); saveAttributes()
+            }
+            val documents = ReportDocuments(context)
+            val page = import(plain).single()
+            val original = documents.uploadFor(page)
+            assertEquals(ReportUpload.Kind.ORIGINAL_IMAGE, original.kind)
+            assertEquals("image/jpeg", original.mime)
+            assertEquals("page-1.jpg", original.filename(1))
+            assertArrayEquals(plain.readBytes(), original.bytes)
+            val turned = documents.uploadFor(page.copy(rotation = 1))
+            assertEquals(ReportUpload.Kind.ENCODED_IMAGE, turned.kind)
+            assertEquals(2600, turned.width); assertEquals(1200, turned.height)
+            assertFalse(String(turned.bytes.copyOfRange(0, 4), Charsets.ISO_8859_1).startsWith("%PDF"))
+            val exif = documents.uploadFor(import(rotated).single())
+            assertEquals(ReportUpload.Kind.ENCODED_IMAGE, exif.kind)
+            assertEquals("EXIF orientation is baked into the pixels at native size", 2600 to 1200, exif.width to exif.height)
+            assertTrue(exif.bytes.size <= FastOcrClient.MAX_IMAGE_BYTES)
+        } finally { bitmap.recycle(); plain.delete(); rotated.delete() }
     }
 
     @Test fun incompleteProviderResponseAndProvenanceSurviveDraftRecoveryAndCannotPassCoverage() {
