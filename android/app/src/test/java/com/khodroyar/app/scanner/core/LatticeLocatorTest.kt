@@ -157,91 +157,9 @@ class LatticeLocatorTest {
     }
 }
 
-/**
- * The same question asked of the two real photographs the user supplied.
- *
- * They are converted to PGM by `tools/bench/prepare_images.py` before the tests
- * run; without them this class skips instead of passing on nothing.
- */
-class LatticeBenchTest {
-
-    private fun bench(name: String): Gray? {
-        val stream = javaClass.getResourceAsStream("/bench/$name")
-        if (stream == null) {
-            // Locally these derivatives do not exist until
-            // tools/bench/prepare_images.py has run, and skipping is right
-            // there.  On CI the workflow prepares them *before* the tests, so
-            // a missing fixture means the evidence these tests exist for was
-            // not produced — fail rather than quietly report 546 green tests
-            // in which none of the real captures was looked at.
-            if (System.getenv("CI") != null) fail("/bench/$name is missing on CI")
-            return null
-        }
-        return stream.use { Pgm.read(it) }
-    }
-
-    @Test
-    fun `the photograph of the form on a wooden floor is anchored`() {
-        val g = bench("real_table.pgm")
-        org.junit.Assume.assumeTrue("real_table.pgm was not prepared", g != null)
-        val lattice = LatticeLocator.locate(g!!)
-        assertNotNull("the lattice must be found on the real photograph", lattice)
-        val q = lattice!!.quad
-        assertTrue("convex", ImageOps.isConvexQuad(q.x, q.y))
-        val share = ImageOps.quadArea(q.x, q.y) / (g.w.toDouble() * g.h)
-        assertTrue("crop must be a crop, not the frame: ${share * 100} %", share in 0.20..0.70)
-    }
-
-    @Test
-    fun `the capture on the white sofa is anchored`() {
-        val g = bench("real_sofa.pgm")
-        org.junit.Assume.assumeTrue("real_sofa.pgm was not prepared", g != null)
-        val lattice = LatticeLocator.locate(g!!)
-        assertNotNull("white paper on white upholstery must still anchor", lattice)
-        val share = ImageOps.quadArea(lattice!!.quad.x, lattice.quad.y) / (g.w.toDouble() * g.h)
-        assertTrue("crop must be the form: ${share * 100} %", share in 0.08..0.45)
-    }
-
-    /**
-     * The reported failure, end to end: before this stage the ladder ran out at
-     * `Source.NONE` on this exact file and the review screen said «برگه پیدا
-     * نشد».  Asserted through [PageLocator] so that the plumbing — new source,
-     * coordinate space, plausibility — is covered too, not only the stage.
-     */
-    @Test
-    fun `the scanner crops the real photograph instead of returning nothing`() {
-        val g = bench("real_table.pgm")
-        org.junit.Assume.assumeTrue("real_table.pgm was not prepared", g != null)
-        val page = PageLocator.locate(g!!)
-        assertNotNull("برگه پیدا نشد — the ladder gave up: ${page.reason}", page.quad)
-        val share = ImageOps.quadArea(page.quad!!.x, page.quad!!.y) / (g.w.toDouble() * g.h)
-        assertTrue(
-            "crop must be the form, not the frame: source=${page.source}, share=$share",
-            share in 0.10..0.85
-        )
-    }
-
-    @Test
-    fun `the scanner crops the capture on the white sofa`() {
-        val g = bench("real_sofa.pgm")
-        org.junit.Assume.assumeTrue("real_sofa.pgm was not prepared", g != null)
-        val page = PageLocator.locate(g!!)
-        assertNotNull("the ladder gave up on white-on-white: ${page.reason}", page.quad)
-        val share = ImageOps.quadArea(page.quad!!.x, page.quad!!.y) / (g.w.toDouble() * g.h)
-        assertTrue(
-            "crop must be the form: source=${page.source}, share=$share",
-            share in 0.08..0.85
-        )
-    }
-
-    @Test
-    fun `the reference scans are not cropped`() {
-        for (i in 0 until 4) {
-            val g = bench("scan$i.pgm") ?: continue
-            assertNull("scan$i.pgm is a page, not a sheet on a scene", LatticeLocator.locate(g))
-        }
-    }
-}
+// The source repository's LatticeBenchTest (real photographs prepared as PGM) is not
+// ported: those private captures are not in this repository and must not be committed.
+// The real-photo check for KhodroYar lives in tools/ocrbench (offline, local samples only).
 
 /** Minimal PGM (P5, 8-bit) reader; the unit-test classpath has no ImageIO. */
 object Pgm {
