@@ -170,7 +170,7 @@ class WorkReportViewModel @JvmOverloads constructor(
         if (scannerEnabled) queueScans(pages.filter { it.id !in before && it.pdfPage < 0 }.map { it.id })
     }
 
-    fun setScannerEnabled(value: Boolean) {
+    fun updateScannerEnabled(value: Boolean) {
         scannerEnabled = value
         scannerPrefs.edit().putBoolean(SCANNER_ENABLED, value).apply()
     }

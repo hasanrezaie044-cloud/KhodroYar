@@ -102,7 +102,7 @@ fun WorkReportScreen(vm: WorkReportViewModel = viewModel()) {
                 Text("برش خودکار، صاف‌کردن و تنظیم دستی گوشه‌ها پیش از ارسال؛ بدون اینترنت و اختیاری.",
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Switch(vm.scannerEnabled, vm::setScannerEnabled, enabled = !vm.busy, modifier = Modifier.testTag("report-scanner-toggle"))
+            Switch(vm.scannerEnabled, vm::updateScannerEnabled, enabled = !vm.busy, modifier = Modifier.testTag("report-scanner-toggle"))
         }
         if (vm.busy) {
             LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
