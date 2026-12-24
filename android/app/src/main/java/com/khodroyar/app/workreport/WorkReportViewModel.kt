@@ -22,6 +22,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.math.BigDecimal
+import com.khodroyar.app.scanner.DocumentScanner
+import com.khodroyar.app.scanner.ScannerBitmaps
+import com.khodroyar.app.scanner.core.DocumentDetector
+import com.khodroyar.app.scanner.core.Gray
 
 class WorkReportViewModel @JvmOverloads constructor(
     app: Application, private val reader: FastOcrReportReader = FastOcrReportReader(),
@@ -58,6 +62,20 @@ class WorkReportViewModel @JvmOverloads constructor(
     /** Whether the user once stored their own FastOCR key (encrypted at rest). */
     var fastOcrKeySaved by mutableStateOf(false); private set
 
+    // ---- optional on-device document scanner (off by default) ---------------------------
+    private val scannerPrefs = app.getSharedPreferences("khodroyar_work_report", android.content.Context.MODE_PRIVATE)
+    val scans = ReportScans(documents.directory)
+    /** User opt-in; when off the 6.8.1 import/upload flow is unchanged. */
+    var scannerEnabled by mutableStateOf(scannerPrefs.getBoolean(SCANNER_ENABLED, false)); private set
+    var scan by mutableStateOf<ReportScanState?>(null); private set
+    private var scanQueue: List<String> = emptyList()
+    private var scanJob: Job? = null
+    private var scanSource: Gray? = null
+    private var scanRectified: DocumentScanner.Rectified? = null
+    private var scanVariant: DocumentScanner.Variant? = null
+    /** Bumped on every scan/revert so the pages dialog re-reads scan markers. */
+    var scanRevision by mutableStateOf(0); private set
+
     init {
         fastOcrKeySaved = fastOcrKeys.key() != null
         viewModelScope.launch {
@@ -81,6 +99,7 @@ class WorkReportViewModel @JvmOverloads constructor(
         }
     }
     fun clearError() { error = null }
+    fun showError(message: String) { error = message }
     private fun snapshot() = WorkReportDraft.Draft(pages, recognized, rows, start, end, links, periodNote, companyCounts)
     private fun persist() {
         saveJob?.cancel()
@@ -140,9 +159,175 @@ class WorkReportViewModel @JvmOverloads constructor(
     fun retryDateComparison() { if (!busy) refreshDateComparison() }
     fun setReview(value: Boolean) { if (!busy) { reviewConfirmed = value; comparison = null; sparseComparison = null } }
     fun range(a: String, b: String) { if (!busy) { start = a; end = b; invalidate(); persist() } }
-    fun importDocuments(uris: List<Uri>) = work {
-        pages = withContext(Dispatchers.IO) { documents.import(uris, pages) }
+    fun importDocuments(uris: List<Uri>, afterImport: () -> Unit = {}) = work {
+        val before = pages.map { it.id }.toSet()
+        try {
+            pages = withContext(Dispatchers.IO) { documents.import(uris, pages) }
+        } finally { afterImport() }
         recognized = emptyList(); rows = emptyList(); links = emptyList(); companyCounts = emptyMap(); periodNote = ""; invalidate(); persist()
+        // Photos go through the scanner only when the user turned it on; PDFs are usually
+        // already scans and can be scanned per page from the pages list.
+        if (scannerEnabled) queueScans(pages.filter { it.id !in before && it.pdfPage < 0 }.map { it.id })
+    }
+
+    fun setScannerEnabled(value: Boolean) {
+        scannerEnabled = value
+        scannerPrefs.edit().putBoolean(SCANNER_ENABLED, value).apply()
+    }
+
+    /** Explicit per-page scan from the pages list (photos and PDF pages). */
+    fun scanPage(id: String) { if (!busy && scan == null) queueScans(listOf(id)) }
+
+    fun isScanned(page: ReportPage): Boolean = scans.isScan(page)
+
+    private fun queueScans(ids: List<String>) {
+        if (ids.isEmpty()) return
+        scanQueue = scanQueue + ids.filter { it !in scanQueue }
+        if (scan == null) nextScan()
+    }
+
+    private fun nextScan() {
+        scanJob?.cancel()
+        scanSource = null; scanRectified = null; scanVariant = null
+        var id: String? = null
+        while (scanQueue.isNotEmpty() && id == null) {
+            val head = scanQueue.first(); scanQueue = scanQueue.drop(1)
+            if (pages.any { it.id == head }) id = head
+        }
+        val page = pages.firstOrNull { it.id == id }
+        if (page == null) { scan = null; return }
+        scan = ReportScanState(page.id, page.name, scanQueue.size, ReportScanState.Stage.LOADING, message = "در حال باز کردن صفحه…")
+        scanJob = viewModelScope.launch {
+            try {
+                val source = withContext(Dispatchers.IO) {
+                    val bitmap = documents.renderForScan(page)
+                    try { ScannerBitmaps.toGray(bitmap) } finally { bitmap.recycle() }
+                }
+                val preview = withContext(Dispatchers.Default) { ScannerBitmaps.toBitmap(source, PREVIEW_EDGE) }
+                val detection = withContext(Dispatchers.Default) { DocumentScanner.detect(source) }
+                scanSource = source
+                scan = scan?.copy(stage = ReportScanState.Stage.CROP, sourceWidth = source.w, sourceHeight = source.h,
+                    preview = preview, detection = detection, quad = detection.quad, message = detection.reasonFa)
+            } catch (e: CancellationException) { throw e }
+            catch (_: OutOfMemoryError) { scanFailed("حافظه برای اسکن این صفحه کافی نبود؛ صفحه بدون تغییر حفظ شد.") }
+            catch (_: Exception) { scanFailed("این صفحه برای اسکن خوانده نشد؛ صفحه بدون تغییر حفظ شد.") }
+        }
+    }
+
+    private fun scanFailed(message: String) {
+        scan = scan?.copy(stage = ReportScanState.Stage.FAILED, message = message)
+    }
+
+    /** Warps exactly the corners the user confirmed. */
+    fun confirmScanCrop(quad: DocumentDetector.Quad) {
+        val state = scan ?: return
+        val source = scanSource ?: return
+        if (state.stage != ReportScanState.Stage.CROP) return
+        if (!DocumentScanner.usable(quad, source.w, source.h)) {
+            scan = state.copy(quad = quad, message = "گوشه‌ها را طوری تنظیم کنید که کادر به هم نپیچد و بخش بزرگی از برگه را بپوشاند."); return
+        }
+        scan = state.copy(stage = ReportScanState.Stage.PROCESSING, quad = quad, message = "در حال صاف‌کردن صفحه…")
+        scanJob = viewModelScope.launch {
+            try {
+                val rectified = withContext(Dispatchers.Default) { DocumentScanner.rectify(source, quad) }
+                if (rectified == null) {
+                    scan = scan?.copy(stage = ReportScanState.Stage.CROP, message = "از این کادر صفحهٔ قابل استفاده‌ای ساخته نشد؛ گوشه‌ها را اصلاح کنید.")
+                    return@launch
+                }
+                scanRectified = rectified
+                showVariant(DocumentScanner.Output.RECTIFIED, 0)
+            } catch (e: CancellationException) { throw e }
+            catch (_: OutOfMemoryError) { scanFailed("حافظه برای صاف‌کردن این صفحه کافی نبود؛ صفحه بدون تغییر حفظ شد.") }
+            catch (_: Exception) { scanFailed("صاف‌کردن صفحه انجام نشد؛ صفحه بدون تغییر حفظ شد.") }
+        }
+    }
+
+    fun setScanOutput(output: DocumentScanner.Output) {
+        val state = scan ?: return
+        if (state.stage == ReportScanState.Stage.REVIEW && state.output != output) relaunchVariant(output, state.turns)
+    }
+
+    fun rotateScan() {
+        val state = scan ?: return
+        if (state.stage == ReportScanState.Stage.REVIEW) relaunchVariant(state.output, (state.turns + 1) % 4)
+    }
+
+    /** Back from review to the corner editor, keeping the user's corners. */
+    fun editScanCorners() {
+        val state = scan ?: return
+        if (state.stage != ReportScanState.Stage.REVIEW) return
+        scanRectified = null; scanVariant = null
+        scan = state.copy(stage = ReportScanState.Stage.CROP, review = null, message = "گوشه‌ها را اصلاح و دوباره تأیید کنید.")
+    }
+
+    private fun relaunchVariant(output: DocumentScanner.Output, turns: Int) {
+        scan = scan?.copy(stage = ReportScanState.Stage.PROCESSING, message = "در حال آماده‌سازی پیش‌نمایش…")
+        scanJob = viewModelScope.launch {
+            try { showVariant(output, turns) }
+            catch (e: CancellationException) { throw e }
+            catch (_: OutOfMemoryError) { scanFailed("حافظه برای پیش‌نمایش کافی نبود؛ صفحه بدون تغییر حفظ شد.") }
+            catch (_: Exception) { scanFailed("پیش‌نمایش اسکن آماده نشد؛ صفحه بدون تغییر حفظ شد.") }
+        }
+    }
+
+    private suspend fun showVariant(output: DocumentScanner.Output, turns: Int) {
+        val rectified = scanRectified ?: return
+        val variant = withContext(Dispatchers.Default) { DocumentScanner.variant(rectified.page, output, turns) }
+        val preview = withContext(Dispatchers.Default) { ScannerBitmaps.toBitmap(variant.image, PREVIEW_EDGE) }
+        scanVariant = variant
+        scan = scan?.copy(stage = ReportScanState.Stage.REVIEW, output = variant.output, turns = turns, review = preview,
+            outputWidth = variant.image.w, outputHeight = variant.image.h,
+            message = (rectified.notesFa + variant.reasonFa).distinct().joinToString("\n"))
+    }
+
+    /** Replaces the page with the scan; the original stays on disk and can be restored. */
+    fun acceptScan() {
+        val state = scan ?: return
+        val variant = scanVariant ?: return
+        if (state.stage != ReportScanState.Stage.REVIEW) return
+        if (busy) { scan = state.copy(message = "پردازش دیگری در جریان است؛ کمی بعد دوباره تأیید کنید."); return }
+        scan = state.copy(stage = ReportScanState.Stage.SAVING, message = "در حال ذخیرهٔ اسکن…")
+        scanJob = viewModelScope.launch {
+            try {
+                val original = pages.firstOrNull { it.id == state.pageId } ?: throw IllegalStateException("صفحه حذف شده است.")
+                val file = withContext(Dispatchers.IO) {
+                    val jpeg = ScannerBitmaps.jpeg(variant.image, FastOcrClient.MAX_IMAGE_BYTES)
+                    documents.saveScan(jpeg).also { scans.record(it, original) }
+                }
+                val scanned = ReportPage(java.util.UUID.randomUUID().toString(), file, ("اسکن · " + original.name).take(100))
+                replacePage(original.id, scanned)
+                nextScan()
+            } catch (e: CancellationException) { throw e }
+            catch (_: OutOfMemoryError) { scan = scan?.copy(stage = ReportScanState.Stage.REVIEW, message = "حافظه برای ذخیرهٔ اسکن کافی نبود؛ صفحهٔ اصلی بدون تغییر حفظ شد.") }
+            catch (e: Exception) {
+                scan = scan?.copy(stage = ReportScanState.Stage.REVIEW,
+                    message = e.message?.take(200) ?: "ذخیرهٔ اسکن انجام نشد؛ صفحهٔ اصلی بدون تغییر حفظ شد.")
+            }
+        }
+    }
+
+    /** Keep this page exactly as imported and continue with the next one. */
+    fun skipScan() { if (scan?.stage != ReportScanState.Stage.SAVING) nextScan() }
+
+    /** Close the scanner; every page not yet confirmed stays exactly as imported. */
+    fun closeScanner() {
+        if (scan?.stage == ReportScanState.Stage.SAVING) return
+        scanQueue = emptyList(); scanJob?.cancel(); scanSource = null; scanRectified = null; scanVariant = null; scan = null
+    }
+
+    /** Puts the untouched original back in place of a scanned page. */
+    fun revertScan(id: String) {
+        if (busy) return
+        val page = pages.firstOrNull { it.id == id } ?: return
+        val original = scans.originalOf(page) ?: return
+        if (!java.io.File(documents.directory, original.file).isFile) { error = "فایل اصلی این صفحه دیگر موجود نیست."; return }
+        replacePage(id, original.copy(id = java.util.UUID.randomUUID().toString()))
+    }
+
+    private fun replacePage(id: String, replacement: ReportPage) {
+        if (pages.none { it.id == id }) return
+        changePages(pages.map { if (it.id == id) replacement else it })
+        scanRevision++
     }
     fun rotate(id: String) = changePages(pages.map { if (it.id == id) it.copy(rotation = (it.rotation + 1) % 4) else it })
     fun remove(id: String) = changePages(pages.filter { it.id != id })
@@ -160,7 +345,8 @@ class WorkReportViewModel @JvmOverloads constructor(
     fun reset() = work {
         saveJob?.cancel()
         val empty = WorkReportDraft.Draft(emptyList(), emptyList(), emptyList(), "", "")
-        withContext(Dispatchers.IO) { persistLock.withLock { draft.save(empty); documents.prune(emptyList()) } }
+        closeScanner()
+        withContext(Dispatchers.IO) { persistLock.withLock { draft.save(empty); documents.prune(emptyList()); scans.clear() } }
         pages = emptyList(); recognized = emptyList(); rows = emptyList(); links = emptyList(); companyCounts = emptyMap(); periodNote = ""; start = ""; end = ""; invalidate()
     }
     /** One-time key entry; stored encrypted. Returns true when the key was valid and saved. */
@@ -265,6 +451,11 @@ class WorkReportViewModel @JvmOverloads constructor(
         comparison = result.first; sparseComparison = result.second
     }
     fun stop() { job?.cancel() }
+    override fun onCleared() { scanJob?.cancel(); super.onCleared() }
+    private companion object {
+        const val SCANNER_ENABLED = "document_scanner_enabled"
+        const val PREVIEW_EDGE = 1600
+    }
     private fun work(block: suspend () -> Unit) {
         if (busy) return
         busy = true; error = null

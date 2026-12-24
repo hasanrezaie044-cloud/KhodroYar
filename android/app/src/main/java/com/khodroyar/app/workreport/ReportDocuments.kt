@@ -166,6 +166,31 @@ class ReportDocuments(private val context: Context) {
         throw IllegalArgumentException("تصویر برای ارسال بیش از ۲۰ مگابایت است؛ برش نزدیک‌تر از جدول انتخاب کنید.")
     }
 
+    /**
+     * Source bitmap for the on-device scanner: up to 12 MP / 4096 px so the warp keeps the
+     * camera's detail, falling back to the regular 6 MP render on a low-memory device.
+     */
+    fun renderForScan(page: ReportPage): Bitmap =
+        try { render(page, 12_000_000, 4096) } catch (_: OutOfMemoryError) { render(page, 6_000_000, 3200) }
+
+    /** Stores a scanned page as a new private file; the original file is left untouched. */
+    fun saveScan(jpeg: ByteArray): String {
+        require(jpeg.size in 1..FastOcrClient.MAX_IMAGE_BYTES)
+        val used = directory.listFiles().orEmpty().filter { it.extension in setOf("pdf", "img") }.sumOf { it.length() }
+        require(used + jpeg.size <= 250_000_000L) {
+            "حجم سندهای این مقایسه از ۲۵۰ مگابایت بیشتر می‌شود؛ صفحه‌های اضافه را حذف یا گزارش را تقسیم کنید."
+        }
+        require(directory.usableSpace > jpeg.size * 2L + 20_000_000L) { "فضای خالی گوشی برای ذخیرهٔ اسکن کافی نیست." }
+        val file = File(directory, UUID.randomUUID().toString() + ".img")
+        try {
+            file.writeBytes(jpeg)
+        } catch (e: java.io.IOException) {
+            file.delete()
+            throw IllegalStateException("ذخیرهٔ اسکن انجام نشد؛ فضای خالی گوشی را بررسی کنید.", e)
+        }
+        return file.name
+    }
+
     fun prune(pages: List<ReportPage>) {
         val keep = pages.map { it.file }.toSet()
         directory.listFiles().orEmpty().filter { it.extension in setOf("pdf", "img") && it.name !in keep }.forEach { it.delete() }

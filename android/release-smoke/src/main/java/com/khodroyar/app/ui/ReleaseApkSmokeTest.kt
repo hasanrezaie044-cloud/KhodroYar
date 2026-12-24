@@ -208,6 +208,10 @@ class ReleaseApkSmokeTest {
             stage("three actual synthetic app services registered through the signed app's real form for 1405/07/05")
             tagged("nav-REPORTS").click()
             scrollTo(By.res("open-work-report"), "report-list").click()
+            // 6.9.0: the bundled on-device scanner is opt-in; the 6.8.1 import path stays the default.
+            assertFalse("Document scanner must be off by default", tagged("report-scanner-toggle").isChecked)
+            assertNull("No camera button while the scanner is off", device.findObject(By.res("report-camera")))
+            stage("on-device document scanner present and off by default; 6.8.1 import flow unchanged")
             tagged("report-import").click()
             stage("real SAF picker opened")
             find(By.textContains("khodroyar-online-review-fixture"), 20000).click()

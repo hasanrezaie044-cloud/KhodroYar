@@ -17,6 +17,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -59,6 +60,16 @@ fun WorkReportScreen(vm: WorkReportViewModel = viewModel()) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) vm.importDocuments(uris)
     }
+    // Optional scanner capture: the system camera app writes into app-private cache through
+    // FileProvider (no CAMERA permission); the file is copied by the normal import, then deleted.
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var captureFile by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
+        val file = captureFile?.let { java.io.File(it) }; captureFile = null
+        if (file != null) {
+            if (saved && file.length() > 0) vm.importDocuments(listOf(ReportCapture.uri(context, file))) { file.delete() } else file.delete()
+        }
+    }
     fun changePages(action: () -> Unit) {
         if (vm.rows.isEmpty() && vm.companyCounts.isEmpty()) action() else pageAction = action
     }
@@ -73,8 +84,25 @@ fun WorkReportScreen(vm: WorkReportViewModel = viewModel()) {
                 modifier = Modifier.testTag("report-import")) {
                 Icon(Icons.Outlined.AddPhotoAlternate, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("عکس / PDF")
             }
+            if (vm.scannerEnabled) {
+                Spacer(Modifier.width(8.dp))
+                FilledTonalButton(onClick = { changePages {
+                    try { val file = ReportCapture.newFile(context); captureFile = file.path; camera.launch(ReportCapture.uri(context, file)) }
+                    catch (_: Exception) { captureFile?.let { java.io.File(it).delete() }; captureFile = null; vm.showError("برنامهٔ دوربین در دسترس نیست؛ از «عکس / PDF» استفاده کنید.") }
+                } }, enabled = !vm.busy, modifier = Modifier.testTag("report-camera")) {
+                    Icon(Icons.Outlined.PhotoCamera, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("دوربین")
+                }
+            }
             Spacer(Modifier.weight(1f))
             if (vm.pages.isNotEmpty()) TextButton(onClick = { confirmReset = true }, enabled = !vm.busy) { Text("پاک کردن") }
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("اسکنر سند روی گوشی", style = MaterialTheme.typography.labelLarge)
+                Text("برش خودکار، صاف‌کردن و تنظیم دستی گوشه‌ها پیش از ارسال؛ بدون اینترنت و اختیاری.",
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(vm.scannerEnabled, vm::setScannerEnabled, enabled = !vm.busy, modifier = Modifier.testTag("report-scanner-toggle"))
         }
         if (vm.busy) {
             LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
@@ -159,6 +187,7 @@ fun WorkReportScreen(vm: WorkReportViewModel = viewModel()) {
         }
     }
     if (showPages) ReportPagesDialog(vm, onPreview = { preview = it }, onChange = ::changePages) { showPages = false }
+    vm.scan?.let { ReportScannerDialog(vm, it) }
     if (showRows) ReportRowsDialog(vm, onPreview = { row -> preview = vm.pages.firstOrNull { it.id == row.pageId } }) { showRows = false }
     if (showDetails) ReportDetailsDialog(vm, onPreview = { row -> preview = vm.pages.firstOrNull { it.id == row.pageId } }) { showDetails = false }
     editDay?.let { date -> ReportCountCorrectionDialog(vm, date) { editDay = null } }
@@ -295,6 +324,7 @@ private fun ReportPagesDialog(vm: WorkReportViewModel, onPreview: (ReportPage) -
     FullReportDialog(close, "صفحه‌های گزارش") {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(vm.pages, key = { it.id }) { page ->
+                val scanned = remember(page, vm.scanRevision) { vm.isScanned(page) }
                 SurfaceCard {
                     Text("${vm.pages.indexOf(page) + 1} · ${page.name}", maxLines = 2, style = MaterialTheme.typography.labelSmall)
                     TextButton(onClick = { onPreview(page) }, modifier = Modifier.fillMaxWidth()) {
@@ -305,6 +335,10 @@ private fun ReportPagesDialog(vm: WorkReportViewModel, onPreview: (ReportPage) -
                         IconButton(onClick = { onChange { vm.move(page.id, 1) } }, enabled = !vm.busy && page != vm.pages.last()) { Icon(Icons.Outlined.ArrowDownward, "صفحه عقب‌تر") }
                         IconButton(onClick = { onChange { vm.rotate(page.id) } }, enabled = !vm.busy) { Icon(Icons.Outlined.RotateRight, "چرخش ۹۰ درجه") }
                         IconButton(onClick = { onChange { vm.remove(page.id) } }, enabled = !vm.busy) { Icon(Icons.Outlined.DeleteOutline, "حذف صفحه") }
+                        if (scanned) IconButton(onClick = { onChange { vm.revertScan(page.id) } }, enabled = !vm.busy,
+                            modifier = Modifier.testTag("report-page-revert-scan")) { Icon(Icons.AutoMirrored.Outlined.Undo, "بازگرداندن عکس اصلی") }
+                        else if (vm.scannerEnabled) IconButton(onClick = { onChange { vm.scanPage(page.id) } }, enabled = !vm.busy && vm.scan == null,
+                            modifier = Modifier.testTag("report-page-scan")) { Icon(Icons.Outlined.DocumentScanner, "اسکن و صاف‌کردن صفحه") }
                     }
                 }
             }
