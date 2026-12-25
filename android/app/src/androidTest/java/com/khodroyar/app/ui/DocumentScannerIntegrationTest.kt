@@ -151,4 +151,61 @@ class DocumentScannerIntegrationTest {
         assertEquals(original, vm.pages.single())
         assertFalse(vm.isScanned(original))
     }
+    /** FastOCR answers failed/no_text_detected for an image page; nothing real is contacted. */
+    private class NoTextFastOcr : FastOcrClient.Transport {
+        val requests = mutableListOf<FastOcrClient.Request>()
+        override fun execute(request: FastOcrClient.Request): FastOcrClient.Response {
+            requests += request
+            fun response(body: String, status: Int = 200) = FastOcrClient.Response(status, body.toByteArray())
+            return when {
+                request.url == "${FastOcrClient.BASE}/v1/documents" -> response("""{"id":"doc-1","upload_url":"https://storage.example.test/upload-1"}""")
+                request.method == "PUT" -> response("")
+                request.url.endsWith("/start") -> response("", 202)
+                else -> response("""{"status":"failed","error":{"type":"invalid_request","code":"no_text_detected","message":"The API found no readable text in the file."}}""")
+            }
+        }
+    }
+
+    @Test fun noTextDetectedOffersAScanOfExactlyThatPageWithoutSendingAgain() {
+        val mock = NoTextFastOcr()
+        val vm = WorkReportViewModel(context.applicationContext as Application, FastOcrReportReader(FastOcrClient(mock, sleeper = {})))
+        viewModels.put("no-text", vm)
+        screen(vm)
+        compose.waitUntil(30000) { !vm.busy }
+        assertFalse("automatic scanning stays off", vm.scannerEnabled)
+        val file = photo()
+        compose.runOnIdle { vm.importDocuments(listOf(FileProvider.getUriForFile(context, "com.khodroyar.app.fileprovider", file))) }
+        compose.waitUntil(30000) { !vm.busy && vm.pages.size == 1 }
+        val original = vm.pages.single()
+        try {
+            compose.runOnIdle { assertTrue(vm.saveFastOcrKey("fok_live_synthetic_fixture_not_a_secret")); vm.recognizeFastOcr() }
+            compose.waitUntil(30000) { !vm.busy && vm.error != null }
+            val sent = mock.requests.size
+            assertEquals(4, sent) // create, PUT, start, one status poll; no output request after failure
+            val advice = requireNotNull(vm.noTextPage)
+            assertEquals(original.id, advice.pageId)
+            assertTrue(advice.canScan)
+            assertTrue(vm.error!!.contains("no_text_detected"))
+            assertTrue(vm.recognized.isEmpty() && vm.rows.isEmpty())
+            compose.onNodeWithTag("report-no-text-scan").assertExists().performClick()
+            compose.waitUntil(60000) { vm.scan?.stage == ReportScanState.Stage.CROP }
+            assertEquals(original.id, vm.scan!!.pageId)
+            assertNull(vm.noTextPage)
+            assertFalse("the one-off scan does not turn automatic scanning on", vm.scannerEnabled)
+            assertEquals("opening the scanner sends nothing", sent, mock.requests.size)
+            compose.onNodeWithTag("report-scan-crop-confirm").performClick()
+            compose.waitUntil(60000) { vm.scan?.stage == ReportScanState.Stage.REVIEW }
+            compose.onNodeWithTag("report-scan-accept").performClick()
+            compose.waitUntil(60000) { vm.scan == null && vm.pages.singleOrNull()?.id != original.id }
+            assertTrue(vm.isScanned(vm.pages.single()))
+            assertEquals("still nothing sent until the user reads online again", sent, mock.requests.size)
+            // A scanned page that still has no text gets advice, not another scan button.
+            compose.runOnIdle { vm.recognizeFastOcr() }
+            compose.waitUntil(30000) { !vm.busy && vm.error != null }
+            assertFalse(requireNotNull(vm.noTextPage).canScan)
+            compose.onNodeWithTag("report-no-text-scan").assertDoesNotExist()
+        } finally {
+            compose.runOnIdle { vm.clearFastOcrKey() }
+        }
+    }
 }

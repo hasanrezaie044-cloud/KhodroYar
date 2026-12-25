@@ -8,6 +8,17 @@ import kotlinx.coroutines.withContext
 class FastOcrReportReader(private val client: FastOcrClient = FastOcrClient()) {
     data class Result(val pages: List<OcrPage>, val rows: List<ReportRow>)
 
+    /**
+     * FastOCR reported `failed` for one page. [completed] keeps the pages that were already read
+     * (and paid for) in this run, so the caller does not have to throw their text away.
+     */
+    class PageFailed(
+        val pageId: String, val pageNumber: Int, val code: String?, val upload: ReportUpload.Kind,
+        val completed: Result, message: String, cause: Throwable,
+    ) : IllegalStateException(message, cause) {
+        val noText: Boolean get() = code == FastOcrClient.NO_TEXT_DETECTED
+    }
+
     suspend fun read(
         documents: ReportDocuments, pages: List<ReportPage>, key: String,
         progress: (String) -> Unit = {}, checkCancelled: () -> Unit = {},
@@ -27,6 +38,9 @@ class FastOcrReportReader(private val client: FastOcrClient = FastOcrClient()) {
                 }
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: FastOcrClient.DocumentFailed) {
+                throw PageFailed(page.id, i + 1, e.code, upload.kind, Result(read.toList(), rows.toList()),
+                    "${e.message} · صفحهٔ ${i + 1}: ${upload.describe()}", e)
             } catch (e: IllegalStateException) {
                 // Name the exact payload (format/size/pixels only) so a failure is diagnosable
                 // from a screenshot without guessing or another paid request.

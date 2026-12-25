@@ -75,6 +75,8 @@ class WorkReportViewModel @JvmOverloads constructor(
     private var scanVariant: DocumentScanner.Variant? = null
     /** Bumped on every scan/revert so the pages dialog re-reads scan markers. */
     var scanRevision by mutableStateOf(0); private set
+    /** FastOCR found no text on a page: the page it named, for the one-tap scan recovery. */
+    var noTextPage by mutableStateOf<ReportNoText?>(null); private set
 
     init {
         fastOcrKeySaved = fastOcrKeys.key() != null
@@ -98,7 +100,19 @@ class WorkReportViewModel @JvmOverloads constructor(
             }
         }
     }
-    fun clearError() { error = null }
+    fun clearError() { error = null; noTextPage = null }
+
+    /**
+     * Explicit recovery for a no_text_detected page: open the on-device scanner on exactly that
+     * page, whether or not automatic scanning is turned on. Nothing is sent; the user confirms
+     * the crop and then chooses to read online again.
+     */
+    fun scanNoTextPage() {
+        val target = noTextPage ?: return
+        if (busy || scan != null || !target.canScan || pages.none { it.id == target.pageId }) return
+        error = null; noTextPage = null
+        queueScans(listOf(target.pageId))
+    }
     fun showError(message: String) { error = message }
     private fun snapshot() = WorkReportDraft.Draft(pages, recognized, rows, start, end, links, periodNote, companyCounts)
     private fun persist() {
@@ -165,6 +179,7 @@ class WorkReportViewModel @JvmOverloads constructor(
             pages = withContext(Dispatchers.IO) { documents.import(uris, pages) }
         } finally { afterImport() }
         recognized = emptyList(); rows = emptyList(); links = emptyList(); companyCounts = emptyMap(); periodNote = ""; invalidate(); persist()
+        noTextPage = null
         // Photos go through the scanner only when the user turned it on; PDFs are usually
         // already scans and can be scanned per page from the pages list.
         if (scannerEnabled) queueScans(pages.filter { it.id !in before && it.pdfPage < 0 }.map { it.id })
@@ -339,6 +354,7 @@ class WorkReportViewModel @JvmOverloads constructor(
     private fun changePages(value: List<ReportPage>) {
         if (busy) return
         pages = value; recognized = emptyList(); rows = emptyList(); links = emptyList(); companyCounts = emptyMap(); periodNote = ""; invalidate(); persist()
+        if (noTextPage?.let { t -> value.none { it.id == t.pageId } } == true) noTextPage = null
         // Keep removed source files until explicit reset. This also makes interrupted
         // draft writes recoverable; no stale background prune can delete a fresh import.
     }
@@ -348,6 +364,7 @@ class WorkReportViewModel @JvmOverloads constructor(
         closeScanner()
         withContext(Dispatchers.IO) { persistLock.withLock { draft.save(empty); documents.prune(emptyList()); scans.clear() } }
         pages = emptyList(); recognized = emptyList(); rows = emptyList(); links = emptyList(); companyCounts = emptyMap(); periodNote = ""; start = ""; end = ""; invalidate()
+        noTextPage = null
     }
     /** One-time key entry; stored encrypted. Returns true when the key was valid and saved. */
     fun saveFastOcrKey(raw: String): Boolean {
@@ -360,9 +377,21 @@ class WorkReportViewModel @JvmOverloads constructor(
 
     /** Online only; no local OCR pass or model installation is required. */
     fun recognizeFastOcr() = work {
+        noTextPage = null
         val key = fastOcrKeys.key() ?: error("ابتدا کلید API خود را وارد کنید.")
         val context = currentCoroutineContext()
-        val result = reader.read(documents, pages, key, progress = { progress.value = it }) { context.ensureActive() }
+        val result = try {
+            reader.read(documents, pages, key, progress = { progress.value = it }) { context.ensureActive() }
+        } catch (e: FastOcrReportReader.PageFailed) {
+            // Pages read before the failure were already processed (and paid for): keep their text.
+            if (e.completed.pages.isNotEmpty()) applyReadResult(e.completed.pages, e.completed.rows,
+                "فقط صفحه‌های پیش از خطا خوانده شدند؛ با اصل سند بررسی کنید.")
+            val page = pages.firstOrNull { it.id == e.pageId }
+            val advice = page?.let { ReportNoText.from(e, scans.isScan(it)) } ?: throw e
+            noTextPage = advice
+            error = advice.messageFa()
+            return@work
+        }
         applyReadResult(result.pages, result.rows,
             "تعدادهای خوانده‌شده؛ با اصل سند بررسی کنید.")
     }

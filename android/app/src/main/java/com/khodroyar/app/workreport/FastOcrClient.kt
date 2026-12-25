@@ -24,6 +24,7 @@ class FastOcrClient(
         const val MAX_TEXT_BYTES = 2_000_000
         const val MAX_POLLS = 45
         const val POLL_MS = 2_000L
+        const val NO_TEXT_DETECTED = "no_text_detected"
     }
 
     /** Intentionally not a data class: toString must never print Authorization or bodies. */
@@ -83,7 +84,17 @@ class FastOcrClient(
     }
 
     data class Created(val id: String, val uploadUrl: String)
-    data class Status(val status: String, val pagesProcessed: Int, val pagesTotal: Int, val truncated: Boolean, val error: String?)
+    data class Status(val status: String, val pagesProcessed: Int, val pagesTotal: Int, val truncated: Boolean, val error: String?,
+                      val errorCode: String? = null)
+
+    /**
+     * The service processed the upload and reported `failed` (HTTP 200 with an error object).
+     * [code] is FastOCR's own failure code, e.g. `no_text_detected`, so callers can react to
+     * the exact cause instead of parsing a localized message.
+     */
+    class DocumentFailed(val code: String?, message: String) : IllegalStateException(message) {
+        val noText: Boolean get() = code == NO_TEXT_DETECTED
+    }
 
     private fun call(request: Request): JSONObject {
         val response = transport.execute(request)
@@ -125,9 +136,11 @@ class FastOcrClient(
 
     fun status(apiKey: String, id: String): Status {
         val json = call(Request("GET", "$BASE/v1/documents/$id", mapOf("Authorization" to "Bearer $apiKey")))
-        val error = json.optJSONObject("error")?.let { it.optString("code", "") + " " + it.optString("message", "") }?.trim()?.ifBlank { null }
+        val errorJson = json.optJSONObject("error")
+        val error = errorJson?.let { it.optString("code", "") + " " + it.optString("message", "") }?.trim()?.ifBlank { null }
+        val code = errorJson?.optString("code", "")?.trim()?.ifBlank { null }
         return Status(json.getString("status"), json.optInt("pages_processed", -1), json.optInt("pages_total", -1),
-            json.optBoolean("is_truncated", false), error)
+            json.optBoolean("is_truncated", false), error, code)
     }
 
     /** Bounded polling: a stalled job must not hang the screen forever. */
@@ -138,8 +151,8 @@ class FastOcrClient(
             val status = status(apiKey, id)
             when (status.status) {
                 "completed", "partial" -> return status
-                "failed" -> throw IllegalStateException("پردازش FastOCR ناموفق بود: ${status.error ?: "بدون توضیح"}" +
-                    if (status.error?.startsWith("no_text_detected") == true) " — سرویس در فایل ارسالی متن خوانا نیافت." else "")
+                "failed" -> throw DocumentFailed(status.errorCode, "پردازش FastOCR ناموفق بود: ${status.error ?: "بدون توضیح"}" +
+                    if (status.errorCode == NO_TEXT_DETECTED) " — سرویس در فایل ارسالی متن خوانا نیافت." else "")
             }
         }
         throw IllegalStateException("FastOCR در بازهٔ زمانی پاسخ نداد؛ بعداً دوباره تلاش کنید.")

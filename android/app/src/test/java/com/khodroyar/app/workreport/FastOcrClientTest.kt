@@ -125,9 +125,27 @@ class FastOcrClientTest {
         )
         val failure = runCatching { client(script).ocrPage("fok_live_x", "page-1.jpg", byteArrayOf(1, 2), "image/jpeg") }.exceptionOrNull()
         assertTrue(failure is IllegalStateException)
-        assertTrue(failure!!.message!!.contains("no_text_detected"))
+        assertTrue(failure is FastOcrClient.DocumentFailed)
+        assertEquals("no_text_detected", (failure as FastOcrClient.DocumentFailed).code)
+        assertTrue(failure.noText)
+        assertTrue(failure.message!!.contains("no_text_detected"))
         assertTrue(failure.message!!.contains("متن خوانا نیافت"))
         assertTrue(String(script.requests[0].body!!, Charsets.UTF_8).contains("\"filename\":\"page-1.jpg\""))
         assertEquals("image/jpeg", script.requests[1].headers["Content-Type"])
+    }
+
+    @Test fun otherFailureCodesAreKeptButAreNotNoText() = runBlocking {
+        val script = Script(
+            200 to """{"id":"d","upload_url":"https://up.example/put"}""",
+            200 to "",
+            200 to "",
+            200 to """{"status":"failed","error":{"type":"insufficient_credits","code":"buy_pages","message":"The account has no pages left."}}""",
+        )
+        val failure = runCatching { client(script).ocrPage("fok_live_x", "page-1.jpg", byteArrayOf(1, 2), "image/jpeg") }.exceptionOrNull()
+        val failed = failure as FastOcrClient.DocumentFailed
+        assertEquals("buy_pages", failed.code)
+        assertFalse(failed.noText)
+        assertFalse(failed.message!!.contains("متن خوانا نیافت"))
+        assertEquals(4, script.requests.size) // no output download after a failure
     }
 }

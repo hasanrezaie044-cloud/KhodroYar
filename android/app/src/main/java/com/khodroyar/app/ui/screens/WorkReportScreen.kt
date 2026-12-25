@@ -116,6 +116,14 @@ fun WorkReportScreen(vm: WorkReportViewModel = viewModel()) {
                 Text(message, Modifier.weight(1f), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 IconButton(onClick = vm::clearError) { Icon(Icons.Outlined.Close, "بستن خطا") }
             }
+            // FastOCR found no text on one page: offer the scan of exactly that page (nothing is sent).
+            vm.noTextPage?.takeIf { it.canScan }?.let { target ->
+                OutlinedButton(onClick = vm::scanNoTextPage, enabled = !vm.busy && vm.scan == null,
+                    modifier = Modifier.padding(horizontal = 12.dp).heightIn(min = 48.dp).testTag("report-no-text-scan")) {
+                    Icon(Icons.Outlined.DocumentScanner, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
+                    Text("اسکن همین صفحه (صفحهٔ ${target.pageNumber})")
+                }
+            }
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("work-report-list"), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (vm.pages.isEmpty()) item {
@@ -494,7 +502,7 @@ private fun FastOcrAssistDialog(vm: WorkReportViewModel, close: () -> Unit) {
                     Text("• $name" + if (pages.size > 1) " (${pages.size} صفحه)" else "", style = MaterialTheme.typography.bodySmall)
                 }
             }
-            Text("روی سرویس فقط با نام خنثی page-N.pdf ثبت می‌شوند؛ هیچ کپی اضافه‌ای روی گوشی ساخته یا متن استخراج‌شده ثبت (log) نمی‌شود.", style = MaterialTheme.typography.labelSmall)
+            Text("روی سرویس فقط با نام خنثی page-N.jpg/png یا page-N.pdf ثبت می‌شوند؛ هیچ کپی اضافه‌ای روی گوشی ساخته یا متن استخراج‌شده ثبت (log) نمی‌شود.", style = MaterialTheme.typography.labelSmall)
             ocrBlock?.let {
                 Text(it.messageFa + " (تنظیمات › اتصالات اینترنت و حریم خصوصی)", modifier = Modifier.testTag("report-fastocr-blocked"),
                     color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
