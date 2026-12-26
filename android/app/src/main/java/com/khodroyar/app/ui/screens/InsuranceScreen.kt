@@ -37,6 +37,8 @@ import androidx.compose.ui.unit.dp
 import com.khodroyar.app.core.jalali.Jalali
 import com.khodroyar.app.data.db.InsuranceEntity
 import com.khodroyar.app.data.repo.AppRepository
+import com.khodroyar.app.data.repo.effectiveDocumentDates
+import com.khodroyar.app.data.repo.syncDocumentDatesFromRecords
 import com.khodroyar.app.ui.components.*
 import com.khodroyar.app.ui.theme.AppDimens
 import kotlinx.coroutines.launch
@@ -354,6 +356,7 @@ private fun SuggestedDocument(label: String, icon: androidx.compose.ui.graphics.
 @Composable
 private fun InsuranceForm(repository: AppRepository, editingId: String?, initialType: String? = null, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val toast = LocalToast.current
 
     var type by remember { mutableStateOf(initialType ?: "بیمه شخص ثالث") }
@@ -433,6 +436,12 @@ private fun InsuranceForm(repository: AppRepository, editingId: String?, initial
                                     timestamp = System.currentTimeMillis().toString(),
                                 )
                             )
+                            // A renewal here also moves the Settings reminder date forward (6.9.2).
+                            runCatching { repository.syncDocumentDatesFromRecords() }
+                                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                            runCatching {
+                                com.khodroyar.app.notifications.ReminderScheduler.clearRenewedDocumentAlerts(context, repository.effectiveDocumentDates())
+                            }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
                             toast.show(if (editingId != null) "رکورد به‌روزرسانی شد" else "رکورد ثبت شد")
                             onClose()
                         }

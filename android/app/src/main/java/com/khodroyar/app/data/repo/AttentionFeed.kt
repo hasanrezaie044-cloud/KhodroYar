@@ -52,11 +52,13 @@ suspend fun AppRepository.attentionItems(today: String = Jalali.todayString()): 
         }
     }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
 
-    // Vehicle documents.
+    // Vehicle documents: Settings date and «بیمه و مدارک» records, latest wins (6.9.2).
+    val documents = settings.effectiveDocumentDates(runCatching { insurance.allOnce() }
+        .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrDefault(emptyList()))
     listOf(
-        Triple("body", "بیمه بدنه", settings.bodyInsuranceDate),
-        Triple("third-party", "بیمه شخص ثالث", settings.vehicleInsuranceDate),
-        Triple("inspection", "معاینه فنی", settings.inspectionDate),
+        Triple("body", "بیمه بدنه", documents[com.khodroyar.app.core.records.VehicleDocument.BODY].orEmpty()),
+        Triple("third-party", "بیمه شخص ثالث", documents[com.khodroyar.app.core.records.VehicleDocument.THIRD_PARTY].orEmpty()),
+        Triple("inspection", "معاینه فنی", documents[com.khodroyar.app.core.records.VehicleDocument.INSPECTION].orEmpty()),
     ).forEach { (key, label, date) ->
         val days = if (Jalali.parse(date) == null) null else Jalali.daysBetween(today, date)
         AttentionRules.document(key, label, date, days, Notifications.TARGET_INSURANCE)?.let(items::add)
@@ -70,7 +72,7 @@ suspend fun AppRepository.attentionItems(today: String = Jalali.todayString()): 
 
 /** Re-evaluated whenever a relevant table or setting changes. */
 fun AppRepository.attentionFeed(): Flow<List<AttentionItem>> =
-    merge(maintenanceInputsChanged().map { }, loans().map { }, settings.map { })
+    merge(maintenanceInputsChanged().map { }, loans().map { }, settings.map { }, insurance.observeAll().map { })
         .onStart { emit(Unit) }
         .conflate()
         .map { attentionItems() }

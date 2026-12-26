@@ -1,5 +1,6 @@
 package com.khodroyar.app.ai
 
+import com.khodroyar.app.data.repo.effectiveDocumentDates
 import com.khodroyar.app.core.analytics.Analytics
 import com.khodroyar.app.core.finance.MaintenanceType
 import com.khodroyar.app.core.finance.PurchaseCategory
@@ -300,7 +301,8 @@ class AgentToolExecutor(private val repo: AppRepository) : AgentToolRunner {
                 .append(if (left >= 0) " ($left روز مانده)" else " (${-left} روز گذشته)").append('\n')
             count++
         }
-        listOf("بیمه بدنه" to s.bodyInsuranceDate, "بیمه شخص ثالث" to s.vehicleInsuranceDate, "معاینه فنی" to s.inspectionDate)
+        val docs = s.effectiveDocumentDates(repo.insurance.allOnce())
+        com.khodroyar.app.core.records.VehicleDocument.entries.map { it.label to docs[it].orEmpty() }
             .filter { it.second.isNotBlank() }.forEach { (label, d) ->
                 val left = Jalali.daysBetween(today, d)
                 sb.append("- ").append(label).append(": انقضا ").append(d).append(if (left >= 0) " ($left روز مانده)" else " (${-left} روز گذشته)").append('\n')

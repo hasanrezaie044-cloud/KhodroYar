@@ -9,7 +9,10 @@ import kotlinx.coroutines.flow.first
 import com.khodroyar.app.core.finance.LoanCalculator
 import com.khodroyar.app.core.jalali.Jalali
 import com.khodroyar.app.data.prefs.SettingsStore
+import com.khodroyar.app.core.records.VehicleDocument
 import com.khodroyar.app.data.repo.AppRepository
+import com.khodroyar.app.data.repo.effectiveDocumentDates
+import com.khodroyar.app.data.repo.syncDocumentDatesFromRecords
 
 /**
  * Evaluates every enabled reminder once a day. Restores the legacy reminder set:
@@ -43,15 +46,20 @@ class ReminderWorker(context: Context, params: WorkerParameters) : CoroutineWork
             if (settings.remindMonthlySummary && ymd.day == 1) monthlySummary(ctx, repo, today)
             if (settings.remindInstallments) installments(ctx, repo, today)
             if (settings.remindOilChange) oilChange(ctx, repo)
+            // Renewals recorded in «بیمه و مدارک» count too: latest date wins (6.9.2).
+            runCatching { repo.syncDocumentDatesFromRecords() }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+            val documents = repo.effectiveDocumentDates()
+            fun date(doc: VehicleDocument) = documents[doc].orEmpty()
             if (settings.remindBodyInsurance) {
-                expiry(ctx, Notifications.ID_BODY_INSURANCE, "بیمه بدنه", settings.bodyInsuranceDate)
-            }
+                expiry(ctx, Notifications.ID_BODY_INSURANCE, "بیمه بدنه", date(VehicleDocument.BODY))
+            } else Notifications.cancel(ctx, Notifications.ID_BODY_INSURANCE)
             if (settings.remindVehicleInsurance) {
-                expiry(ctx, Notifications.ID_VEHICLE_INSURANCE, "بیمه شخص ثالث", settings.vehicleInsuranceDate)
-            }
+                expiry(ctx, Notifications.ID_VEHICLE_INSURANCE, "بیمه شخص ثالث", date(VehicleDocument.THIRD_PARTY))
+            } else Notifications.cancel(ctx, Notifications.ID_VEHICLE_INSURANCE)
             if (settings.remindInspection) {
-                expiry(ctx, Notifications.ID_INSPECTION, "معاینه فنی", settings.inspectionDate)
-            }
+                expiry(ctx, Notifications.ID_INSPECTION, "معاینه فنی", date(VehicleDocument.INSPECTION))
+            } else Notifications.cancel(ctx, Notifications.ID_INSPECTION)
             if (settings.remindBackup) backupReminder(ctx, settings.lastBackupAt, settings.backupIntervalDays)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -168,13 +176,14 @@ class ReminderWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
     /** 14 days before, 3 days before, and after expiry — the legacy thresholds. */
     private fun expiry(ctx: Context, id: Int, label: String, date: String) {
-        val days = ReminderScheduler.daysUntil(date) ?: return
+        // A renewed (or cleared) document must not leave the old "expired" alert in the shade.
+        val days = ReminderScheduler.daysUntil(date) ?: return Notifications.cancel(ctx, id)
         val body = when {
             days < 0 -> "$label منقضی شده است (تاریخ: $date)."
             days == 0 -> "$label امروز به پایان می‌رسد."
             days <= 3 -> "$label تا $days روز دیگر منقضی می‌شود (تاریخ: $date)."
             days <= 14 -> "$label تا $days روز دیگر منقضی می‌شود (تاریخ: $date)."
-            else -> return
+            else -> return Notifications.cancel(ctx, id)
         }
         if (days in 4..13) return // only the 14-day and 3-day windows fire
         Notifications.post(ctx, id, Notifications.CHANNEL_REMINDER, "یادآور $label", body)

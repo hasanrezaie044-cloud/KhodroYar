@@ -346,6 +346,11 @@ object Notifications {
         } catch (_: SecurityException) { false }
     }
 
+    /** Removes a reminder that no longer applies (e.g. the document was renewed). */
+    fun cancel(context: Context, id: Int) {
+        runCatching { NotificationManagerCompat.from(context).cancel(id) }
+    }
+
     fun cancelLiveService(context: Context) {
         runCatching { NotificationManagerCompat.from(context).cancel(ID_LIVE_SERVICE) }
     }

@@ -42,6 +42,8 @@ import com.khodroyar.app.security.BackupCrypto
 import com.khodroyar.app.data.legacy.LegacyBackup
 import com.khodroyar.app.data.prefs.AppSettings
 import com.khodroyar.app.data.repo.AppRepository
+import com.khodroyar.app.data.repo.effectiveDocumentDates
+import com.khodroyar.app.data.repo.syncDocumentDatesFromRecords
 import com.khodroyar.app.notifications.AutoBackupScheduler
 import com.khodroyar.app.notifications.AutoServiceScheduler
 import com.khodroyar.app.notifications.Notifications
@@ -432,6 +434,11 @@ fun SettingsScreen(
         // 6.6.0 (round 11 board 9): one card per document — date, days left, a time bar and the reminder switch;
         // the nearest due date first. Same three settings fields and reminder flags as before.
         item {
+            // 6.9.2: a renewal recorded in «بیمه و مدارک» moves these dates forward (never back).
+            LaunchedEffect(Unit) {
+                runCatching { repository.syncDocumentDatesFromRecords() }
+                    .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+            }
             Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
                 Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Outlined.NotificationsNone, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
@@ -450,7 +457,14 @@ fun SettingsScreen(
         ).sortedBy { d -> if (Jalali.parse(d.date) == null) Int.MAX_VALUE else Jalali.daysBetween(Jalali.todayString(), d.date) }
         docs.forEach { doc ->
             item(key = "expiry-${doc.key}") {
-                ExpiryCard(doc, onDate = { d -> doc.setDate(d) }, onRemind = { v ->
+                ExpiryCard(doc, onDate = { d ->
+                    doc.setDate(d)
+                    // Renewed here: drop the stale "expired" alert now, not at the next daily run.
+                    scope.launch {
+                        runCatching { ReminderScheduler.clearRenewedDocumentAlerts(context.applicationContext, repository.effectiveDocumentDates()) }
+                            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                    }
+                }, onRemind = { v ->
                     doc.setRemind(v)
                     ReminderScheduler.sync(context)
                     healthToken++

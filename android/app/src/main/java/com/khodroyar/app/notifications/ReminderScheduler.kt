@@ -118,6 +118,24 @@ object ReminderScheduler {
     }
 
     /** Days until a Jalali expiry date, or null when the date is empty/invalid. */
+    /**
+     * Clears the expiry alert of every reminder document that is no longer due (more than 14
+     * days left, or no date), right after the user renewed it, instead of waiting for the next
+     * daily run. Expired or soon-due documents keep their alert.
+     */
+    fun clearRenewedDocumentAlerts(context: Context, dates: Map<com.khodroyar.app.core.records.VehicleDocument, String>) {
+        dates.forEach { (doc, date) ->
+            val days = daysUntil(date)
+            if (days == null || days > 14) Notifications.cancel(context, notificationId(doc))
+        }
+    }
+
+    fun notificationId(doc: com.khodroyar.app.core.records.VehicleDocument): Int = when (doc) {
+        com.khodroyar.app.core.records.VehicleDocument.BODY -> Notifications.ID_BODY_INSURANCE
+        com.khodroyar.app.core.records.VehicleDocument.THIRD_PARTY -> Notifications.ID_VEHICLE_INSURANCE
+        com.khodroyar.app.core.records.VehicleDocument.INSPECTION -> Notifications.ID_INSPECTION
+    }
+
     fun daysUntil(date: String): Int? {
         if (Jalali.parse(date) == null) return null
         return Jalali.daysBetween(Jalali.todayString(), date)

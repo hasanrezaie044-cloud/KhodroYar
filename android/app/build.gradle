@@ -24,8 +24,8 @@ android {
         applicationId 'com.khodroyar.app'
         minSdk 24
         targetSdk 36
-        versionCode 691
-        versionName '6.9.1'
+        versionCode 692
+        versionName '6.9.2'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         vectorDrawables.useSupportLibrary = true
     }
