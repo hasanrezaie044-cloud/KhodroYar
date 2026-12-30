@@ -9,6 +9,7 @@ import androidx.exifinterface.media.ExifInterface
 import com.khodroyar.app.scanner.DocumentScanner
 import com.khodroyar.app.scanner.ScannerBitmaps
 import com.khodroyar.app.scanner.core.Gray
+import com.khodroyar.app.scanner.core.ImageOps
 import com.khodroyar.app.scanner.core.ScanPipeline
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -32,10 +33,13 @@ class ReportVisionPipeline(private val context: Context) {
     data class Prepared(val page: Gray, val grid: TableGrid.Grid, val notes: List<String>)
 
     /** Steps 1–4: decode with EXIF, find the sheet, rectify, enhance, find the grid. No model needed. */
-    suspend fun prepare(uri: Uri, onProgress: (Progress) -> Unit): Prepared {
+    suspend fun prepare(uri: Uri, quarterTurns: Int = 0, onProgress: (Progress) -> Unit): Prepared {
         onProgress(Progress(Stage.PREPARE))
         val bitmap = decode(uri) ?: throw PipelineException("تصویر باز نشد؛ فایل دیگری انتخاب کنید.")
-        val source = try { ScannerBitmaps.toGray(bitmap) } finally { bitmap.recycle() }
+        val decoded = try { ScannerBitmaps.toGray(bitmap) } finally { bitmap.recycle() }
+        // 7.0.1: the user's «چرخش» quarter turns (clockwise) come first; when the user turned the photo, no auto-turn.
+        val turns = ((quarterTurns % 4) + 4) % 4
+        val source = if (turns == 0) decoded else ImageOps.rotateRightAngle(decoded, turns * 90)
         currentCoroutineContext().ensureActive()
         val notes = mutableListOf<String>()
         val detection = DocumentScanner.detect(source)
@@ -43,10 +47,13 @@ class ReportVisionPipeline(private val context: Context) {
         val rectified = DocumentScanner.rectify(source, detection.quad)?.page ?: source.also { notes += "صاف‌کردن پرسپکتیو ممکن نشد." }
         val enhanced = DocumentScanner.variant(rectified, DocumentScanner.Output.GENTLE)
         if (!enhanced.safe) notes += enhanced.reasonFa
-        val page = ScanPipeline.downscaleTo(enhanced.image, WORK_LONG_EDGE)
+        val scaled = ScanPipeline.downscaleTo(enhanced.image, WORK_LONG_EDGE)
         currentCoroutineContext().ensureActive()
         onProgress(Progress(Stage.GRID))
-        val grid = TableGrid.detect(page) ?: throw PipelineException("جدولی در تصویر پیدا نشد. عکس را صاف، روشن و از کل برگه بگیرید.")
+        val settled = if (turns == 0) PageOrientation.settle(scaled) else PageOrientation.Result(scaled, TableGrid.detect(scaled), 0)
+        if (settled.turnedDegrees != 0) notes += "برگه به پهلو عکاسی شده بود؛ خودکار ${settled.turnedDegrees}° چرخانده شد. اگر وارونه است، دکمهٔ «چرخش» را بزنید."
+        val page = settled.page
+        val grid = settled.grid ?: throw PipelineException("جدولی در تصویر پیدا نشد. عکس را صاف، روشن و از کل برگه بگیرید؛ اگر برگه کج یا به پهلوست، «چرخش» را بزنید.")
         if (!grid.ruled) notes += "خطوط ستون‌ها پیدا نشد؛ ستون‌ها را مدل تشخیص می‌دهد و همهٔ ردیف‌ها نیاز به بازبینی دارند."
         return Prepared(page, grid, notes)
     }

@@ -50,6 +50,36 @@ object TableGrid {
         return if (rows.size >= 2) Grid(rows, listOf(0 until w), ruled = false, width = w, height = h) else null
     }
 
+    /**
+     * 7.0.1: true when a ruled grid looks like a report photographed sideways. Printed report cells hold horizontal
+     * text, so they are wider than tall; turned 90° the "rows" become tall and the "columns" thin. Needs ≥ 3 rows and
+     * ≥ 3 columns so a single wide box or a two-column note never triggers a turn.
+     */
+    fun looksSideways(grid: Grid): Boolean {
+        if (!grid.ruled || grid.rows.size < 3 || grid.columns.size < 3) return false
+        return median(grid.rows.map { it.last - it.first + 1 }) > SIDEWAYS_RATIO * median(grid.columns.map { it.last - it.first + 1 })
+    }
+
+    /**
+     * How strongly the grid has its header at the top: the header row of these reports is taller than a data row,
+     * so (first-row height − last-row height) / median row height. Used only to choose between the two quarter
+     * turns of a sideways page; ≈ 0 means "no evidence either way".
+     */
+    fun headerAtTopScore(grid: Grid): Double {
+        if (grid.rows.size < 3) return 0.0
+        val heights = grid.rows.map { it.last - it.first + 1 }
+        val m = median(heights).coerceAtLeast(1.0)
+        return (heights.first() - heights.last()) / m
+    }
+
+    private fun median(values: List<Int>): Double {
+        val s = values.sorted(); val n = s.size
+        return if (n % 2 == 1) s[n / 2].toDouble() else (s[n / 2 - 1] + s[n / 2]) / 2.0
+    }
+
+    /** Row height must exceed column width by this factor to count as sideways (normal reports are ≪ 1). */
+    const val SIDEWAYS_RATIO = 1.3
+
     /** Dark-pixel mask using a global Otsu threshold (the page is already shadow-corrected by the scanner). */
     internal fun threshold(g: Gray): BooleanArray {
         val hist = IntArray(256)

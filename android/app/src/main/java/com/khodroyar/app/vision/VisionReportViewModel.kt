@@ -29,6 +29,8 @@ class VisionReportViewModel(app: Application) : AndroidViewModel(app) {
     private val pipeline = ReportVisionPipeline(app)
 
     var image by mutableStateOf<Uri?>(null); private set
+    /** 7.0.1: the user's clockwise quarter turns of the photo («چرخش»); 0 lets the reader turn a sideways sheet itself. */
+    var quarterTurns by mutableStateOf(0); private set
     var progress by mutableStateOf<ReportVisionPipeline.Progress?>(null); private set
     var message by mutableStateOf(""); private set
     var notes by mutableStateOf<List<String>>(emptyList()); private set
@@ -45,7 +47,12 @@ class VisionReportViewModel(app: Application) : AndroidViewModel(app) {
 
     fun chooseImage(uri: Uri?) {
         if (busy) return
-        image = uri; result = null; comparison = null; confirmed = false; message = ""; notes = emptyList()
+        image = uri; quarterTurns = 0; result = null; comparison = null; confirmed = false; message = ""; notes = emptyList()
+    }
+
+    fun rotate() {
+        if (busy || image == null) return
+        quarterTurns = (quarterTurns + 1) % 4; result = null; comparison = null; confirmed = false; message = ""; notes = emptyList()
     }
 
     fun read() {
@@ -54,7 +61,7 @@ class VisionReportViewModel(app: Application) : AndroidViewModel(app) {
         message = ""; result = null; comparison = null; confirmed = false
         job = viewModelScope.launch {
             try {
-                val prepared = withContext(Dispatchers.Default) { pipeline.prepare(uri) { p -> progress = p } }
+                val prepared = withContext(Dispatchers.Default) { pipeline.prepare(uri, quarterTurns) { p -> progress = p } }
                 notes = prepared.notes
                 signature = prepared.grid.takeIf { it.ruled }?.columnSignature()
                 progress = ReportVisionPipeline.Progress(ReportVisionPipeline.Stage.LOAD)

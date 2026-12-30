@@ -68,7 +68,7 @@ fun VisionReportScreen(vm: VisionReportViewModel = viewModel()) {
         item { ModelCard(modelState, onDownload = { VisionModelManager.start(context)?.let { notice = it } },
             onPause = { VisionModelManager.pause() }, onDelete = { VisionModelManager.delete(context) }) }
         item {
-            ImageCard(vm.image, busy = vm.busy,
+            ImageCard(vm.image, vm.quarterTurns, busy = vm.busy, onRotate = vm::rotate,
                 onGallery = { runCatching { gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) } },
                 onCamera = ::openCamera, onRemove = { vm.chooseImage(null) })
         }
@@ -190,7 +190,7 @@ private fun ModelCard(state: VisionModelManager.State, onDownload: () -> Unit, o
 }
 
 @Composable
-private fun ImageCard(uri: Uri?, busy: Boolean, onGallery: () -> Unit, onCamera: () -> Unit, onRemove: () -> Unit) {
+private fun ImageCard(uri: Uri?, quarterTurns: Int, busy: Boolean, onRotate: () -> Unit, onGallery: () -> Unit, onCamera: () -> Unit, onRemove: () -> Unit) {
     val context = LocalContext.current
     var preview by remember(uri) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(uri) {
@@ -208,7 +208,14 @@ private fun ImageCard(uri: Uri?, busy: Boolean, onGallery: () -> Unit, onCamera:
     ElevatedCard(Modifier.fillMaxWidth().testTag("vision-image-card")) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("تصویر گزارش (یک صفحه)", fontWeight = FontWeight.Bold)
-            preview?.let { Image(it.asImageBitmap(), "پیش‌نمایش گزارش", Modifier.fillMaxWidth().heightIn(max = 320.dp).testTag("vision-preview"), contentScale = ContentScale.Fit) }
+            // 7.0.1: the preview shows the photo exactly as it will be read (after the user's «چرخش» turns).
+            val shown = remember(preview, quarterTurns) {
+                preview?.let { p ->
+                    if (quarterTurns % 4 == 0) p
+                    else runCatching { Bitmap.createBitmap(p, 0, 0, p.width, p.height, android.graphics.Matrix().apply { postRotate(quarterTurns * 90f) }, true) }.getOrDefault(p)
+                }
+            }
+            shown?.let { Image(it.asImageBitmap(), "پیش‌نمایش گزارش", Modifier.fillMaxWidth().heightIn(max = 320.dp).testTag("vision-preview"), contentScale = ContentScale.Fit) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onGallery, Modifier.weight(1f).testTag("vision-pick-gallery"), enabled = !busy) {
                     Icon(Icons.Outlined.PhotoLibrary, null); Spacer(Modifier.width(6.dp)); Text(if (uri == null) "گالری" else "تعویض", maxLines = 1)
@@ -216,6 +223,7 @@ private fun ImageCard(uri: Uri?, busy: Boolean, onGallery: () -> Unit, onCamera:
                 OutlinedButton(onCamera, Modifier.weight(1f).testTag("vision-pick-camera"), enabled = !busy) {
                     Icon(Icons.Outlined.PhotoCamera, null); Spacer(Modifier.width(6.dp)); Text("دوربین", maxLines = 1)
                 }
+                if (uri != null) IconButton(onRotate, Modifier.testTag("vision-image-rotate"), enabled = !busy) { Icon(Icons.Outlined.RotateRight, "چرخش ۹۰ درجه") }
                 if (uri != null) IconButton(onRemove, Modifier.testTag("vision-image-remove"), enabled = !busy) { Icon(Icons.Outlined.DeleteOutline, "حذف تصویر") }
             }
         }

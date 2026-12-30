@@ -133,6 +133,48 @@ class VisionReportReaderTest {
         assertEquals(t, ReportTemplate.fromJson(t.toJson()))
     }
 
+    // 7.0.1: a report shot sideways is turned upright (header on top) before rows are cut.
+    private fun uprightReport(): Gray {
+        val rowsY = listOf(80, 180) + (1..12).map { 180 + it * 50 } // a 100 px header, then twelve 50 px data rows
+        val colsX = listOf(60, 220, 380, 540, 700, 860, 1020)        // six 160 px columns: cells wider than tall
+        return page(1100, 840, rowsY, colsX)
+    }
+
+    @Test fun uprightReportIsNotTurned() {
+        val page = uprightReport()
+        val grid = TableGrid.detect(page)!!
+        assertFalse(TableGrid.looksSideways(grid))
+        assertTrue("header taller than the last row", TableGrid.headerAtTopScore(grid) > 0.5)
+        val settled = PageOrientation.settle(page)
+        assertEquals(0, settled.turnedDegrees)
+        assertTrue(settled.page === page)
+        assertEquals(13, settled.grid!!.rows.size)
+    }
+
+    @Test fun sidewaysReportIsTurnedUprightWithTheHeaderOnTop() {
+        for ((shotTurn, expectedFix) in listOf(90 to 270, 270 to 90)) {
+            val sideways = com.khodroyar.app.scanner.core.ImageOps.rotateRightAngle(uprightReport(), shotTurn)
+            assertTrue("$shotTurn: sideways detected", TableGrid.looksSideways(TableGrid.detect(sideways)!!))
+            val settled = PageOrientation.settle(sideways)
+            assertEquals("photo turned $shotTurn° is fixed by $expectedFix°", expectedFix, settled.turnedDegrees)
+            val grid = settled.grid!!
+            assertFalse(TableGrid.looksSideways(grid))
+            assertEquals(13, grid.rows.size)
+            assertEquals(6, grid.columns.size)
+            assertTrue("header row first", grid.rows.first().let { it.last - it.first } > 80)
+            assertEquals(1100, settled.page.w)
+        }
+    }
+
+    @Test fun narrowTwoColumnOrUnruledPagesAreNeverTurned() {
+        val twoCols = page(400, 900, listOf(50, 250, 450, 650, 850), listOf(100, 200, 300)) // tall cells but only 2 columns
+        assertEquals(0, PageOrientation.settle(twoCols).turnedDegrees)
+        val w = 800; val h = 400
+        val data = ByteArray(w * h) { 240.toByte() }
+        for (line in 0 until 4) for (y in 60 + line * 80 until 80 + line * 80) for (x in 100 until 700 step 3) data[y * w + x] = 30
+        assertEquals(0, PageOrientation.settle(Gray(w, h, data)).turnedDegrees)
+    }
+
     @Test fun unruledPageFallsBackToTextRowsAndBlankPageHasNoTable() {
         val w = 800; val h = 400
         val data = ByteArray(w * h) { 240.toByte() }
