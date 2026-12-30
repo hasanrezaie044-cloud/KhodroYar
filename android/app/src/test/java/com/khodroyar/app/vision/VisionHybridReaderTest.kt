@@ -68,7 +68,8 @@ class VisionHybridReaderTest {
      * (7–9 mostly the «٠» dot). [bend] = how far (px) the column rules drift sideways from the top of the table to
      * the bottom, as on a scanned sheet; [seed] changes every value (a different month).
      */
-    private fun sheet(firstRow: Int = 1, bend: Int = 0, seed: Int = 1): Sheet {
+    private fun sheet(firstRow: Int = 1, bend: Int = 0, seed: Int = 1,
+        extra: (g: Gray, centre: (Int, Int) -> Pair<Int, Int>, values: List<List<String>>) -> Unit = { _, _, _ -> }): Sheet {
         val widths = listOf(70, 170, 150, 150, 110, 110, 100, 90, 90, 90, 110) // RTL
         val rowH = 40; val top = 120; val left = 40
         val w = left * 2 + widths.sum(); val h = top + rowH * 41 + 60
@@ -118,6 +119,7 @@ class VisionHybridReaderTest {
             values += row
         }
         for (c in 0 until 11) { val (cx, cy) = centre(0, c); Draw.word(g, c % 2, cx, cy) } // header titles
+        extra(g, ::centre, values)
         return Sheet(g, values)
     }
 
@@ -224,6 +226,50 @@ class VisionHybridReaderTest {
             assertEquals("col $c", 2, res.groups.size + res.tiny.size)
             assertEquals(40, res.groups.sumOf { it.rows.size } + res.tiny.size)
         }
+    }
+
+    // ------------------------------------------------------------------ 7.0.5: stray marks, broken strokes, tails
+
+    @Test fun aStrayMarkBesideTheNumberIsNotReadAsADigit() {
+        // A «1»-like stroke near the left rule of a two-digit cell (on the phone photo: «25103» for 2573, «200» for 80).
+        var row = -1
+        val s = sheet(seed = 9) { g, centre, values ->
+            row = (1..40).first { values[it - 1][6].length == 2 }
+            val (cx, cy) = centre(row, 6)
+            Draw.rect(g, cx - 44, cy - Draw.H / 2, 2, Draw.H)
+        }
+        val ct = ClassicTable.analyse(s.page)!!
+        assertEquals(s.values[row - 1][6], ct.reader.read(row, 6).text)
+        assertReadsEveryDigitCell(s, ct)
+    }
+
+    @Test fun aStrokeBrokenAtAFaintJointIsJoinedButTwoWholeGlyphsAreNot() {
+        val ct = ClassicTable.analyse(sheet(seed = 2).page)!!
+        val h = ct.reader.digitHeight.roundToInt()
+        fun bar(x: Int, y: Int, w: Int, hh: Int): GlyphOps.Glyph {
+            val m = GlyphOps.Mask(w, hh); m.px.fill(true); return GlyphOps.Glyph(x, y, x + w, y + hh, w * hh, m)
+        }
+        // A whole left half and a partial right half, 1 px apart (an «8» printed in two pieces) → one glyph.
+        assertEquals(1, ct.reader.join(listOf(bar(0, 0, 4, h), bar(5, 0, 3, h / 2))).size)
+        // Two whole glyphs 1 px apart (a «2» touching the slash) stay two.
+        assertEquals(2, ct.reader.join(listOf(bar(0, 0, 6, h), bar(7, 0, 3, h))).size)
+        // A zero dot next to a digit stays a separate dot.
+        assertEquals(2, ct.reader.join(listOf(bar(0, 0, 4, h), bar(5, h / 2, 3, 3))).size)
+        // Pieces farther apart are never joined.
+        assertEquals(2, ct.reader.join(listOf(bar(0, 0, 4, h), bar(8, 0, 3, h / 2))).size)
+    }
+
+    @Test fun aTailCrossingFromTheRowAboveDoesNotSplitAWordGroup() {
+        // Long strokes of the row above cross the rule into a few word cells (Aban phone photo: 4 singleton groups).
+        val tailRows = listOf(4, 10, 17, 24)
+        val s = sheet(seed = 11) { g, centre, _ ->
+            for (r in tailRows) { val (cx, cy) = centre(r, 2); Draw.rect(g, cx - 55, cy - 26, 3, 16) }
+        }
+        val ct = ClassicTable.analyse(s.page)!!
+        val res = TextColumnClusters.group(ct.lattice.rows.size) { r -> ct.reader.cell(r, 2) }
+        val byWord = res.groups.map { g -> g.rows.map { s.values[it - 1][2] }.toSet() }
+        assertTrue("$byWord", byWord.all { it.size == 1 })
+        assertEquals("${res.groups.map { it.rows }} tiny ${res.tiny}", 2, res.groups.size + res.tiny.size)
     }
 
     // ------------------------------------------------------------------ helpers

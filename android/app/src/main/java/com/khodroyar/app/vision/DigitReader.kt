@@ -74,24 +74,77 @@ class DigitReader private constructor(
         val big = gs.filter { it.h >= 0.6 * h }
         val top = if (big.isEmpty()) null else GlyphOps.median(big.map { it.y0.toDouble() })
         val bot = if (big.isEmpty()) null else GlyphOps.median(big.map { it.y1.toDouble() })
-        var out = gs.filter { o ->
+        return gs.filter { o ->
             if (o.h > 1.6 * h || o.w > 3 * h) return@filter false
             if (o.h < 0.6 * h) {
-                if (o.area < 0.25 * dotArea || o.h < 2 || o.w < 2) return@filter false
+                if (o.area < SPECK_OF_DOT * dotArea || o.h < 2 || o.w < 2) return@filter false
                 if (o.area > 3 * dotArea && o.h < 0.3 * h) return@filter false
                 if (top != null && bot != null && !(o.cy >= top + 0.2 * (bot - top) && o.cy <= bot + 2)) return@filter false
             }
             true
         }
-        if (out.size > 1) {
-            val med = GlyphOps.median(out.map { it.cx })
-            val span = maxOf(2.5 * h, out.sumOf { it.w } * 1.2)
-            out = out.filter { kotlin.math.abs(it.cx - med) <= span }
+    }
+
+    /** Glyph runs: neighbours closer than [RUN_GAP] digit heights belong to one printed number. */
+    internal fun runs(gs: List<Glyph>): List<List<Glyph>> {
+        val out = mutableListOf<MutableList<Glyph>>()
+        for (o in gs.sortedBy { it.x0 }) {
+            val last = out.lastOrNull()
+            if (last != null && o.x0 - last.maxOf { it.x1 } <= RUN_GAP * digitHeight) last += o else out += mutableListOf(o)
         }
         return out
     }
 
-    internal fun glyphsOf(r: Int, c: Int): List<Glyph> = clean(GlyphOps.merge(GlyphOps.glyphs(cell(r, c))))
+    private val anchors = HashMap<Int, Double?>()
+    /** Typical distance (px) from a value's right end to the cell's right edge in column [c] (cells with one run). */
+    private fun anchor(c: Int): Double? = anchors.getOrPut(c) {
+        val d = (1 until lattice.rows.size).mapNotNull { r ->
+            val m = cell(r, c); val rs = runs(rawGlyphs(r, c, m)); if (rs.size == 1) (m.w - rs[0].maxOf { it.x1 }).toDouble() else null
+        }
+        if (d.size < 5) null else GlyphOps.median(d)
+    }
+
+    private fun rawGlyphs(r: Int, c: Int, m: Mask = cell(r, c)): List<Glyph> = clean(GlyphOps.merge(join(GlyphOps.glyphs(m))))
+
+    /**
+     * Joins the pieces of a stroke broken at a faint joint (phone photo: «8» → «0/1», «080/»): boxes ≤ [JOIN_GAP_PX]
+     * apart whose union is still one digit in size, one piece being partial ([JOIN_PART]) and neither a zero dot.
+     */
+    internal fun join(gs: List<Glyph>): List<Glyph> {
+        val h = digitHeight
+        val out = gs.toMutableList()
+        var changed = true
+        while (changed) {
+            changed = false
+            loop@ for (i in out.indices) for (j in i + 1 until out.size) {
+                val a = out[i]; val b = out[j]
+                val dx = maxOf(a.x0, b.x0) - minOf(a.x1, b.x1); val dy = maxOf(a.y0, b.y0) - minOf(a.y1, b.y1)
+                if (dx > JOIN_GAP_PX || dy > JOIN_GAP_PX) continue
+                val x0 = minOf(a.x0, b.x0); val x1 = maxOf(a.x1, b.x1); val y0 = minOf(a.y0, b.y0); val y1 = maxOf(a.y1, b.y1)
+                if (y1 - y0 > 1.3 * h || x1 - x0 > 1.0 * h) continue
+                if (minOf(a.h, b.h) < 0.3 * h && minOf(a.w, b.w) <= 0.4 * h) continue
+                if (minOf(a.h, b.h) >= JOIN_PART * h) continue
+                val m = Mask(x1 - x0, y1 - y0)
+                for (q in listOf(a, b)) for (yy in 0 until q.h) for (xx in 0 until q.w) if (q.mask[xx, yy]) m.px[(q.y0 - y0 + yy) * m.w + (q.x0 - x0 + xx)] = true
+                out[i] = Glyph(x0, y0, x1, y1, a.area + b.area, m); out.removeAt(j); changed = true; break@loop
+            }
+        }
+        return out.sortedBy { it.x0 }
+    }
+
+    /**
+     * The glyphs of one value. 7.0.5: when the cell holds separate runs of glyphs (a stray mark, the tail of the
+     * neighbouring row's number), the run whose right end sits where this column's values usually end is kept
+     * (7.0.4 kept everything within 2.5 digit heights of the median — «25103», «200» for «80» on the phone photo).
+     */
+    internal fun glyphsOf(r: Int, c: Int): List<Glyph> {
+        val m = cell(r, c)
+        val gs = rawGlyphs(r, c, m)
+        val rs = runs(gs)
+        if (rs.size <= 1) return gs
+        val a = anchor(c) ?: return rs.maxBy { run -> run.sumOf { it.area } }
+        return rs.minBy { run -> kotlin.math.abs((m.w - run.maxOf { it.x1 }) - a) }
+    }
 
     /**
      * 7.0.4: how many inked data cells of column [c] look like printed digits (every glyph ≤ 1.2 digit heights wide and
@@ -219,6 +272,17 @@ class DigitReader private constructor(
     companion object {
         /** Digit height assumed before it is measured (px at the 1300–2400 px working size of the test pages). */
         const val DEFAULT_H = 17.0
+        /**
+         * 7.0.5 (measured on 8 renderings of the 3 test pages + the Aban phone photo, 2560 numeric cells): a small
+         * glyph below this share of a zero dot's area is a speck (7.0.4: 0.25 — kept «0» tails such as «260»).
+         */
+        const val SPECK_OF_DOT = 0.5
+        /** Pieces of a stroke at most this many px apart are joined (a «8» printed in two halves read as «0/1»). */
+        const val JOIN_GAP_PX = 1
+        /** …and only when one piece is shorter than this share of a digit (two whole glyphs are never joined). */
+        const val JOIN_PART = 0.75
+        /** Glyphs farther apart than this many digit heights are separate runs; the cell keeps the run at its usual place. */
+        const val RUN_GAP = 1.5
         /** Largest first row number tried (a report continued over many pages). */
         const val MAX_OFFSET = 960
         private const val MAX_TIES = 12

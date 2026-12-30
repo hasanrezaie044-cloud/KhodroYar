@@ -365,28 +365,43 @@ class ReportVisionPipeline(private val context: Context) {
             currentCoroutineContext().ensureActive()
             onProgress(Progress(Stage.DIGITS, k, digitCols.size, 0, "ستون ${c + 1} «${titles[c].ifBlank { "—" }}»"))
             val date = c == classic.dateColumn || fields[c] == ReportField.DATE
-            var blank = 0; var low = 0; var unread = 0
+            var blank = 0; var low = 0; var unread = 0; var repaired = 0
+            val reads = dataRows.indices.map { r -> if (reader.cell(r + 1, c).count() == 0) null else reader.read(r + 1, c, date) }
+            // 7.0.5: the column's own agreement repairs what one cell got wrong (see DigitRepair).
+            val dateFixes = if (date) DigitRepair.dates(reads.map { it?.text }) else null
+            val cal = reader.calibration
             for (r in dataRows.indices) {
                 val lr = r + 1
-                if (reader.cell(lr, c).count() == 0) { values[r][c] = VisionOutputParser.Value("", 1f); blank++; continue }
-                val read = reader.read(lr, c, date)
+                val read = reads[r]
+                if (read == null) { values[r][c] = VisionOutputParser.Value("", 1f); blank++; continue }
                 cellsLog += listOf(lr, c + 1, read.text, read.margin?.let { Math.round(it * 10000) / 10000.0 })
                 if (read.text.isEmpty()) {
                     failed[r][c] = "روی خانه علامت یا مهر هست و رقمی تشخیص داده نشد"; unread++; continue
                 }
                 val m = read.margin
-                values[r][c] = VisionOutputParser.Value(read.text, when { m == null -> 0.95f; m >= LOW_MARGIN -> 0.9f; else -> 0.45f })
+                var text = read.text
+                var note: String? = null
+                when {
+                    dateFixes != null -> dateFixes[r]?.let { f -> text = f.text; note = f.review; if (f.how != DigitRepair.How.KEPT) repaired++ }
+                    c == reader.rowColumn && cal != null ->
+                        DigitRepair.rowNumber(text, lr + cal.offset, cal.rowsMatched, cal.rowsTotal)?.let { text = it; repaired++ }
+                    else -> DigitRepair.zeros(text).let { if (it != text) { text = it; repaired++ } }
+                }
+                if (text != read.text) diag?.log("REPAIR", "ستون ${c + 1} ردیف $lr: «${read.text}» → «$text»")
+                values[r][c] = VisionOutputParser.Value(text, when { m == null -> 0.95f; m >= LOW_MARGIN -> 0.9f; else -> 0.45f })
                 if (m != null && m < LOW_MARGIN) { review[r][c] = "دو رقم این خانه به هم شبیه بودند؛ بازبینی کنید"; low++ }
-                if (date && ClassicTable.validDate(read.text) == null) review[r][c] = "تاریخ خوانده‌شده معتبر نیست؛ بازبینی کنید"
-                if (!date && read.text.length > 1 && read.text.startsWith("0")) review[r][c] = "عدد با صفر شروع شده؛ احتمالاً یک نقطه یا لکه هم خوانده شده"
+                if (note != null) review[r][c] = note
+                if (!date && text.length > 1 && text.startsWith("0")) review[r][c] = "عدد با صفر شروع شده؛ احتمالاً یک نقطه یا لکه هم خوانده شده"
                 if (review[r][c] != null && (m == null || m >= LOW_MARGIN)) low++
-                if (c == reader.rowColumn) {
-                    val expected = (lr + (reader.calibration?.offset ?: 0)).toString()
-                    if (read.text != expected) review[r][c] = "شمارهٔ ردیف با ترتیب نمی‌خواند (انتظار $expected)"
+                if (c == reader.rowColumn && cal != null && text != (lr + cal.offset).toString()) {
+                    review[r][c] = "شمارهٔ ردیف با ترتیب نمی‌خواند (انتظار ${lr + cal.offset})"
                 }
             }
+            if (!date && c != reader.rowColumn) for (r in DigitRepair.repeats(dataRows.indices.map { values[it][c]?.text })) {
+                if (review[r][c] == null && failed[r][c] == null) { review[r][c] = "این عدد در ردیف دیگری از همین ستون هم خوانده شد (ستون اعداد یکتا)؛ بازبینی کنید"; low++ }
+            }
             diag?.log("DIGITS", "ستون ${c + 1} «${titles[c].ifBlank { "—" }}»: ${dataRows.size - blank} خانه خوانده شد · $blank خالی · " +
-                "$low برای بازبینی (شباهت دو رقم <${LOW_MARGIN}، تاریخ نامعتبر یا صفر ابتدای عدد) · $unread بدون رقم قابل‌تشخیص")
+                "$low برای بازبینی (شباهت دو رقم <${LOW_MARGIN}، تاریخ نامعتبر یا خارج از ترتیب، صفر ابتدای عدد) · $unread بدون رقم قابل‌تشخیص · $repaired با هم‌خوانی ستون اصلاح شد")
         }
         diag?.step("digits", linkedMapOf("columns" to digitCols.map { it + 1 }, "ms" to System.currentTimeMillis() - started,
             "lowMargin" to LOW_MARGIN, "cells" to cellsLog))
@@ -421,6 +436,22 @@ class ReportVisionPipeline(private val context: Context) {
                     diag?.verdict(id, "«${lit.text}» → ${members.size} ردیف")
                 }
                 done++
+            }
+        }
+        // 7.0.5: one spelling per word across the text columns (the model read «اصلهان» for some groups of «اصفهان»).
+        if (textCols.isNotEmpty()) {
+            val rowsOf = HashMap<String, Int>()
+            for (r in dataRows.indices) for (c in textCols) values[r][c]?.text?.takeIf { it.isNotBlank() }?.let { rowsOf[it] = (rowsOf[it] ?: 0) + 1 }
+            val fixes = TextVocabulary.merge(rowsOf)
+            if (fixes.isNotEmpty()) {
+                val best = HashMap<String, Float>()
+                for (r in dataRows.indices) for (c in textCols) values[r][c]?.let { v -> best[v.text] = maxOf(best[v.text] ?: 0f, v.confidence) }
+                for (r in dataRows.indices) for (c in textCols) {
+                    val v = values[r][c] ?: continue
+                    val to = fixes[v.text] ?: continue
+                    values[r][c] = VisionOutputParser.Value(to, maxOf(v.confidence, best[to] ?: 0f))
+                }
+                fixes.forEach { (a, b) -> diag?.log("REPAIR", "متن «$a» (${rowsOf[a]} ردیف) → «$b»") }
             }
         }
         return dataRows.mapIndexed { r, range ->

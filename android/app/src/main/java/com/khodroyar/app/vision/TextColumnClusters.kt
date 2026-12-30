@@ -24,12 +24,36 @@ object TextColumnClusters {
 
     data class Result(val groups: List<Group>, val blank: List<Int>, val tiny: List<Int>)
 
+    /**
+     * 7.0.5: ink touching the top/bottom of a cell and shorter than this share of it is a tail crossing the rule from
+     * the row above/below. Measured on 8 renderings (3 pages + the phone photo): 95 → 80 groups, still 0 impure
+     * members against the audited text truth; the phone photo 15 → 9 groups (6 fewer model calls). 0.5 dropped real
+     * letters on Ordibehesht (169 groups, 2 impure).
+     */
+    const val EDGE_TAIL = 0.3
+    /** Ink farther than this many cell heights from the word… */
+    const val STRAY_GAP = 1.0
+    /** …and with less than this share of the word's ink is a stray mark (a stroke from another row, a dot). */
+    const val STRAY_SHARE = 0.3
+
+    /** The word itself: tails from the neighbouring rows dropped, then small runs of ink far from the word. */
+    internal fun mainInk(gs: List<GlyphOps.Glyph>, w: Int, h: Int): List<GlyphOps.Glyph> {
+        val inner = gs.filterNot { (it.y0 <= 1 || it.y1 >= h - 1) && it.h < EDGE_TAIL * h }.ifEmpty { return gs }
+        val runs = mutableListOf<MutableList<GlyphOps.Glyph>>()
+        for (g in inner.sortedBy { it.x0 }) {
+            val last = runs.lastOrNull()
+            if (last != null && g.x0 - last.maxOf { it.x1 } <= STRAY_GAP * h) last += g else runs += mutableListOf(g)
+        }
+        val biggest = runs.maxOf { r -> r.sumOf { it.area } }
+        return runs.filter { r -> r.sumOf { it.area } >= STRAY_SHARE * biggest }.flatten()
+    }
+
     internal class Signature(val v: DoubleArray, val aspect: Double)
 
     internal fun signature(a: GlyphOps.Mask): Signature? {
-        // Specks (< 8 px components) are dropped first.
+        // Specks (< 8 px components) are dropped first, then tails and stray marks ([mainInk]).
         val keep = GlyphOps.Mask(a.w, a.h)
-        GlyphOps.glyphs(a, minArea = 8, dropRules = false).forEach { g ->
+        mainInk(GlyphOps.glyphs(a, minArea = 8, dropRules = false), a.w, a.h).forEach { g ->
             for (y in 0 until g.h) for (x in 0 until g.w) if (g.mask[x, y]) keep.px[(g.y0 + y) * a.w + g.x0 + x] = true
         }
         var n = 0; var x0 = a.w; var x1 = -1; var y0 = a.h; var y1 = -1
