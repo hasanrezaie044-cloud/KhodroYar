@@ -19,15 +19,30 @@ android {
         version = release(37) { minorApiLevel = 1 }
     }
     buildToolsVersion '36.0.0'
+    // Big round PART B: NDK for the offline report-reader runtime (llama.cpp, pinned in src/main/cpp/CMakeLists.txt).
+    ndkVersion '28.2.13676358'
 
     defaultConfig {
         applicationId 'com.khodroyar.app'
         minSdk 24
         targetSdk 36
-        versionCode 692
-        versionName '6.9.2'
+        versionCode 700
+        versionName '7.0.0'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         vectorDrawables.useSupportLibrary = true
+        // Real runtime only for arm64-v8a release builds; every other ABI ships a ~10 KB stub so the APK
+        // keeps installing everywhere it installs today (32-bit ARM phones, x86 emulators).
+        ndk { abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64', 'x86' }
+        externalNativeBuild {
+            cmake { arguments '-DANDROID_STL=c++_static', '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON' }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path 'src/main/cpp/CMakeLists.txt'
+            version '3.31.6'
+        }
     }
 
     androidResources {
@@ -69,6 +84,7 @@ android {
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             signingConfig signingConfigs.release
+            externalNativeBuild { cmake { arguments '-DKY_VISION_RUNTIME=ON' } }
         }
         debug {
             minifyEnabled false
@@ -91,6 +107,8 @@ android {
         resources {
             excludes += ['/META-INF/{AL2.0,LGPL2.1}']
         }
+        // 7.0.0: compress libkyvision.so in the APK (smaller Bazaar download); Android extracts it at install.
+        jniLibs { useLegacyPackaging = true }
     }
 
     // Internal Compose/repository tests target debug only. Black-box release

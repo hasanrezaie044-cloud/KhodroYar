@@ -247,7 +247,7 @@ private fun VehicleDialog(settings: AppSettings, onDismiss: () -> Unit, onSave: 
                     supportingText = { Text(if (plateOk) tr("دو رقم، حرف، سه رقم، کد استان", "Two digits, letter, three digits, region")
                         else tr("قالب پلاک درست نیست", "Plate format is not valid")) },
                     modifier = Modifier.fillMaxWidth())
-                Text(tr("فقط روی همین گوشی ذخیره می‌شود و در پشتیبان رمزنگاری‌شده می‌آید.", "Stored on this phone only and included in the encrypted backup."),
+                Text(tr("فقط روی همین گوشی ذخیره می‌شود و در فایل پشتیبان می‌آید.", "Stored on this phone only and included in the backup file."),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },

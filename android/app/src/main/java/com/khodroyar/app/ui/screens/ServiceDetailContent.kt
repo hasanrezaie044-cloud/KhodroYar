@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Notes
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -129,6 +130,10 @@ internal fun ServiceDetailContent(s: ServiceEntity, rates: Rates?) {
         s.missionFood.takeIf { it != 0.0 }?.let { Triple(Icons.Outlined.Restaurant, "غذای مأموریت", "${amount(it)} تومان") },
         s.missionToll.takeIf { it != 0.0 }?.let { Triple(Icons.Outlined.Toll, "عوارض مأموریت", "${amount(it)} تومان") },
         s.missionFine.takeIf { it != 0.0 }?.let { Triple(Icons.Outlined.Gavel, "جریمهٔ مأموریت", "${amount(it)} تومان") },
+        // Big round A1: the free-text «توضیحات» typed on the form.
+        s.description.trim().takeIf { it.isNotEmpty() }?.let {
+            Triple(androidx.compose.material.icons.Icons.AutoMirrored.Outlined.Notes, "توضیحات", it)
+        },
     )
     if (rows.isNotEmpty()) PaperCard(contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)) {
         rows.forEachIndexed { index, (icon, label, value) ->
@@ -177,6 +182,7 @@ internal fun shareService(context: Context, s: ServiceEntity) {
         if (s.km > 0) add("کیلومتر: ${money(s.km)}")
         if (s.hours > 0) add("ساعت کارکرد: ${Analytics.formatHours(s.hours)}")
         if (s.requestNumber.isNotBlank()) add("شماره درخواست: ${s.requestNumber}")
+        if (s.description.isNotBlank()) add("توضیحات: ${s.description.trim()}")
         add("درآمد: ${money(s.income)} تومان")
     }.joinToString("\n")
     val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)

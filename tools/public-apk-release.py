@@ -53,8 +53,8 @@ def digest(path):
     return result.hexdigest()
 
 
-# Room schema of the audited release; MIGRATION_9_10 added the deletable traffic routes.
-ROOM_VERSION = 10
+# Room schema of the audited release; MIGRATION_9_10 added the deletable traffic routes, MIGRATION_10_11 (7.0.0) the service description.
+ROOM_VERSION = 11
 
 
 def verified_proof(apk, verification, expected_head):

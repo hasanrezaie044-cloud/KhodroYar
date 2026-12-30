@@ -1,0 +1,173 @@
+package com.khodroyar.app.vision
+
+import android.app.Application
+import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.khodroyar.app.core.jalali.Jalali
+import com.khodroyar.app.core.rates.ServiceType
+import com.khodroyar.app.data.db.ServiceEntity
+import com.khodroyar.app.data.repo.AppRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * State of «گزارش‌خوان هوشمند آفلاین». The model is loaded only inside [read] and freed in its `finally`;
+ * [release] (screen left / ViewModel cleared) cancels and frees immediately. App records change only via
+ * [insertFromReport] / [applyKm], both called after an explicit confirmation dialog.
+ */
+class VisionReportViewModel(app: Application) : AndroidViewModel(app) {
+    private val repository = AppRepository(app)
+    private val store = VisionModelStore(app)
+    private val templates = ReportTemplateStore(app)
+    private val pipeline = ReportVisionPipeline(app)
+
+    var image by mutableStateOf<Uri?>(null); private set
+    var progress by mutableStateOf<ReportVisionPipeline.Progress?>(null); private set
+    var message by mutableStateOf(""); private set
+    var notes by mutableStateOf<List<String>>(emptyList()); private set
+    var result by mutableStateOf<ReportRead?>(null); private set
+    var confirmed by mutableStateOf(false); private set
+    var comparison by mutableStateOf<VisionReportComparison.Result?>(null); private set
+    var lastStats by mutableStateOf(""); private set
+    /** Column boundaries of the last ruled page (saved as the template on confirmation). */
+    var signature by mutableStateOf<List<Float>?>(null); private set
+
+    private var job: Job? = null
+    @Volatile private var session: VisionSession? = null
+    val busy: Boolean get() = job?.isActive == true
+
+    fun setImage(uri: Uri?) {
+        if (busy) return
+        image = uri; result = null; comparison = null; confirmed = false; message = ""; notes = emptyList()
+    }
+
+    fun read() {
+        val uri = image ?: return
+        if (busy) return
+        message = ""; result = null; comparison = null; confirmed = false
+        job = viewModelScope.launch {
+            try {
+                val prepared = withContext(Dispatchers.Default) { pipeline.prepare(uri) { p -> progress = p } }
+                notes = prepared.notes
+                signature = prepared.grid.takeIf { it.ruled }?.columnSignature()
+                progress = ReportVisionPipeline.Progress(ReportVisionPipeline.Stage.LOAD)
+                val before = VisionSession.memory(getApplication())
+                val opened = withContext(Dispatchers.IO) { VisionSession.open(getApplication(), store) }
+                session = opened
+                val read = try {
+                    withContext(Dispatchers.Default) { pipeline.read(prepared, opened, templates.load()) { p -> progress = p } }
+                } finally {
+                    session = null
+                    withContext(Dispatchers.IO) { opened.close() }
+                }
+                result = read
+                lastStats = "${read.rows.size} ردیف در ${read.elapsedMs / 1000} ثانیه · حافظهٔ آزاد پیش از اجرا ${VisionFormat.size(before.availBytes)}"
+            } catch (e: CancellationException) {
+                message = "خواندن متوقف شد؛ مدل از حافظه آزاد شد."
+                throw e
+            } catch (e: VisionSession.OpenException) {
+                message = e.userMessage
+            } catch (e: ReportVisionPipeline.PipelineException) {
+                message = e.userMessage
+            } catch (_: OutOfMemoryError) {
+                message = "حافظه کافی نبود؛ برنامه‌های دیگر را ببندید و دوباره امتحان کنید."
+            } catch (e: Exception) {
+                message = "خواندن انجام نشد (${e.javaClass.simpleName})."
+            } finally {
+                progress = null
+            }
+        }
+    }
+
+    fun cancel() { session?.cancel(); job?.cancel() }
+
+    /** Leaving the screen: stop and free the model right away. */
+    fun release() {
+        session?.cancel()
+        job?.cancel()
+    }
+
+    override fun onCleared() { release(); super.onCleared() }
+
+    // ---------------------------------------------------------------- manual review
+    fun editCell(rowIndex: Int, column: Int, text: String) {
+        val r = result ?: return
+        result = r.copy(rows = r.rows.map { row ->
+            if (row.index != rowIndex) row else row.copy(cells = row.cells.mapIndexed { c, cell ->
+                if (c != column) cell else {
+                    val checked = CellRules.check(cell.field, text)
+                    cell.copy(raw = text, value = checked.value, readable = checked.readable, issue = checked.issue,
+                        confidence = 1f, needsReview = !checked.readable || checked.issue.isNotEmpty())
+                }
+            }, issue = "")
+        })
+        confirmed = false; comparison = null
+    }
+
+    fun deleteRow(rowIndex: Int) {
+        val r = result ?: return
+        result = r.copy(rows = r.rows.filter { it.index != rowIndex }.mapIndexed { i, row -> row.copy(index = i + 1) })
+        confirmed = false; comparison = null
+    }
+
+    /** User accepts the reviewed table: remembers the form structure (template), then compares with the app. */
+    fun confirmAndCompare(saveTemplate: Boolean) {
+        val r = result ?: return
+        confirmed = true
+        val columnSignature = signature
+        if (saveTemplate && columnSignature != null && columnSignature.size == r.headers.size) templates.save(ReportTemplate(r.headers.size, columnSignature, r.headers))
+        viewModelScope.launch {
+            val rows = r.rows
+            val dates = rows.mapNotNull { com.khodroyar.app.core.text.PersianInput.date(it.date) }
+            if (dates.isEmpty()) { message = "هیچ ردیفی تاریخ معتبر ندارد؛ مقایسه ممکن نیست."; return@launch }
+            val services = repository.servicesInRangeOnce(dates.min(), dates.max())
+            comparison = VisionReportComparison.compare(rows, services.map { it.toCompare() })
+        }
+    }
+
+    private fun ServiceEntity.toCompare() = VisionReportComparison.AppService(id, date, startTime, km, origin, destination,
+        ServiceType.fromWire(type).label)
+
+    /** Confirmed insert of a report-only row as a new service. Returns the Persian outcome. */
+    fun insertFromReport(row: ReportRowRead, type: ServiceType, km: Double, onDone: (String) -> Unit) {
+        viewModelScope.launch {
+            val outcome = runCatching {
+                val date = com.khodroyar.app.core.text.PersianInput.date(row.date) ?: error("تاریخ معتبر نیست")
+                val carType = repository.ratesFor(Jalali.parse(date)?.year ?: Jalali.currentYear()).defaultCarType.wire
+                repository.addService(date, type, carType, km, 0.0, 0.0, row.value(ReportField.TIME), "",
+                    row.value(ReportField.ORIGIN), row.value(ReportField.DESTINATION), "", "", 0, 0.0, 0.0, 0.0,
+                    description = "ثبت از گزارش‌خوان آفلاین (ردیف ${row.index})")
+            }.fold({ "سرویس ${row.date} ثبت شد." }, { "ثبت نشد: ${it.message}" })
+            refreshComparison()
+            onDone(outcome)
+        }
+    }
+
+    /** Confirmed correction of ONLY the kilometres of one existing service. */
+    fun applyKm(appId: String, km: Double, onDone: (String) -> Unit) {
+        viewModelScope.launch {
+            val outcome = runCatching {
+                val entity = repository.service(appId) ?: error("سرویس پیدا نشد")
+                repository.updateService(entity.copy(km = km))
+            }.fold({ "کیلومتر سرویس اصلاح شد." }, { "اصلاح نشد: ${it.message}" })
+            refreshComparison()
+            onDone(outcome)
+        }
+    }
+
+    private suspend fun refreshComparison() {
+        val r = result ?: return
+        val dates = r.rows.mapNotNull { com.khodroyar.app.core.text.PersianInput.date(it.date) }
+        if (dates.isEmpty()) return
+        comparison = VisionReportComparison.compare(r.rows, repository.servicesInRangeOnce(dates.min(), dates.max()).map { it.toCompare() })
+    }
+
+    fun clearMessage() { message = "" }
+}

@@ -45,9 +45,14 @@ internal object PersonnelStats {
     fun km(s: ServiceEntity): Double = if (ServiceType.fromWire(s.type) in ServiceType.FIXED_AMOUNT_TYPES) 0.0 else s.km
 
     fun month(services: List<ServiceEntity>, year: Int, month: Int): PersonnelMonth {
-        val prefix = "$year/${month.toString().padStart(2, '0')}/"
-        val inMonth = services.filter { it.date.startsWith(prefix) }
+        val inMonth = inMonth(services, year, month)
         return PersonnelMonth(year, month, inMonth.size, inMonth.sumOf(::km))
+    }
+
+    /** The services of one booklet month (same `yyyy/MM/` rule as [month]), in the order the DAO returned them. */
+    fun inMonth(services: List<ServiceEntity>, year: Int, month: Int): List<ServiceEntity> {
+        val prefix = "$year/${month.toString().padStart(2, '0')}/"
+        return services.filter { it.date.startsWith(prefix) }
     }
 
     /** The booklet for [year], newest month first: up to the current month this year, all twelve for past years. */
@@ -211,14 +216,19 @@ fun PersonnelDetailScreen(
                 }
             }
 
-            // 4) The latest services with this person.
-            Text("سرویس‌های اخیر با ایشان", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(top = 6.dp))
+            // 4) The services with this person in the selected booklet month (e.g. «دی»), not just the latest ones.
+            val monthServices = remember(services, year, selectedMonth) { PersonnelStats.inMonth(services, year, selectedMonth) }
+            Text("سرویس‌های ${Jalali.monthName(selectedMonth)} $year با ایشان",
+                style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(top = 6.dp).testTag("personnel-recent-title"))
             if (services.isEmpty()) {
                 Text("هنوز سرویسی به این شخص پیوند داده نشده است.", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant,
                     modifier = Modifier.testTag("personnel-recent-empty"))
+            } else if (monthServices.isEmpty()) {
+                Text("در ${Jalali.monthName(selectedMonth)} سرویسی با ایشان ثبت نشده است.", style = MaterialTheme.typography.bodyMedium,
+                    color = scheme.onSurfaceVariant, modifier = Modifier.testTag("personnel-recent-empty"))
             } else PaperCard(Modifier.testTag("personnel-recent"), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
-                services.take(5).forEachIndexed { index, s ->
+                monthServices.forEachIndexed { index, s ->
                     if (index > 0) HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.6f))
                     PersonnelServiceRow(s, today) { openRecord = RecordKey(RecordKind.SERVICE, s.id) }
                 }

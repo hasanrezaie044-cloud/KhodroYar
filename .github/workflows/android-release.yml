@@ -82,7 +82,7 @@ jobs:
     if: ${{ inputs.mode != 'ui-only' && inputs.mode != 'diagnostics' }}
     name: Signed APK Release (JDK 25)
     runs-on: ubuntu-latest
-    timeout-minutes: 55
+    timeout-minutes: 80
     permissions:
       # Private delivery stays the default. An explicit publish_apk=true permits
       # a public candidate artifact; the final Release waits for BOTH test jobs.
@@ -136,7 +136,7 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
-          packages: 'platforms;android-37.1 platforms;android-${{ env.ANDROID_COMPILE_SDK }} build-tools;${{ env.ANDROID_BUILD_TOOLS }} platform-tools'
+          packages: 'platforms;android-37.1 platforms;android-${{ env.ANDROID_COMPILE_SDK }} build-tools;${{ env.ANDROID_BUILD_TOOLS }} platform-tools ndk;28.2.13676358 cmake;3.31.6'
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -234,8 +234,21 @@ jobs:
           BYTES=$(stat -c %s "$APK")
           # 6.2.0 baseline 4,956,241 B. 6.8.0: the owner lifted the hard cap (round 15 answer); this guard only
           # catches accidental bloat (6.7.0 was 5,103,701 B). The map library (MapLibre) is NOT in the APK.
-          LIMIT=5600000
-          test "$BYTES" -le "$LIMIT" || { echo "APK $BYTES B exceeds the 6.8.0 bloat guard of $LIMIT B"; exit 1; }
+          # 7.0.0: the owner approved bundling the offline report-reader runtime (llama.cpp, arm64-v8a, compressed;
+          # 6.9.2 was 4,913,792 B). The model itself is never in the APK (audited below).
+          LIMIT=13000000
+          test "$BYTES" -le "$LIMIT" || { echo "APK $BYTES B exceeds the 7.0.0 bloat guard of $LIMIT B"; exit 1; }
+          python3 - "$APK" <<'PY'
+          import sys, zipfile
+          z = zipfile.ZipFile(sys.argv[1])
+          libs = {i.filename: (i.file_size, i.compress_size) for i in z.infolist() if i.filename.endswith('/libkyvision.so')}
+          for abi in ('arm64-v8a', 'armeabi-v7a', 'x86_64', 'x86'):
+              assert f'lib/{abi}/libkyvision.so' in libs, f'missing libkyvision.so for {abi} (the APK must keep installing there)'
+          real = libs['lib/arm64-v8a/libkyvision.so']
+          assert real[0] > 2_000_000, f'arm64 runtime looks like the stub: {real}'
+          assert all(v[0] < 200_000 for k, v in libs.items() if '/arm64-v8a/' not in k), libs
+          print('::notice title=Offline vision runtime (bytes raw/compressed)::' + ', '.join(f'{k}={v[0]}/{v[1]}' for k, v in sorted(libs.items())))
+          PY
           test "$BYTES" -lt 30000000 || { echo "APK exceeds the 30 MB online-only budget"; exit 1; }
           echo "::notice title=Signed APK size::$BYTES bytes; limit $LIMIT bytes (6.2.0 baseline 4956241)"
 
@@ -300,7 +313,7 @@ jobs:
           proof = json.loads(path.read_text())
           import re as _re
           room = int(_re.search(r'APP_DATABASE_SCHEMA_VERSION\s*=\s*(\d+)', Path('android/app/src/main/java/com/khodroyar/app/data/db/AppDatabase.kt').read_text()).group(1))
-          assert room == 10, f'Unexpected Room schema version {room}'
+          assert room == 11, f'Unexpected Room schema version {room}'
           proof.update(package='com.khodroyar.app', version_name='${{ steps.version.outputs.version_name }}',
               version_code=int('${{ steps.version.outputs.version_code }}'), head_sha=subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
               certificate_sha256='03bfbc3575667403c3259fae345f3eb1ad3045373cb62123be376ef4898caaf0',

@@ -18,3 +18,7 @@
 # Annotation-only artifacts pulled in for R8 (jsr305 / error_prone).
 -dontwarn javax.annotation.**
 -dontwarn com.google.errorprone.annotations.**
+
+# Big round PART B: the offline report-reader runtime (libkyvision.so) binds these by JNI name.
+-keep class com.khodroyar.app.vision.VisionNative { native <methods>; }
+-keep interface com.khodroyar.app.vision.VisionNative$TokenListener { boolean onToken(java.lang.String, float); }

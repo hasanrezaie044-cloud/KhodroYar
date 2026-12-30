@@ -185,6 +185,8 @@ object LegacyBackup {
                 delivered = o.boolOr("delivered", false),
                 // Backups made before 6.2.0 have no personnel links: those services restore unlinked.
                 personnelIds = o.str("personnelIds"),
+                // Backups made before the big round (DB v11) have no description: those services restore without one.
+                description = o.str("description"),
             )
         }
 

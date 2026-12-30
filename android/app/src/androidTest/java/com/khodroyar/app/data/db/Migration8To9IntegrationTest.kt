@@ -21,7 +21,7 @@ class Migration8To9IntegrationTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val name = "migration-8-9-test.db"
     private fun build() = Room.databaseBuilder(context, AppDatabase::class.java, name)
-        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10).build()
+        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11).build()
 
     @After fun cleanup() { context.deleteDatabase(name) }
 
@@ -30,6 +30,7 @@ class Migration8To9IntegrationTest {
         build().apply { openHelper.writableDatabase; close() }
         SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
             db.execSQL("ALTER TABLE services DROP COLUMN personnelIds")
+            db.execSQL("ALTER TABLE services DROP COLUMN description") // big round (version 11) column
             db.execSQL("INSERT INTO personnel (id, name, personnelCode, costCenter, phone, timestamp) VALUES ('p-ali', 'علی رضایی', '1001', '', '', 't')")
             db.execSQL("INSERT INTO personnel (id, name, personnelCode, costCenter, phone, timestamp) VALUES ('p-maryam', 'مریم احمدی', '1002', '', '', 't')")
             val rows = listOf(

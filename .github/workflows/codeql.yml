@@ -47,7 +47,7 @@ jobs:
       - uses: android-actions/setup-android@v3
         if: matrix.language == 'java-kotlin'
         with:
-          packages: 'platforms;android-37.1 platforms;android-36 build-tools;36.0.0 platform-tools'
+          packages: 'platforms;android-37.1 platforms;android-36 build-tools;36.0.0 platform-tools ndk;28.2.13676358 cmake;3.31.6'
       - uses: gradle/actions/setup-gradle@v4
         if: matrix.language == 'java-kotlin'
         with:

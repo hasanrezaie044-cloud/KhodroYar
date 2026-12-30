@@ -19,3 +19,7 @@ android/local.properties
 # Owner-local checkpoints/private delivery. Never commit APKs or publish private keys.
 .khodroyar-backups/
 .khodroyar-private/
+
+# Big round PART B: pinned llama.cpp source downloaded by CMake at build time (never vendored).
+android/.native-cache/
+android/app/.cxx/

@@ -132,6 +132,13 @@ val MIGRATION_9_10 = object : Migration(9, 10) {
     }
 }
 
+/** Big round A1: the free-text service description («توضیحات»). Existing rows get an empty description. */
+val MIGRATION_10_11 = object : Migration(10, 11) {
+    override fun migrate(database: SupportSQLiteDatabase) {
+        database.execSQL("ALTER TABLE services ADD COLUMN description TEXT NOT NULL DEFAULT ''")
+    }
+}
+
 object TrafficRouteSeed {
     fun createTable(database: SupportSQLiteDatabase) {
         database.execSQL("""

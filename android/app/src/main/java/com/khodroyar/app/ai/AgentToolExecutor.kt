@@ -131,7 +131,8 @@ class AgentToolExecutor(private val repo: AppRepository) : AgentToolRunner {
                 (amt("amount")?.let { " · هزینه $it" } ?: "") + (a.dbl("km")?.let { " · ${n(it)} کیلومتر" } ?: "") +
                 " · تاریخ ${a.str("date") ?: Jalali.todayString()}"
             "add_fuel" -> "ثبت سوخت: ${a.dbl("liters")?.let { n(it) }} لیتر · ${amt("total_cost")}" +
-                " · ${fuelTypeOf(a).label} · تاریخ ${a.str("date") ?: Jalali.todayString()}"
+                " · ${fuelTypeOf(a).label}" + (a.dbl("km")?.let { " · کیلومترشمار ${n(it)}" } ?: "") +
+                " · تاریخ ${a.str("date") ?: Jalali.todayString()}"
             "create_reminder" -> "ایجاد یادآور: «${a.str("title")}» · انقضا ${a.str("expiry_date")}" +
                 (a.str("company")?.let { " · $it" } ?: "") + (amt("cost")?.let { " · $it" } ?: "")
             "update_expense", "update_maintenance", "update_fuel" -> {
@@ -425,11 +426,14 @@ class AgentToolExecutor(private val repo: AppRepository) : AgentToolRunner {
         val date = call.str("date") ?: Jalali.todayString()
         val type = fuelTypeOf(call)
         val carType = repo.ratesFor(curYear()).defaultCarType.wire
+        val km = call.dbl("km") ?: 0.0
         val before = repo.fuelsByPrefixOnce("").size
-        repo.addFuel(date, type.wire, liters, total, carType)
+        repo.addFuel(date, type.wire, liters, total, carType, km)
         val after = repo.fuelsByPrefixOnce("")
         val saved = after.size == before + 1 && after.any { it.date == date && it.liters == liters && it.total == total }
-        return if (saved) ToolOutcome(true, "ثبت شد و در پایگاه‌داده تأیید شد: ${n(liters)} لیتر سوخت · ${n(total)} تومان · $date")
+        // A4: a saved fill-up with an odometer reading updates «کیلومتر فعلی» through «ثبت کیلومتر» (forward only).
+        val odometer = if (saved && km > 0 && repo.advanceOdometerFromFuel(km)) " · کیلومتر فعلی: ${n(km)}" else ""
+        return if (saved) ToolOutcome(true, "ثبت شد و در پایگاه‌داده تأیید شد: ${n(liters)} لیتر سوخت · ${n(total)} تومان · $date$odometer")
         else ToolOutcome(false, "ثبت سوخت تأیید نشد. لطفاً بخش سوخت را بررسی کنید.")
     }
 

@@ -155,6 +155,35 @@ fun SettingsScreen(
         restorePreview = preview
     }
 
+    /** A3: the manual backup — the complete export as plain JSON in Documents/KhodroYar/Backups, no password. */
+    fun savePlainBackup() {
+        scope.launch {
+            busyText = "در حال ساخت پشتیبان…"
+            try {
+                val json = repository.exportBackupJson()
+                val omitted = com.khodroyar.app.data.backup.BackupAttachmentCodec.omittedAttachmentCount(json) +
+                    com.khodroyar.app.data.backup.AssistantBackup.missingImageCount(json)
+                val name = com.khodroyar.app.data.backup.BackupFiles.plainBackupName()
+                val uri = withContext(Dispatchers.IO) {
+                    com.khodroyar.app.data.backup.DocumentsBackups.write(context, name, json.toByteArray(Charsets.UTF_8))
+                }
+                if (uri == null) toast.show("ذخیرهٔ پشتیبان انجام نشد؛ فضای خالی دستگاه را بررسی کنید")
+                else {
+                    repository.markBackupDone()
+                    val place = com.khodroyar.app.data.backup.DocumentsBackups.placeLabel()
+                    toast.show(if (omitted == 0) "پشتیبان در $place/$name ذخیره شد"
+                        else "پشتیبان در $place/$name ذخیره شد؛ $omitted پیوست یا تصویر گفتگو که پیدا نشد یا از سقف حجم بیشتر بود در آن نیست.")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                toast.show(e.message ?: "ساخت پشتیبان انجام نشد")
+            } finally {
+                busyText = null
+            }
+        }
+    }
+
     fun createEncrypted(password: CharArray, share: Boolean) {
         scope.launch {
             busyText = "در حال ساخت و رمزنگاری پشتیبان…"
@@ -193,7 +222,7 @@ fun SettingsScreen(
                 when (picked.kind) {
                     BackupCrypto.Kind.ENCRYPTED_PASSWORD -> { pickedBytes = picked.bytes; passwordError = null; passwordPurpose = "open" }
                     BackupCrypto.Kind.ENCRYPTED_DEVICE -> showOpened(EncryptedBackups.openWithDeviceKey(picked.bytes).json, "device")
-                    BackupCrypto.Kind.LEGACY_PLAINTEXT -> showOpened(EncryptedBackups.legacyText(picked.bytes), "legacy")
+                    BackupCrypto.Kind.LEGACY_PLAINTEXT -> showOpened(EncryptedBackups.legacyText(picked.bytes), "plain")
                     BackupCrypto.Kind.UNKNOWN -> toast.show("قالب این فایل شناخته نشد؛ فایل پشتیبان خودرویار (.kyb یا .json قدیمی) را انتخاب کنید.")
                 }
             } catch (e: CancellationException) {
@@ -494,7 +523,7 @@ fun SettingsScreen(
         item {
             SwitchRow(
                 "پشتیبان‌گیری خودکار روزانه",
-                "رمزنگاری‌شده با کلید امن همین گوشی، در فضای خصوصی برنامه (۱۴ روز آخر). با حذف برنامه پاک می‌شود و به گوشی دیگر منتقل نمی‌شود؛ برای انتقال، پشتیبان رمزدار بسازید.",
+                "فایل JSON بدون رمز در پوشهٔ ${AutoBackup.PLACE} (۱۴ روز آخر). با حذف برنامه پاک نمی‌شود و روی گوشی دیگر هم باز می‌شود؛ هر کسی که به فایل‌های گوشی دسترسی دارد می‌تواند آن را بخواند.",
                 settings.autoBackupEnabled,
             ) { v ->
                 repository.updateSettings { it.copy(autoBackupEnabled = v) }
@@ -524,24 +553,24 @@ fun SettingsScreen(
                     Icons.Outlined.Backup,
                 ) {
                     scope.launch {
-                        busyText = "در حال ساخت پشتیبان خودکار رمزنگاری‌شده…"
+                        busyText = "در حال ساخت پشتیبان خودکار…"
                         val ok = try { AutoBackup.run(context, force = true) } finally { busyText = null }
-                        toast.show(if (ok) "پشتیبان خودکار رمزنگاری‌شده ساخته شد" else "ساخت پشتیبان انجام نشد")
+                        toast.show(if (ok) "پشتیبان در ${AutoBackup.PLACE} ذخیره شد" else "ساخت پشتیبان انجام نشد؛ فضای خالی دستگاه را بررسی کنید")
                     }
                 }
             }
         }
         item {
-            ActionRow("بازگردانی از پشتیبان خودکار", "نسخه‌های رمزنگاری‌شدهٔ روزانهٔ همین گوشی", Icons.Outlined.History) {
+            ActionRow("بازگردانی از پشتیبان خودکار", "نسخه‌های روزانهٔ پوشهٔ ${AutoBackup.PLACE}", Icons.Outlined.History) {
                 showAutoPicker = true
             }
         }
         item {
             ActionRow(
-                "ذخیرهٔ پشتیبان رمزدار روی دستگاه",
-                "AES-256-GCM با رمز شما؛ انتخاب مسیر و ساخت فایل .kyb",
+                "ذخیرهٔ پشتیبان روی دستگاه",
+                "فایل JSON کامل، بدون رمز، در پوشهٔ ${com.khodroyar.app.data.backup.DocumentsBackups.placeLabel()}",
                 Icons.Outlined.SaveAlt,
-            ) { passwordError = null; passwordPurpose = "save" }
+            ) { savePlainBackup() }
         }
         item {
             ActionRow("اشتراک‌گذاری پشتیبان رمزدار", "ارسال فایل رمزنگاری‌شده با پیام‌رسان یا ایمیل", Icons.Outlined.Share) {
@@ -557,7 +586,7 @@ fun SettingsScreen(
             LaunchedEffect(healthToken) { legacyDownloads = withContext(Dispatchers.IO) { AutoBackup.legacyDownloadCount(context) } }
             if (legacyDownloads > 0) SurfaceCard(Modifier.testTag("legacy-plaintext-downloads")) {
                 Text("پشتیبان‌های قدیمی رمزنگاری‌نشده", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.error)
-                Text("$legacyDownloads فایل پشتیبان خودکار نسخه‌های قبلی به‌صورت رمزنگاری‌نشده در پوشهٔ Download/${AutoBackup.FOLDER} است و برنامه‌های دیگر با دسترسی فایل می‌توانند آن‌ها را بخوانند. اگر به آن‌ها نیاز ندارید حذفشان کنید (پشتیبان‌های جدید رمزنگاری‌شده‌اند).",
+                Text("$legacyDownloads فایل پشتیبان خودکار نسخه‌های خیلی قدیمی در پوشهٔ Download/${AutoBackup.FOLDER} مانده است. پشتیبان‌های جدید در ${AutoBackup.PLACE} ذخیره می‌شوند؛ اگر به فایل‌های قدیمی نیاز ندارید حذفشان کنید.",
                     style = MaterialTheme.typography.bodySmall)
                 TextButton(onClick = { confirmDeleteLegacy = true }, modifier = Modifier.testTag("legacy-plaintext-delete")) {
                     Text("حذف فایل‌های رمزنگاری‌نشدهٔ قدیمی", color = MaterialTheme.colorScheme.error)
@@ -643,6 +672,7 @@ fun SettingsScreen(
                         when (restoreKind) {
                             "encrypted" -> InfoRow("نوع فایل", "رمزدار · AES-256-GCM ✓", valueColor = MaterialTheme.colorScheme.primary)
                             "device" -> InfoRow("نوع فایل", "پشتیبان خودکار رمزنگاری‌شده ✓", valueColor = MaterialTheme.colorScheme.primary)
+                            "plain" -> InfoRow("نوع فایل", "JSON بدون رمز")
                             else -> {
                                 InfoRow("نوع فایل", "رمزنگاری‌نشده (قدیمی)", valueColor = MaterialTheme.colorScheme.error)
                                 Text("این فایل با نسخهٔ قدیمی و بدون رمزنگاری ساخته شده است. بازگردانی کامل انجام می‌شود؛ پس از آن ساخت پشتیبان رمزدار پیشنهاد می‌شود.",
@@ -763,10 +793,11 @@ fun SettingsScreen(
         AutoBackupPickerDialog(entries, onDismiss = { showAutoPicker = false }, onPick = { entry ->
             showAutoPicker = false
             scope.launch {
-                busyText = "در حال رمزگشایی پشتیبان خودکار…"
+                busyText = "در حال خواندن پشتیبان خودکار…"
                 try {
-                    val bytes = withContext(Dispatchers.IO) { entry.file.inputStream().use { BackupCrypto.readBounded(it) } }
-                    showOpened(EncryptedBackups.openWithDeviceKey(bytes).json, "device")
+                    val bytes = withContext(Dispatchers.IO) { com.khodroyar.app.data.backup.DocumentsBackups.read(context, entry.uri) }
+                    if (entry.encrypted) showOpened(EncryptedBackups.openWithDeviceKey(bytes).json, "device")
+                    else showOpened(EncryptedBackups.legacyText(bytes), "plain")
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -787,7 +818,7 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { confirmDeleteLegacy = false },
             title = { Text("حذف پشتیبان‌های رمزنگاری‌نشده؟") },
-            text = { Text("فقط فایل‌های khodroyar-auto-*.json که خودِ برنامه در Download/${AutoBackup.FOLDER} ساخته بود حذف می‌شوند. اطلاعات برنامه و پشتیبان‌های رمزنگاری‌شده دست نمی‌خورند. این کار بازگشت‌پذیر نیست.") },
+            text = { Text("فقط فایل‌های khodroyar-auto-*.json که خودِ برنامه در Download/${AutoBackup.FOLDER} ساخته بود حذف می‌شوند. اطلاعات برنامه و پشتیبان‌های پوشهٔ Documents دست نمی‌خورند. این کار بازگشت‌پذیر نیست.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmDeleteLegacy = false
@@ -1498,7 +1529,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsIndex(
             ),
             "امنیت، داده و اتصال" to listOf(
                 SettingsEntry("backup", "پشتیبان‌گیری و بازگردانی",
-                    "رمزنگاری‌شده$sep" + when {
+                    "Documents/KhodroYar$sep" + when {
                         settings.autoBackupLastDate.isNotBlank() -> "آخرین: ${settings.autoBackupLastDate}"
                         settings.lastBackupAt > 0 -> "آخرین: ${daysAgoLabel(settings.lastBackupAt)}"
                         else -> "هنوز پشتیبانی ساخته نشده"

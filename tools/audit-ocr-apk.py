@@ -13,15 +13,21 @@ PACKAGED_RESOURCES = [MAIN / 'res/font' / f'vazirmatn_{weight}.ttf' for weight i
     MAIN / 'res/raw/vazirmatn_license.txt', MAIN / 'res/raw/bazaar_updater_license.txt']
 
 
+WEIGHT_SUFFIXES = ('.gguf', '.safetensors', '.onnx', '.tflite', '.ggml', '.mmproj')
+
+
 def audit(path):
     path = Path(path)
     assert 0 < path.stat().st_size < 30_000_000, 'Online-only APK must stay below 30 MB'
     libraries = []
+    vision = {}
     with zipfile.ZipFile(path) as z:
         assert z.testzip() is None, 'APK ZIP CRC failure'
         names = z.namelist()
         assert not any(n.startswith('assets/ocr/') or n.endswith('.traineddata') for n in names), 'Retired offline models still packaged'
         assert not any('tesseract' in n.lower() or 'leptonica' in n.lower() or n.endswith('/liblept.so') for n in names), 'Retired native OCR engine still packaged'
+        # 7.0.0: the offline report reader downloads its model on request; weights must never be packaged.
+        assert not any(n.lower().endswith(WEIGHT_SUFFIXES) for n in names), 'Model weights must not be packaged in the APK'
         # Resources may have optimised names. Check the exact packaged bytes,
         # not a source-only claim that fonts/notices will survive shrinking.
         sizes = {path.stat().st_size for path in PACKAGED_RESOURCES}
@@ -41,9 +47,12 @@ def audit(path):
                 loads = [struct.unpack_from('<IIQQQQQQ', data, offset + i * size) for i in range(count)]
                 assert all(row[7] >= 16384 for row in loads if row[0] == 1), f'Not 16 KB aligned: {name}'
             libraries.append(name)
+            if name.endswith('/libkyvision.so'):
+                vision[name.split('/')[1]] = len(data)
     return {'apk': path.name, 'bytes': path.stat().st_size, 'sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
             'zip_crc': 'passed', 'ocr_mode': 'online-only', 'offline_model_assets': 'absent (online-only)',
-            'offline_native_engine': 'absent', 'bundled_notices_fonts': 'all hashes verified', 'native_64_bit_16kb_alignment': 'passed', 'libraries': libraries}
+            'offline_native_engine': 'absent', 'bundled_notices_fonts': 'all hashes verified', 'native_64_bit_16kb_alignment': 'passed', 'libraries': libraries,
+            'vision_model_weights': 'absent (downloaded on request)', 'vision_runtime': vision or 'absent'}
 
 
 if __name__ == '__main__':

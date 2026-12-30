@@ -6,11 +6,11 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.annotation.RequiresApi
+import android.net.Uri
 import com.khodroyar.app.BuildConfig
 import com.khodroyar.app.core.jalali.Jalali
 import com.khodroyar.app.data.prefs.SettingsStore
 import com.khodroyar.app.data.repo.AppRepository
-import com.khodroyar.app.security.BackupCrypto
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -19,48 +19,47 @@ import java.io.File
 /**
  * Automatic daily backup — the work behind [com.khodroyar.app.notifications.AutoBackupWorker].
  *
- * 5.9.2: written ONLY to the app's private `no_backup/auto-backups` folder and encrypted
- * (AES-256-GCM, per-backup data key wrapped by the non-exportable [DeviceBackupKey]).
- * Up to 5.9.1 this was plaintext JSON in public Download/KhodroYar, readable by other apps.
- * Those older files are never touched silently; Settings shows them as “unencrypted” and
- * offers an explicit delete.
+ * Big round A3 (user requirement): written as **plain JSON, without a password or device key**, into the
+ * public `Documents/KhodroYar/Backups/` folder (see [DocumentsBackups] for Android 7–9). The content is the
+ * complete [AppRepository.exportBackupJson] — nothing was dropped when encryption was removed.
  *
- * Scope (shown in the UI): these copies are for going back to an earlier day on THIS
- * install. They are removed on uninstall and cannot be opened on another phone; moving
- * phones uses the password-protected manual backup.
+ * Earlier versions (5.9.2–6.9.2) kept device-key-encrypted `.kyb` copies in the private
+ * `no_backup/auto-backups` folder; those are left in place and still listed for restore ([Entry.encrypted]).
  *
- * One file per day, `khodroyar-auto-<jalali date>.kyb`; the newest [KEEP] are kept.
+ * One file per day, `khodroyar-auto-<jalali date>.json`; the newest [KEEP] are kept.
  * [AppSettings.autoBackupLastDate] is the dedup guard (unless [run] is forced).
  */
 object AutoBackup {
 
     const val FOLDER = "KhodroYar"
-    const val PLACE = "فضای خصوصی و رمزنگاری‌شدهٔ برنامه"
+    val PLACE: String get() = DocumentsBackups.placeLabel()
     private const val PREFIX = "khodroyar-auto-"
     private const val KEEP = 14
 
+    /** ≤ 6.9.2 encrypted private copies (read-only now: listed for restore, never written). */
     fun directory(context: Context) = File(context.noBackupFilesDir, "auto-backups")
 
-    data class Entry(val date: String, val file: File, val sizeBytes: Long)
+    /** One restorable daily copy: a plain JSON in Documents, or an older encrypted private `.kyb`. */
+    data class Entry(val date: String, val name: String, val uri: Uri, val sizeBytes: Long, val encrypted: Boolean)
+
+    private fun isDaily(name: String) = name.startsWith(PREFIX) && name.endsWith(".json")
+    private fun dateOf(name: String) = name.removePrefix(PREFIX).substringBeforeLast('.').replace("-", "/")
 
     /** @return true when a backup exists for today (written now or earlier today). */
     suspend fun run(context: Context, force: Boolean = false): Boolean = withContext(Dispatchers.IO) {
         val store = SettingsStore.get(context)
         val today = Jalali.todayString()
-        if (!force && store.current.autoBackupLastDate == today && list(context).any { it.date == today }) return@withContext true
+        if (!force && store.current.autoBackupLastDate == today && list(context).any { it.date == today && !it.encrypted }) return@withContext true
 
-        // No key → no backup. There is deliberately no plaintext fallback.
-        val key = DeviceBackupKey.getOrCreate() ?: return@withContext false
-        val sealed = try {
-            val json = AppRepository(context.applicationContext).exportBackupJson()
-            BackupCrypto.encryptWithKey(json, key, BuildConfig.VERSION_NAME)
+        val bytes = try {
+            AppRepository(context.applicationContext).exportBackupJson().toByteArray(Charsets.UTF_8)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             return@withContext false
         }
-        val name = PREFIX + today.replace("/", "-") + "." + EncryptedBackups.EXTENSION
-        writePrivateAtomically(directory(context), name, sealed) ?: return@withContext false
+        val name = PREFIX + today.replace("/", "-") + ".json"
+        DocumentsBackups.write(context, name, bytes) ?: return@withContext false
         prune(context)
         removeLegacyInternalCopies(context)
 
@@ -90,16 +89,19 @@ object AutoBackup {
         updated && ok
     }
 
-    fun list(context: Context): List<Entry> =
-        directory(context).listFiles { f -> f.isFile && f.name.startsWith(PREFIX) && f.name.endsWith("." + EncryptedBackups.EXTENSION) }
-            .orEmpty()
-            .map { Entry(it.name.removePrefix(PREFIX).substringBeforeLast('.').replace("-", "/"), it, it.length()) }
-            .sortedByDescending { it.file.name }
+    fun list(context: Context): List<Entry> {
+        val plain = DocumentsBackups.list(context, ::isDaily)
+            .map { Entry(dateOf(it.name), it.name, it.uri, it.sizeBytes, encrypted = false) }
+        val encrypted = runCatching {
+            directory(context).listFiles { f -> f.isFile && f.name.startsWith(PREFIX) && f.name.endsWith("." + EncryptedBackups.EXTENSION) }
+                .orEmpty()
+                .map { Entry(dateOf(it.name), it.name, Uri.fromFile(it), it.length(), encrypted = true) }
+        }.getOrDefault(emptyList())
+        return (plain + encrypted).sortedWith(compareByDescending<Entry> { it.date }.thenBy { it.encrypted })
+    }
 
     private fun prune(context: Context) {
-        runCatching { list(context).drop(KEEP).forEach { it.file.delete() } }
-        // Interrupted atomic writes.
-        runCatching { directory(context).listFiles { f -> f.name.endsWith(".tmp") }?.forEach { it.delete() } }
+        runCatching { DocumentsBackups.list(context, ::isDaily).drop(KEEP).forEach { DocumentsBackups.delete(context, it) } }
     }
 
     /**

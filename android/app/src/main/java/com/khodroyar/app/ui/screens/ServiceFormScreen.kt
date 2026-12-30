@@ -162,6 +162,8 @@ private fun ServiceFormBody(
     var destination by remember { mutableStateOf(src?.destination ?: "") }
     var passengers by remember { mutableStateOf(src?.passengers ?: "") }
     var personnelIds by remember { mutableStateOf(src?.personnelIds ?: "") }
+    // A1: «توضیحات»; a wizard draft (seed) carries what was typed there.
+    var description by remember { mutableStateOf(src?.description ?: "") }
     val people by repository.personnel().collectAsState(initial = emptyList())
     fun idsFor(text: String) = PersonnelLinks.idsForText(text, people.associate { it.id to it.name })
     var requestNumber by remember { mutableStateOf(src?.requestNumber?.requestNumberChars() ?: "") }
@@ -255,7 +257,7 @@ private fun ServiceFormBody(
                         missionFood = missionFood.asDouble(),
                         missionToll = missionToll.asDouble(),
                         missionFine = missionFine.asDouble(),
-                        attachmentPath = attachmentPath, personnelIds = personnelIds,
+                        attachmentPath = attachmentPath, personnelIds = personnelIds, description = description,
                     )
                     toast.show("سرویس ثبت شد، ${money(breakdown.finalAmount)} تومان")
                 } else {
@@ -270,7 +272,7 @@ private fun ServiceFormBody(
                             missionFood = missionFood.asDouble(),
                             missionToll = missionToll.asDouble(),
                             missionFine = missionFine.asDouble(),
-                            attachmentPath = attachmentPath, personnelIds = personnelIds,
+                            attachmentPath = attachmentPath, personnelIds = personnelIds, description = description.trim(),
                         )
                     )
                     toast.show("سرویس ویرایش شد، ${money(breakdown.finalAmount)} تومان")
@@ -360,7 +362,7 @@ private fun ServiceFormBody(
 
     fun clearForm() {
         manualType = null; km = ""; hours = ""; startTime = ""; endTime = ""
-        origin = ""; destination = ""; passengers = ""; personnelIds = ""; requestNumber = ""; tollCount = ""
+        origin = ""; destination = ""; passengers = ""; personnelIds = ""; requestNumber = ""; tollCount = ""; description = ""
         missionFood = ""; missionToll = ""; missionFine = ""; attachmentPath = ""
     }
 
@@ -521,6 +523,9 @@ private fun ServiceFormBody(
                 look = FieldLook.TILE,
                 icon = Icons.Outlined.ConfirmationNumber,
             )
+
+            /* ------------------------------------------- A1: free-text «توضیحات» */
+            ServiceDescriptionField(description, { description = it })
 
             /* --------------------------------------------- mission-only items */
             if (type == ServiceType.MISSION) {

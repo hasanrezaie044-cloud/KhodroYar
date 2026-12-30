@@ -37,4 +37,6 @@ enum class ToolDestination(val title: String, val englishTitle: String, val subt
     INSURANCE("بیمه و مدارک", "Insurance", "بیمه بدنه، شخص ثالث و مدارک خودرو", "Body, third-party insurance and documents", Icons.Outlined.Shield),
     TRAFFIC("دستیار ترافیک", "Traffic Assistant", "وضعیت ترافیک مسیرهای کاری", "Traffic on your work routes", Icons.Outlined.DirectionsCar),
     AI_ASSISTANT("دستیار هوشمند", "Smart Assistant", "گفتگو و مدیریت اطلاعات با هوش مصنوعی", "Chat and manage your records with AI", Icons.Outlined.AutoAwesome),
+    // Big round PART B: separate offline report reader; it does not touch the assistants.
+    VISION_REPORT("گزارش‌خوان هوشمند آفلاین", "Offline Report Reader", "خواندن جدول گزارش با مدل روی گوشی", "Read report tables on-device", Icons.Outlined.DocumentScanner),
 }

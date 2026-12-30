@@ -115,6 +115,7 @@ class ReminderWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val loans = repo.loansOnce()
         if (loans.isEmpty()) return
         val lines = ArrayList<String>()
+        val muteKeys = ArrayList<String>()
         for (loan in loans) {
             val summary = repo.loanSummary(loan)
             val next = summary.nextInstallment ?: continue
@@ -122,12 +123,13 @@ class ReminderWorker(context: Context, params: WorkerParameters) : CoroutineWork
             if (days in 0..3 || days < 0) {
                 val label = if (days < 0) "سررسید گذشته" else if (days == 0) "امروز" else "$days روز دیگر"
                 lines.add("${loan.title}: قسط ${next.index} — ${Analytics.formatNumber(next.amount)} تومان ($label)")
+                muteKeys.add("installment-${loan.id}-${next.index}") // A7: same id as the notification-centre item
             }
         }
         if (lines.isEmpty()) return
         Notifications.post(
             ctx, Notifications.ID_INSTALLMENT, Notifications.CHANNEL_REMINDER,
-            "یادآور اقساط", lines.joinToString("\n"),
+            "یادآور اقساط", lines.joinToString("\n"), muteKeys = muteKeys,
         )
     }
 

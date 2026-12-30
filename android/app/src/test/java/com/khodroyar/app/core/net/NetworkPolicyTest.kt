@@ -131,6 +131,26 @@ class NetworkPolicyTest {
         assertEquals(history.first(), NetEvent.fromJson(JSONObject(history.first().toJson().toString())))
     }
 
+    @Test fun visionModelDownloadReachesOnlyHuggingFaceAndOnlyWhenExplicit() {
+        // Big round PART B: the pinned model URL and its CDN redirect; nothing else, and the CDN only for this download.
+        val model = "https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF/resolve/52d6c8ffea26cc873ac5ad116f8631268d7eb503/x.gguf"
+        val cdn = "https://cas-bridge.xethub.hf.co/xet-bridge-us/abc?X-Amz-Signature=secret"
+        assertEquals(NetService.VISION_MODEL, NetworkPolicy.resolve(model))
+        assertEquals(NetService.VISION_MODEL, NetworkPolicy.resolve(model, explicit = NetService.VISION_MODEL))
+        assertEquals(NetService.VISION_MODEL, NetworkPolicy.resolve(cdn, explicit = NetService.VISION_MODEL))
+        blocked(BlockReason.HOST_NOT_ALLOWED) { NetworkPolicy.resolve(cdn) }
+        blocked(BlockReason.HOST_NOT_ALLOWED) { NetworkPolicy.resolve(cdn, explicit = NetService.GROQ) }
+        blocked(BlockReason.HOST_NOT_ALLOWED) { NetworkPolicy.resolve("https://evil.example.com/x.gguf", explicit = NetService.VISION_MODEL) }
+        blocked(BlockReason.HOST_NOT_ALLOWED) { NetworkPolicy.resolve("https://huggingface.co.evil.example/x", explicit = NetService.VISION_MODEL) }
+        blocked(BlockReason.NOT_HTTPS) { NetworkPolicy.resolve("http://huggingface.co/x", explicit = NetService.VISION_MODEL) }
+        // The other services keep their exact hosts.
+        assertEquals(NetService.GROQ, NetworkPolicy.resolve(groq))
+        blocked(BlockReason.HOST_NOT_ALLOWED) { NetworkPolicy.resolve(model, explicit = NetService.OPENROUTER) }
+        // Switchable like every other service.
+        NetworkPolicy.setEnabled(NetService.VISION_MODEL, false)
+        blocked(BlockReason.SERVICE_DISABLED) { NetworkPolicy.resolve(model, explicit = NetService.VISION_MODEL) }
+    }
+
     @Test fun outcomesAreDescribedInPersianWithoutRawErrors() {
         assertTrue(NetworkPolicy.describe("http:401").contains("401"))
         assertTrue(NetworkPolicy.describe("blocked:PRIVACY_MODE").contains("حریم خصوصی"))

@@ -110,24 +110,33 @@ class EncryptedBackupIntegrationTest {
         assertEquals("stay-put", db.services().allOnce().single().id)
     }
 
-    @Test fun autoBackupIsDeviceEncryptedPrivateAndNeverInDownloads() = runBlocking {
+    /**
+     * Big round A3: the daily backup is the complete export as plain JSON (no password, no device key) in
+     * Documents/KhodroYar/Backups, never in Download; a second run the same day does not duplicate it.
+     */
+    @Test fun autoBackupIsPlainCompleteJsonInDocumentsKhodroYarBackups() = runBlocking {
         val downloadsBefore = AutoBackup.legacyDownloadCount(context)
-        assertTrue("auto-backup must succeed with the emulator Keystore", AutoBackup.run(context, force = true))
-        val entry = AutoBackup.list(context).single()
-        assertTrue(entry.file.canonicalPath.startsWith(context.noBackupFilesDir.canonicalPath))
-        assertTrue(entry.file.name.endsWith(".kyb"))
-        assertEquals(downloadsBefore, AutoBackup.legacyDownloadCount(context))
-        val bytes = entry.file.readBytes()
-        assertEquals(BackupCrypto.Kind.ENCRYPTED_DEVICE, BackupCrypto.kind(bytes))
-        assertOpaque(bytes)
-        try { EncryptedBackups.openWithPassword(bytes, PASSWORD.toCharArray()); fail("device backup opened with a password") }
-        catch (_: BackupCrypto.OpenError.NotThisDevice) {}
-        val opened = EncryptedBackups.openWithDeviceKey(bytes)
-        assertRestores(opened.json)
-        // Running again the same day does not duplicate; a forced run replaces today's file.
-        assertTrue(AutoBackup.run(context))
-        assertEquals(1, AutoBackup.list(context).size)
-        assertTrue(File(context.noBackupFilesDir, "auto-backups").listFiles().orEmpty().none { it.name.endsWith(".json") || it.name.endsWith(".tmp") })
+        try {
+            assertTrue("auto-backup must succeed", AutoBackup.run(context, force = true))
+            val entry = AutoBackup.list(context).first { !it.encrypted }
+            assertTrue(entry.name.startsWith("khodroyar-auto-") && entry.name.endsWith(".json"))
+            if (Build.VERSION.SDK_INT >= 29) {
+                context.contentResolver.query(entry.uri, arrayOf(android.provider.MediaStore.MediaColumns.RELATIVE_PATH), null, null, null)!!.use {
+                    assertTrue(it.moveToFirst())
+                    assertEquals("Documents/KhodroYar/Backups/", it.getString(0))
+                }
+            }
+            assertEquals(downloadsBefore, AutoBackup.legacyDownloadCount(context))
+            val bytes = DocumentsBackups.read(context, entry.uri)
+            assertEquals(BackupCrypto.Kind.LEGACY_PLAINTEXT, BackupCrypto.kind(bytes))
+            val json = String(bytes, Charsets.UTF_8)
+            assertTrue("readable without any password", json.contains(ORIGIN) && json.contains("REQ-77"))
+            assertRestores(json)
+            assertTrue(AutoBackup.run(context))
+            assertEquals(1, AutoBackup.list(context).count { !it.encrypted })
+        } finally {
+            DocumentsBackups.list(context) { it.startsWith("khodroyar-auto-") }.forEach { DocumentsBackups.delete(context, it) }
+        }
     }
 
     private companion object {

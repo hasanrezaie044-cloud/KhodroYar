@@ -65,6 +65,24 @@ class OnlineOnlyAuditFixtures(unittest.TestCase):
         result = auditor.audit(self.archive({'lib/arm64-v8a/libother.so': elf(16384)}))
         self.assertEqual('passed', result['native_64_bit_16kb_alignment'])
 
+    def test_model_weights_are_never_packaged(self):
+        for name in ('assets/vision/Qwen3VL-2B-Instruct-Q4_K_M.gguf', 'assets/mmproj-Qwen3VL-2B-Instruct-Q8_0.GGUF', 'res/raw/model.onnx'):
+            with self.subTest(name=name), self.assertRaisesRegex(AssertionError, 'weights'):
+                auditor.audit(self.archive({name: b'forbidden fixture'}))
+
+    def test_vision_runtime_sizes_are_reported_per_abi(self):
+        def elf(alignment, pad=0):
+            data = bytearray(120 + pad)
+            data[:6] = b'\x7fELF\x02\x01'
+            struct.pack_into('<Q', data, 32, 64)
+            struct.pack_into('<HH', data, 54, 56, 1)
+            struct.pack_into('<IIQQQQQQ', data, 64, 1, 0, 0, 0, 0, 0, 0, alignment)
+            return bytes(data)
+        result = auditor.audit(self.archive({'lib/arm64-v8a/libkyvision.so': elf(16384, 5000), 'lib/x86_64/libkyvision.so': elf(16384)}))
+        self.assertEqual({'arm64-v8a': 5120, 'x86_64': 120}, result['vision_runtime'])
+        self.assertEqual('absent (downloaded on request)', result['vision_model_weights'])
+        self.assertEqual('absent', auditor.audit(self.archive({}))['vision_runtime'])
+
 
 if __name__ == '__main__':
     unittest.main()

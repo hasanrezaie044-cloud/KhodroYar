@@ -32,6 +32,8 @@ data class ServiceEntity(
     val delivered: Boolean = false,
     /** DB v9 (board 29): ids of the personnel this service carried, comma-separated (see PersonnelLinks). */
     val personnelIds: String = "",
+    /** DB v11 (big round A1): free-text «توضیحات» typed on the service form; empty when none. */
+    val description: String = "",
 )
 
 @Entity(tableName = "fuels", indices = [Index("date"), Index("type")])

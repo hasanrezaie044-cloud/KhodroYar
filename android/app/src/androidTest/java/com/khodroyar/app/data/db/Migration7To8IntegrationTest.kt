@@ -20,7 +20,7 @@ class Migration7To8IntegrationTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val name = "migration-7-8-test.db"
     private fun build() = Room.databaseBuilder(context, AppDatabase::class.java, name)
-        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10).build()
+        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11).build()
 
     @After fun cleanup() { context.deleteDatabase(name) }
 
@@ -30,6 +30,7 @@ class Migration7To8IntegrationTest {
         SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
             db.execSQL("ALTER TABLE services DROP COLUMN delivered")
             db.execSQL("ALTER TABLE services DROP COLUMN personnelIds") // 6.2.0 (version 9) column
+            db.execSQL("ALTER TABLE services DROP COLUMN description") // big round (version 11) column
             for (id in listOf("s7-a", "s7-b")) {
                 db.execSQL("""INSERT INTO services (id, date, type, carType, km, hours, workHours, startTime, endTime, origin, destination,
                     passengers, requestNumber, tollCount, missionFood, missionToll, missionFine, income, timestamp, attachmentPath)

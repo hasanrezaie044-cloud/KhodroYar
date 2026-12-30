@@ -54,7 +54,12 @@ enum class NetService(
     NESHAN_BACKGROUND("neshan_bg", "هشدار ترافیک و کارهای خودکار", "api.neshan.org",
         "بررسی ترافیک در پس‌زمینه برای هشدار و قوانین خودکار دستیار",
         "همان مختصات ثابت مسیرها؛ بدون GPS",
-        "پس‌زمینه (هر ۴ ساعت)، فقط اگر هشدار ترافیک یا قانون خودکار ترافیک را روشن کرده باشید", parent = NESHAN);
+        "پس‌زمینه (هر ۴ ساعت)، فقط اگر هشدار ترافیک یا قانون خودکار ترافیک را روشن کرده باشید", parent = NESHAN),
+    // Big round PART B: one-time download of the offline report-reader model. No report image or record is ever sent.
+    VISION_MODEL("vision_model", "Hugging Face · دانلود مدل گزارش‌خوان آفلاین", "huggingface.co",
+        "دریافت یک‌بارهٔ فایل‌های مدل Qwen3-VL (حدود ۱٫۵ گیگابایت) برای خواندن گزارش بدون اینترنت",
+        "هیچ؛ فقط درخواست دانلود فایل‌های ثابت مدل. تصویر گزارش‌ها هرگز ارسال نمی‌شود",
+        "فقط وقتی خودتان در «گزارش‌خوان هوشمند آفلاین» دکمهٔ دانلود یا «ادامه» را می‌زنید");
     // 6.5.0: the optional OpenStreetMap/OpenFreeMap map (6.4.0) was removed at the user's request — Neshan is the
     // only traffic provider. A stored "enabled_osm_map" flag or "osm_map" history row is simply ignored.
 
@@ -68,6 +73,7 @@ enum class NetService(
             "openrouter.ai" -> OPENROUTER
             "api.fastocr.org" -> FASTOCR
             "api.neshan.org" -> NESHAN
+            "huggingface.co" -> VISION_MODEL
             else -> null
         }
     }
@@ -229,6 +235,9 @@ object NetworkPolicy {
         val base = when {
             // FastOCR hands out presigned storage URLs on other hosts; reachable only from the FastOCR client.
             explicit == NetService.FASTOCR -> NetService.FASTOCR
+            // The model download is redirected from huggingface.co to its storage/CDN hosts (*.hf.co); the
+            // files are verified by SHA-256, and no other host is accepted.
+            explicit == NetService.VISION_MODEL && com.khodroyar.app.vision.VisionModelManifest.trustedHost(host) -> NetService.VISION_MODEL
             explicit != null && byHost != explicit -> throw NetworkBlockedException(explicit, BlockReason.HOST_NOT_ALLOWED)
             else -> byHost ?: throw NetworkBlockedException(null, BlockReason.HOST_NOT_ALLOWED)
         }

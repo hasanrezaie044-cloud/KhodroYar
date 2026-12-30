@@ -42,6 +42,16 @@ class ServiceDeliveryBackupTest {
         assertEquals("", requireNotNull(LegacyBackup.parse(backup(old))).services.single().personnelIds)
     }
 
+    /** Big round A1: «توضیحات» survives backup → restore (quotes, new lines, Persian), and old backups restore empty. */
+    @Test fun descriptionRoundTripsAndOlderBackupsRestoreWithoutOne() {
+        val text = "مسافر با تأخیر رسید؛ \"بار اضافه\"\nبرگشت از مسیر دوم"
+        val described = service("described", delivered = false).copy(description = text)
+        assertEquals(described, requireNotNull(LegacyBackup.parse(backup(described.toJson()))).services.single())
+        val old = service("old", delivered = false).toJson().replace(",\"description\":\"\"", "")
+        assertFalse(old.contains("description"))
+        assertEquals("", requireNotNull(LegacyBackup.parse(backup(old))).services.single().description)
+    }
+
     @Test fun serviceDetailExposesDeliveryStateOnlyForServices() {
         val delivered = RecordDetails.service(service("s", delivered = true))
         assertEquals(true, delivered.delivered)

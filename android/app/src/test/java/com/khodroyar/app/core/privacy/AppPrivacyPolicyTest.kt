@@ -6,7 +6,7 @@ import org.junit.Test
 class AppPrivacyPolicyTest {
     private val text = AppPrivacyPolicy.sections.joinToString("\n") { it.body }
     @Test fun materialPolicyChangeRequiresExplicitAcceptanceAgain() {
-        assertEquals(7, AppPrivacyPolicy.VERSION)
+        assertEquals(8, AppPrivacyPolicy.VERSION) // 7.0.0: plain backups + offline report-reader model download
         assertTrue(AppPrivacyPolicy.INTRO.contains("پذیرش صریح"))
     }
     @Test fun policyDisclosesInternetUploadsAndNeverMakesTheRetiredOfflineOnlyClaim() {
@@ -15,6 +15,9 @@ class AppPrivacyPolicyTest {
         assertTrue(text.contains("رمزنگاری"))
         assertFalse(text.contains("اپ به اینترنت متصل نمی‌شود"))
         assertFalse(text.contains("هیچ داده‌ای"))
+        // 7.0.0 (big round A3/B): plain Documents backups and the on-request model download are disclosed.
+        for (term in listOf("بدون رمز", "Documents/KhodroYar/Backups", "Hugging Face", "روی همین گوشی")) assertTrue(term, text.contains(term))
+        assertFalse(text.contains("فقط روی همین نصب باز می‌شود"))
     }
     @Test fun freeAgentDisclosesModelProviderConsentAndVerifiedWriteBoundary() {
         for (term in listOf("OpenRouter", "ارائه‌دهندهٔ مدل", "رضایت جداگانه", "قیمت‌صفر", "منع جایگزینی پولی", "Android Keystore", "نتیجهٔ واقعی برنامه", "تأیید جداگانه", "ثبت دستی", "مجوز تازه", "ساختگی", "سقف مصرف", "تعویض خودکار", "اختیاری", "Groq", "دستیار آفلاین", "پس‌زمینه اجرا نمی‌شود", "تصویر انتخابی", "خارج از پشتیبان", "دوباره وارد شوند")) assertTrue(term, text.contains(term))

@@ -45,7 +45,7 @@ fun OdometerScreen(repository: AppRepository, onOpenMaintenance: () -> Unit, onD
 
     fun save() {
         if (value <= 0L) { toast.show("کیلومتر فعلی را وارد کنید"); return }
-        repository.updateSettings { it.copy(vehicleCurrentKm = value.toDouble()) }
+        repository.recordOdometer(value.toDouble())
         toast.show("کیلومتر فعلی ذخیره شد: ${money(value)} کیلومتر")
         onDone()
     }

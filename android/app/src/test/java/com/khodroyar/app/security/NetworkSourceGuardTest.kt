@@ -51,9 +51,21 @@ class NetworkSourceGuardTest {
         assertTrue(hosts.toString(), hosts.none { it.contains("openfreemap") || it.contains("openstreetmap") || it == "unpkg.com" || it == "cdn.jsdelivr.net" })
     }
 
-    @Test fun autoBackupNeverWritesPlaintextToSharedStorage() {
+    /**
+     * Big round A3 (explicit user requirement, replaces the 5.9.2 "never plaintext in shared storage" rule):
+     * automatic backups are plain JSON in Documents/KhodroYar/Backups — written only through
+     * [com.khodroyar.app.data.backup.DocumentsBackups], never into Download, and with no storage permission.
+     */
+    @Test fun autoBackupWritesPlainJsonOnlyToDocumentsKhodroYarBackups() {
         val auto = kotlinFiles.first { it.name == "AutoBackup.kt" }.readText()
-        assertTrue(auto.contains("noBackupFilesDir"))
-        assertTrue(!Regex("""MediaStore\.Downloads\.EXTERNAL_CONTENT_URI[^\n]*insert|contentResolver\.insert""").containsMatchIn(auto))
+        assertTrue(auto.contains("DocumentsBackups.write("))
+        assertTrue("auto-backup must not insert anywhere itself", !Regex("""contentResolver\.insert""").containsMatchIn(auto))
+        val docs = kotlinFiles.first { it.name == "DocumentsBackups.kt" }.readText()
+        assertTrue(docs.contains("Environment.DIRECTORY_DOCUMENTS"))
+        assertTrue(docs.contains("\"KhodroYar/Backups\""))
+        assertTrue("never written to Download", !docs.contains("DIRECTORY_DOWNLOADS") && !docs.contains("MediaStore.Downloads"))
+        val manifest = main.resolve("AndroidManifest.xml").readText()
+        assertTrue("no storage permission is requested for it",
+            Regex("""WRITE_EXTERNAL_STORAGE"\s*tools:node="remove"""").containsMatchIn(manifest))
     }
 }

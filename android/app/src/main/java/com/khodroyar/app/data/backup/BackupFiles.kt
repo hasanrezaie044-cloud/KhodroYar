@@ -31,6 +31,13 @@ object BackupFiles {
         return "car-backup-$date-$stamp.json"
     }
 
+    /** A3: the manual plain backup in Documents/KhodroYar/Backups — one file per save, never pruned. */
+    fun plainBackupName(nowMillis: Long = System.currentTimeMillis()): String {
+        val date = Jalali.todayString().replace("/", "-")
+        val time = java.text.SimpleDateFormat("HHmmss", java.util.Locale.US).format(java.util.Date(nowMillis))
+        return "khodroyar-backup-$date-$time.json"
+    }
+
     /** Writes [content] into the user-picked document. Returns false on any failure. */
     fun writeToUri(context: Context, uri: Uri, content: String): Boolean {
         if (content.isEmpty()) return false

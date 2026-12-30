@@ -22,7 +22,7 @@ class Migration9To10IntegrationTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val name = "migration-9-10-test.db"
     private fun build() = Room.databaseBuilder(context, AppDatabase::class.java, name)
-        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
+        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
         .addCallback(TrafficRouteSeed.onCreate)
         .build()
 
@@ -33,6 +33,7 @@ class Migration9To10IntegrationTest {
         build().apply { openHelper.writableDatabase; close() }
         SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
             db.execSQL("DROP TABLE traffic_routes")
+            db.execSQL("ALTER TABLE services DROP COLUMN description") // big round (version 11) column
             db.execSQL("""INSERT INTO services (id, date, type, carType, km, hours, workHours, startTime, endTime, origin, destination,
                 passengers, requestNumber, tollCount, missionFood, missionToll, missionFine, income, timestamp, attachmentPath, delivered, personnelIds)
                 VALUES ('s9-a', '1405/08/20', 'normal', 'soren', 20.0, 1.0, 1.0, '08:00', '09:00', 'مبارکه', 'اصفهان', '', '', 0, 0, 0, 0, 400000, 't', '', 1, '')""")

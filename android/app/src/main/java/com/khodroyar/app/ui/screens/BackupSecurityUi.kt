@@ -127,7 +127,7 @@ fun BackupBusyDialog(text: String) {
     )
 }
 
-/** The encrypted daily copies kept privately on this phone. */
+/** The daily copies: plain JSON in Documents/KhodroYar/Backups (A3), plus older encrypted private ones. */
 @Composable
 fun AutoBackupPickerDialog(entries: List<AutoBackup.Entry>, onPick: (AutoBackup.Entry) -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
@@ -136,13 +136,15 @@ fun AutoBackupPickerDialog(entries: List<AutoBackup.Entry>, onPick: (AutoBackup.
         title = { Text("پشتیبان‌های خودکار این گوشی") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("رمزنگاری‌شده با کلید امن همین گوشی؛ پیش از جایگزینی، پیش‌نمایش نشان داده می‌شود.", style = MaterialTheme.typography.bodySmall)
+                Text("فایل‌های روزانهٔ ${AutoBackup.PLACE}؛ پیش از جایگزینی، پیش‌نمایش نشان داده می‌شود.", style = MaterialTheme.typography.bodySmall)
                 if (entries.isEmpty()) Text("هنوز پشتیبان خودکاری ساخته نشده است.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 entries.forEach { entry ->
                     Surface(onClick = { onPick(entry) }, shape = FieldShape, color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("auto-backup-${entry.date}")) {
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .testTag(if (entry.encrypted) "auto-backup-encrypted-${entry.date}" else "auto-backup-${entry.date}")) {
                         Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(entry.date, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                            Text(if (entry.encrypted) "${entry.date} · رمزدار (نسخهٔ قبلی)" else entry.date, Modifier.weight(1f),
+                                style = MaterialTheme.typography.titleSmall)
                             Text("${(entry.sizeBytes + 1023) / 1024} KB", style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }

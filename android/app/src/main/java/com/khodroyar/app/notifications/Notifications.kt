@@ -255,10 +255,20 @@ object Notifications {
         return PendingIntent.getActivity(context, requestCode, intent, flags)
     }
 
-    fun post(context: Context, id: Int, channel: String, title: String, body: String, maintenanceTypes: List<String> = emptyList()) {
+    fun post(
+        context: Context, id: Int, channel: String, title: String, body: String,
+        maintenanceTypes: List<String> = emptyList(),
+        /** A7: notification-centre item ids this post stands for, when [NotificationMutes.keysFor] cannot derive them. */
+        muteKeys: List<String> = emptyList(),
+    ) {
         if (!canPost(context)) return
         ensureChannels(context)
         val isSummary = channel == CHANNEL_SUMMARY
+        // A7 «بی‌صدا»: still shown, but without sound or vibration (global switch, or every item it concerns muted).
+        val silent = runCatching {
+            NotificationMutes.shouldSilence(NotificationMutes.get(context).current,
+                muteKeys.ifEmpty { NotificationMutes.keysFor(id, maintenanceTypes) })
+        }.getOrDefault(false)
         val look = lookFor(id)
         val parts = if (id == ID_OIL) maintenanceTypes.distinct().mapNotNull { wire -> MaintenanceType.TRACKED.firstOrNull { it.wire == wire } } else emptyList()
         val target = parts.firstOrNull()?.let(::maintenanceTarget) ?: look.target
@@ -308,10 +318,11 @@ object Notifications {
             }
             .setCategory(if (isSummary) NotificationCompat.CATEGORY_STATUS else NotificationCompat.CATEGORY_REMINDER)
             .setPriority(if (isSummary) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_HIGH)
-            .setDefaults(if (isSummary) 0 else Notification.DEFAULT_ALL)
+            .setDefaults(if (isSummary || silent) 0 else Notification.DEFAULT_ALL)
             // Alert-once is right for a rolling summary, and wrong for a reminder that
             // reuses a stable id every day — that was silencing every repeat.
-            .setOnlyAlertOnce(isSummary)
+            .setOnlyAlertOnce(isSummary || silent)
+            .apply { if (silent) { setSilent(true); setSound(null); setVibrate(null) } }
             .build()
         try {
             NotificationManagerCompat.from(context).notify(id, notification)

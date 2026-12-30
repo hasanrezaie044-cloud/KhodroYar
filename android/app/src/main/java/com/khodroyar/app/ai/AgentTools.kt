@@ -97,6 +97,8 @@ object AgentToolRegistry {
                 ToolParam("liters", ParamType.NUMBER, required = true, desc = "لیتر", min = 0.1, max = 500.0),
                 ToolParam("total_cost", ParamType.NUMBER, required = true, desc = "مبلغ کل به تومان", min = 0.0),
                 ToolParam("fuel_type", ParamType.ENUM, options = listOf("gov", "semi", "free")),
+                // Big round A4: optional odometer reading at the fill-up; after approval it also updates «کیلومتر فعلی».
+                ToolParam("km", ParamType.NUMBER, desc = "کیلومترشمار خودرو هنگام سوخت‌گیری (اختیاری)", min = 1.0, max = 3_000_000.0),
                 date,
             ),
         ),

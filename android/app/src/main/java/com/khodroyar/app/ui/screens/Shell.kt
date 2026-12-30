@@ -17,6 +17,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.combinedClickable
@@ -231,7 +232,7 @@ fun CarManagerRoot(
     // Nightly automatic backup: its own switch, its own schedule.
     LaunchedEffect(settings.autoBackupEnabled) { AutoBackupScheduler.sync(context) }
     // 6.8.0: one encrypted safety copy of the data on the first launch after an update.
-    val preUpgradeDone = tr("پیش از استفاده از نسخهٔ جدید، یک پشتیبان رمزنگاری‌شده از اطلاعات گرفته شد", "A backup of your data was taken before this update")
+    val preUpgradeDone = tr("پیش از استفاده از نسخهٔ جدید، یک پشتیبان از اطلاعات در Documents/KhodroYar/Backups گرفته شد", "A backup of your data was taken before this update")
     LaunchedEffect(Unit) {
         if (com.khodroyar.app.data.backup.AutoBackup.beforeFirstLaunchOfVersion(context)) toast.show(preUpgradeDone)
     }
@@ -346,6 +347,9 @@ fun CarManagerRoot(
                         .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom).union(WindowInsets.ime)),
                 ) {
                     val goSettings = { agentReturn = false; overlay = null; tool = null; companyReportOpen = false; destination = AppDestination.SETTINGS }
+                    // A6: the home avatar opens the profile page directly (same SettingsScreen «profile» page as before).
+                    val goProfile = { agentReturn = false; overlay = null; tool = null; companyReportOpen = false
+                        destination = AppDestination.SETTINGS; settingsPage = "profile" }
                     val goSearch = { overlay = Overlay.Search }
                     val goNotifications = { overlay = Overlay.NotificationCenter }
                     val onTab = overlay == null && tool == null && !companyReportOpen && !agentReturn
@@ -364,7 +368,7 @@ fun CarManagerRoot(
                             name = settings.userFirstName.trim(), avatar = avatar, privacyMode = settings.privacyMode,
                             attentionCount = attention.size,
                             urgent = attention.any { it.level == com.khodroyar.app.core.analytics.AttentionLevel.URGENT },
-                            onAvatar = goSettings, onSearch = goSearch, onNotifications = goNotifications,
+                            onAvatar = goProfile, onSearch = goSearch, onNotifications = goNotifications,
                         )
                         onTab && destination != AppDestination.SETTINGS -> TabHeader(
                             title = title, subtitle = if (destination == AppDestination.REPORTS && reportSubtitle.isNotBlank()) reportSubtitle else tabSubtitle(destination), avatar = avatar, privacyMode = settings.privacyMode,
@@ -504,6 +508,7 @@ fun CarManagerRoot(
                             ToolDestination.RATES -> RatesScreen(repository)
                             ToolDestination.INSURANCE -> key(quick) { InsuranceScreen(repository, openForm = quick?.tool == ToolDestination.INSURANCE) }
                             ToolDestination.TRAFFIC -> TrafficAssistantScreen(repository)
+                            ToolDestination.VISION_REPORT -> VisionReportScreen()
                             ToolDestination.AI_ASSISTANT -> AiAssistantScreen(initialSheet = assistantSheet, onBack = { agentReturn = false; closeScreen { tool = null } }, onNavigate = { section ->
                                 overlay = null
                                 quick = null
@@ -743,19 +748,41 @@ private fun shellRouteKey(overlay: Overlay?, tool: ToolDestination?, companyRepo
 
 /* ------------------------------------------------------------------ headers */
 
-/** Round-4 avatar: the first letter of the user's name on secondary-container; opens settings/profile. */
+/**
+ * Big round A6: the minimal user avatar — a thin primary ring around a soft tonal disc with the user's
+ * initial, or a two-stroke head-and-shoulders mark (drawn, not an icon font) when no name is set.
+ * On the home header it opens the profile page; on the other tab headers it still opens settings.
+ */
 @Composable
-private fun AvatarButton(letter: String, onClick: () -> Unit) {
-    val label = tr("نمایه و تنظیمات", "Profile and settings")
+private fun AvatarButton(letter: String, onClick: () -> Unit, label: String = tr("نمایه و تنظیمات", "Profile and settings")) {
+    val scheme = MaterialTheme.colorScheme
     Box(
-        Modifier.size(44.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer)
+        Modifier.size(44.dp).clip(CircleShape)
             .clickable(onClickLabel = label, role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
-            .semantics { contentDescription = label },
+            .semantics { contentDescription = label }
+            .testTag("user-avatar"),
         contentAlignment = Alignment.Center,
     ) {
-        if (letter.isNotBlank()) Text(letter, color = MaterialTheme.colorScheme.onSecondaryContainer,
-            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        else Icon(Icons.Outlined.Person, null, tint = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.size(22.dp))
+        Box(
+            Modifier.size(40.dp).border(1.5.dp, scheme.primary.copy(alpha = 0.55f), CircleShape).padding(3.dp)
+                .clip(CircleShape).background(scheme.primaryContainer.copy(alpha = 0.65f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (letter.isNotBlank()) Text(letter, color = scheme.onPrimaryContainer,
+                style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            else {
+                val ink = scheme.onPrimaryContainer
+                androidx.compose.foundation.Canvas(Modifier.size(20.dp)) {
+                    val stroke = androidx.compose.ui.graphics.drawscope.Stroke(width = size.minDimension * 0.11f,
+                        cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                    val w = size.width; val h = size.height
+                    drawCircle(ink, radius = w * 0.2f, center = androidx.compose.ui.geometry.Offset(w / 2f, h * 0.32f), style = stroke)
+                    drawArc(ink, startAngle = 200f, sweepAngle = 140f, useCenter = false,
+                        topLeft = androidx.compose.ui.geometry.Offset(w * 0.14f, h * 0.62f),
+                        size = androidx.compose.ui.geometry.Size(w * 0.72f, h * 0.62f), style = stroke)
+                }
+            }
+        }
     }
 }
 
@@ -798,7 +825,7 @@ private fun HomeHeader(
             .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        AvatarButton(avatar, onAvatar)
+        AvatarButton(avatar, onAvatar, label = tr("نمایهٔ کاربری", "Your profile"))
         Column(Modifier.weight(1f)) {
             Text(if (name.isNotBlank()) tr("سلام، $name", "Hi, $name") else tr("سلام، خوش آمدید", "Welcome back"),
                 style = MaterialTheme.typography.titleLarge.copy(fontSize = 21.sp, lineHeight = 30.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)

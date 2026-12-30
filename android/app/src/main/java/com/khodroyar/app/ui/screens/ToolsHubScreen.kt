@@ -103,8 +103,11 @@ fun ToolsHubScreen(
             prompt = tr("«هزینهٔ هر کیلومترم در $monthName چقدر بود؟»", "“What did each kilometre cost me in $monthName?”"),
         ) { onPick(ToolDestination.AI_ASSISTANT) }
         HubRow(Icons.Outlined.CalendarMonth, tr("تقویم و تعطیلات", "Calendar & holidays"), "", onCalendar, "hub-calendar")
+        HubRow(Icons.Outlined.DocumentScanner, if (en) ToolDestination.VISION_REPORT.englishTitle else ToolDestination.VISION_REPORT.title,
+            if (en) ToolDestination.VISION_REPORT.englishSubtitle else ToolDestination.VISION_REPORT.subtitle,
+            { onPick(ToolDestination.VISION_REPORT) }, "hub-vision-report")
         HubRow(Icons.Outlined.CloudDone, tr("پشتیبان‌گیری", "Backup"),
-            tr("رمزنگاری‌شده", "Encrypted") + "  |  " + when {
+            "Documents/KhodroYar" + "  |  " + when {
                 settings.autoBackupLastDate.isNotBlank() -> settings.autoBackupLastDate
                 settings.lastBackupAt > 0 -> tr("ساخته شده", "done")
                 else -> tr("هنوز ساخته نشده", "not yet")
@@ -114,7 +117,8 @@ fun ToolsHubScreen(
 }
 
 private val boardOrder = setOf(ToolDestination.FUEL, ToolDestination.FINANCE, ToolDestination.MAINTENANCE,
-    ToolDestination.INSURANCE, ToolDestination.RATES, ToolDestination.TRAFFIC, ToolDestination.AI_ASSISTANT)
+    ToolDestination.INSURANCE, ToolDestination.RATES, ToolDestination.TRAFFIC, ToolDestination.AI_ASSISTANT,
+    ToolDestination.VISION_REPORT)
 
 private data class ToolSummary(val value: String, val supporting: String, val pill: String? = null, val pillTone: Tone = Tone.WARNING)
 
@@ -198,6 +202,7 @@ private fun toolIcon(t: ToolDestination): ImageVector = when (t) {
     ToolDestination.RATES -> Icons.Outlined.Percent
     ToolDestination.TRAFFIC -> Icons.Outlined.Traffic
     ToolDestination.AI_ASSISTANT -> Icons.Outlined.AutoAwesome
+    ToolDestination.VISION_REPORT -> Icons.Outlined.DocumentScanner
 }
 
 private fun toolTone(t: ToolDestination): Tone = when (t) {
@@ -208,6 +213,7 @@ private fun toolTone(t: ToolDestination): Tone = when (t) {
     ToolDestination.RATES -> Tone.POSITIVE
     ToolDestination.TRAFFIC -> Tone.POSITIVE
     ToolDestination.AI_ASSISTANT -> Tone.PRIMARY
+    ToolDestination.VISION_REPORT -> Tone.SECONDARY
 }
 
 private fun toolShape(t: ToolDestination): Shape = when (t) {
@@ -218,6 +224,7 @@ private fun toolShape(t: ToolDestination): Shape = when (t) {
     ToolDestination.RATES -> ExpressiveShapes.Cookie9
     ToolDestination.TRAFFIC -> ExpressiveShapes.Sunny
     ToolDestination.AI_ASSISTANT -> ExpressiveShapes.Cookie4
+    ToolDestination.VISION_REPORT -> ExpressiveShapes.Clover
 }
 
 @Composable

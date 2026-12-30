@@ -181,6 +181,19 @@ class AppRepository(context: Context) {
     }
     fun markBackupDone() = settingsStore.markBackupDone()
 
+    /** «ثبت کیلومتر» (Odometer screen): stores the vehicle's current odometer reading. */
+    fun recordOdometer(km: Double) = updateSettings { it.copy(vehicleCurrentKm = km) }
+
+    /**
+     * Big round A4: a confirmed fill-up with an odometer reading moves «کیلومتر فعلی» forward through the same
+     * [recordOdometer]; a reading at or below the current value never lowers it. Returns true when it changed.
+     */
+    fun advanceOdometerFromFuel(km: Double): Boolean {
+        if (!com.khodroyar.app.core.records.OdometerReading.advances(settingsNow.vehicleCurrentKm, km)) return false
+        recordOdometer(km)
+        return true
+    }
+
     // ------------------------------------------------------------------ rates
 
     val ratesByYear: Flow<RatesByYear> = db.rates().observeAll().map { rows ->
@@ -242,6 +255,7 @@ class AppRepository(context: Context) {
         missionFood: Double, missionToll: Double, missionFine: Double,
         attachmentPath: String = "",
         personnelIds: String = "",
+        description: String = "",
     ): String = withContext(io) {
         RecordMutations.mutate(db, settingsStore, invalidateReceipt = true) {
         val year = Jalali.parse(date)?.year ?: Jalali.currentYear()
@@ -263,6 +277,7 @@ class AppRepository(context: Context) {
                 attachmentPath = attachmentPath,
                 personnelIds = com.khodroyar.app.core.records.PersonnelLinks.encode(
                     com.khodroyar.app.core.records.PersonnelLinks.decode(personnelIds)),
+                description = description.trim(),
             )
         )
         rememberSuggestions(
@@ -1420,7 +1435,7 @@ private fun esc(s: String): String {
 private fun num(d: Double): String =
     if (d == Math.floor(d) && !d.isInfinite() && kotlin.math.abs(d) < 1e15) d.toLong().toString() else d.toString()
 
-internal fun ServiceEntity.toJson() = """{"id":"${esc(id)}","date":"${esc(date)}","type":"${esc(type)}","carType":"${esc(carType)}","km":${num(km)},"hours":${num(hours)},"workHours":${num(workHours)},"startTime":"${esc(startTime)}","endTime":"${esc(endTime)}","origin":"${esc(origin)}","destination":"${esc(destination)}","passengers":"${esc(passengers)}","requestNumber":"${esc(requestNumber)}","tollCount":$tollCount,"missionFood":${num(missionFood)},"missionToll":${num(missionToll)},"missionFine":${num(missionFine)},"income":$income,"timestamp":"${esc(timestamp)}","attachmentPath":"${esc(attachmentPath)}","delivered":$delivered,"personnelIds":"${esc(personnelIds)}"}"""
+internal fun ServiceEntity.toJson() = """{"id":"${esc(id)}","date":"${esc(date)}","type":"${esc(type)}","carType":"${esc(carType)}","km":${num(km)},"hours":${num(hours)},"workHours":${num(workHours)},"startTime":"${esc(startTime)}","endTime":"${esc(endTime)}","origin":"${esc(origin)}","destination":"${esc(destination)}","passengers":"${esc(passengers)}","requestNumber":"${esc(requestNumber)}","tollCount":$tollCount,"missionFood":${num(missionFood)},"missionToll":${num(missionToll)},"missionFine":${num(missionFine)},"income":$income,"timestamp":"${esc(timestamp)}","attachmentPath":"${esc(attachmentPath)}","delivered":$delivered,"personnelIds":"${esc(personnelIds)}","description":"${esc(description)}"}"""
 
 internal fun FuelEntity.toJson() = """{"id":"${esc(id)}","date":"${esc(date)}","type":"${esc(type)}","liters":${num(liters)},"total":${num(total)},"carType":"${esc(carType)}","km":${num(km)},"station":"${esc(station)}","timestamp":"${esc(timestamp)}"}"""
 

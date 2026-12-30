@@ -27,8 +27,9 @@ class SafeRecordTools(private val repo: AppRepository, private val existing: Age
                 val category = call.str("category") ?: "other"
                 PersonalExpenseEntity(id, date, category, call.str("title") ?: PurchaseCategory.fromWire(category).label, requireNotNull(call.dbl("amount")), now)
             }
+            // A4: the optional odometer reading is stored on the fill-up (as on the fuel form).
             "add_fuel" -> FuelEntity(id, date, FuelType.fromWire(call.str("fuel_type")).wire, requireNotNull(call.dbl("liters")),
-                requireNotNull(call.dbl("total_cost")), rates.defaultCarType.wire, now)
+                requireNotNull(call.dbl("total_cost")), rates.defaultCarType.wire, now, km = call.dbl("km") ?: 0.0)
             "create_reminder" -> InsuranceEntity(id, requireNotNull(call.str("title")), requireNotNull(call.str("expiry_date")),
                 call.dbl("cost") ?: 0.0, call.str("company").orEmpty(), "", true, now)
             else -> {
@@ -45,11 +46,21 @@ class SafeRecordTools(private val repo: AppRepository, private val existing: Age
         fun n(value: Double) = Analytics.formatNumber(value)
         "یک رکورد جدید؛ فقط پس از تأیید:\n" + when (val row = call.args["created_record"]) {
             is PersonalExpenseEntity -> "هزینه «${row.title}» · دسته ${PurchaseCategory.fromWire(row.category).label} · ${n(row.amount)} تومان · ${row.date}"
-            is FuelEntity -> "سوخت ${n(row.liters)} لیتر · ${n(row.total)} تومان · ${FuelType.fromWire(row.type).label} · خودرو ${row.carType} · ${row.date}"
+            is FuelEntity -> "سوخت ${n(row.liters)} لیتر · ${n(row.total)} تومان · ${FuelType.fromWire(row.type).label} · خودرو ${row.carType} · ${row.date}" +
+                fuelOdometerNote(row.km)
             is MaintenanceEntity -> "${row.typeText} · ${n(row.cost)} تومان · ${n(row.km)} کیلومتر · ${row.date}\n${row.description}\n${(call.args["tracked_change"] as? AgentMaintenanceChange)?.change?.let { "موعد همین نوع (کیلومتر ثبت/بعدی): ${it.beforeCurrent}/${it.beforeNext} → ${it.afterCurrent}/${it.afterNext}؛ با منطق فرم نگهداری و ثبت مقاوم به وقفه." } ?: "موعد دوره‌ای تغییر نمی‌کند؛ سوابق قبلی دست‌نخورده‌اند."}"
             is InsuranceEntity -> "یادآور/مدرک «${row.type}» · انقضا ${row.expiryDate} · ${n(row.cost)} تومان · شرکت ${row.company.ifBlank { "ثبت نشده" }} · اعلان فعال"
             else -> throw AgentUserException("پیش‌نمایش آماده نیست؛ چیزی ذخیره نمی‌شود.")
         }
+    }
+    /** A4 preview line: what the fill-up's odometer reading will do to «کیلومتر فعلی» once approved. */
+    private fun fuelOdometerNote(km: Double): String {
+        if (km <= 0) return ""
+        val current = repo.settingsNow.vehicleCurrentKm
+        val reading = Analytics.formatNumber(km)
+        return if (com.khodroyar.app.core.records.OdometerReading.advances(current, km))
+            "\nکیلومترشمار $reading · کیلومتر فعلی خودرو از ${Analytics.formatNumber(current)} به $reading به‌روز می‌شود."
+        else "\nکیلومترشمار $reading · کمتر از کیلومتر فعلی (${Analytics.formatNumber(current)}) نیست؛ کیلومتر فعلی تغییر نمی‌کند."
     }
     override suspend fun describeTarget(call: ValidatedCall): String? = existing.describeTarget(call)
     override suspend fun execute(call: ValidatedCall): ToolOutcome {
@@ -58,7 +69,12 @@ class SafeRecordTools(private val repo: AppRepository, private val existing: Age
         return withContext(NonCancellable) {
             try {
                 repo.applyApprovedAgentRecord(null, row, call.args["tracked_change"] as? AgentMaintenanceChange)
-                ToolOutcome(true, "ثبت و بازخوانی همین رکورد در دیتابیس تأیید شد:\n${describe(call)}\nشناسهٔ ثابت: " + when (row) {
+                // A4: after the fill-up is saved, its odometer reading goes through «ثبت کیلومتر» (forward only; replay-safe).
+                val odometer = if (row is FuelEntity && row.km > 0) {
+                    if (repo.advanceOdometerFromFuel(row.km)) "\nکیلومتر فعلی خودرو به ${Analytics.formatNumber(row.km)} به‌روز شد."
+                    else "\nکیلومتر فعلی خودرو تغییر نکرد (${Analytics.formatNumber(repo.settingsNow.vehicleCurrentKm)} کمتر نیست)."
+                } else ""
+                ToolOutcome(true, "ثبت و بازخوانی همین رکورد در دیتابیس تأیید شد:\n${describe(call)}$odometer\nشناسهٔ ثابت: " + when (row) {
                     is PersonalExpenseEntity -> row.id; is FuelEntity -> row.id; is MaintenanceEntity -> row.id; is InsuranceEntity -> row.id; else -> ""
                 })
             } catch (e: CancellationException) { throw e }

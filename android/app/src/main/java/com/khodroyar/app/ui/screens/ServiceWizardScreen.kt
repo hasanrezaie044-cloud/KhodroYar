@@ -214,6 +214,8 @@ private fun ServiceWizardBody(
     var destination by remember { mutableStateOf(src?.destination ?: "") }
     var passengers by remember { mutableStateOf(src?.passengers ?: "") }
     var personnelIds by remember { mutableStateOf(src?.personnelIds ?: "") }
+    // A1: «توضیحات» belongs to one service — kept when editing, not copied by «ثبت مشابه» (like the request number).
+    var description by remember { mutableStateOf(editing?.description ?: "") }
     val people by repository.personnel().collectAsState(initial = emptyList())
     var requestNumber by remember { mutableStateOf(editing?.requestNumber?.requestNumberChars() ?: "") }
     var tollCount by remember { mutableStateOf(src?.tollCount?.takeIf { it > 0 }?.toString() ?: "") }
@@ -275,7 +277,7 @@ private fun ServiceWizardBody(
         origin = origin, destination = destination, passengers = passengers, requestNumber = requestNumber, tollCount = tollCount.asInt(),
         missionFood = missionFood.asDouble(), missionToll = missionToll.asDouble(), missionFine = missionFine.asDouble(),
         income = breakdown.finalAmount, timestamp = editing?.timestamp ?: "", attachmentPath = attachmentPath,
-        delivered = editing?.delivered ?: false, personnelIds = personnelIds,
+        delivered = editing?.delivered ?: false, personnelIds = personnelIds, description = description,
     )
 
     fun save() {
@@ -294,7 +296,7 @@ private fun ServiceWizardBody(
                         passengers = passengers.trim(), requestNumber = effectiveRequest,
                         tollCount = tollCount.asInt(),
                         missionFood = missionFood.asDouble(), missionToll = missionToll.asDouble(), missionFine = missionFine.asDouble(),
-                        attachmentPath = attachmentPath, personnelIds = personnelIds,
+                        attachmentPath = attachmentPath, personnelIds = personnelIds, description = description,
                     )
                     toast.show("سرویس ثبت شد، ${money(breakdown.finalAmount)} تومان")
                 } else {
@@ -307,7 +309,7 @@ private fun ServiceWizardBody(
                             passengers = passengers.trim(), requestNumber = effectiveRequest,
                             tollCount = tollCount.asInt(),
                             missionFood = missionFood.asDouble(), missionToll = missionToll.asDouble(), missionFine = missionFine.asDouble(),
-                            attachmentPath = attachmentPath, personnelIds = personnelIds,
+                            attachmentPath = attachmentPath, personnelIds = personnelIds, description = description.trim(),
                         )
                     )
                     toast.show("سرویس ویرایش شد، ${money(breakdown.finalAmount)} تومان")
@@ -524,6 +526,8 @@ private fun ServiceWizardBody(
                         RequestNumberField(label = "شماره درخواست", value = requestNumber, onValue = { requestNumber = it },
                             imeAction = ImeAction.Done, look = FieldLook.TILE, icon = Icons.Outlined.ConfirmationNumber)
                     }
+                    Spacer(Modifier.height(10.dp))
+                    ServiceDescriptionField(description, { description = it })
                     Spacer(Modifier.height(10.dp))
                     if (type == ServiceType.MISSION) {
                         val warm = toneColors(Tone.WARNING)
