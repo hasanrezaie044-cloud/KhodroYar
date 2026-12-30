@@ -45,7 +45,20 @@ object TemplateDiff {
 
 class ReportTemplateStore(context: Context) {
     private val prefs = context.getSharedPreferences("vision_report_template", Context.MODE_PRIVATE)
-    fun load(): ReportTemplate? = prefs.getString("default", null)?.let { ReportTemplate.fromJson(it) }
-    fun save(t: ReportTemplate) { prefs.edit().putString("default", t.toJson()).apply() }
-    fun clear() { prefs.edit().remove("default").apply() }
+    /**
+     * 7.0.2: templates confirmed in 7.0.0/7.0.1 may hold the page's TITLE BOX as column titles (the header bug), and
+     * the columns of such a page line up exactly, so they would be reused. They are dropped once; only templates
+     * confirmed with the fixed header detection are kept.
+     */
+    fun load(): ReportTemplate? {
+        if (prefs.contains(LEGACY_KEY)) prefs.edit().remove(LEGACY_KEY).apply()
+        return prefs.getString(KEY, null)?.let { ReportTemplate.fromJson(it) }
+    }
+    fun save(t: ReportTemplate) { prefs.edit().putString(KEY, t.toJson()).apply() }
+    fun clear() { prefs.edit().remove(KEY).remove(LEGACY_KEY).apply() }
+
+    private companion object {
+        const val KEY = "default.v702"
+        const val LEGACY_KEY = "default"
+    }
 }
