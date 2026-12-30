@@ -123,6 +123,7 @@ data class ReportRead(
  */
 object CellRules {
     const val REVIEW_BELOW = 0.60f
+    private val ZERO_DOTS = setOf(".", "·", "•", "٠", "۰", "∙", "⋅")
     private val unreadableMarks = setOf("?", "؟", "??", "؟؟", "[?]", "unreadable", "ناخوانا")
 
     data class Checked(val value: String, val readable: Boolean, val issue: String)
@@ -131,6 +132,9 @@ object CellRules {
         val text = PersianInput.latin(raw).trim().trim('"').trim()
         if (text.lowercase() in unreadableMarks) return Checked("", false, "ناخوانا")
         if (text.isEmpty() || text == "-" || text == "—" || text == "ـ") return Checked("", true, "")
+        // 7.0.3: the Persian digit zero is printed as a lone dot (Sepahan hotel/food/toll columns); the model may copy the
+        // dot itself. That is the printed glyph for 0, not a guess — a blank cell never reaches this line.
+        if (text in ZERO_DOTS && field != ReportField.DATE && field != ReportField.TIME) return Checked("0", true, "")
         return when (field) {
             ReportField.DATE -> date(text)
             ReportField.TIME -> time(text)

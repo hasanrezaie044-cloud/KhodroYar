@@ -82,4 +82,29 @@ class ReportVisionDecodeTest {
             assertNotEquals("تصویر باز نشد؛ فایل دیگری انتخاب کنید.", (failure as ReportVisionPipeline.PipelineException).userMessage)
         }
     }
+
+    /**
+     * 7.0.3 «گزارش عیب‌یابی»: the preparation steps of a real decode are recorded with their images, and the export
+     * zip holds report.json, log.txt and those PNGs. Written only to the private cache here (no Documents write).
+     */
+    @Test fun diagnosticExportHoldsTheStepsAndImagesOfARead() {
+        val uri = reportJpeg(1500, 2000)
+        val diag = VisionDiagnosticsExport.start(context)
+        runCatching { runBlocking { ReportVisionPipeline(context).prepare(uri, 0, diag) { } } }
+        val json = diag.reportJson()
+        assertTrue(json.contains("\"step\": \"file\""))
+        assertTrue(json.contains("\"step\": \"paper\""))
+        assertTrue(json.contains("\"app\": \"${com.khodroyar.app.BuildConfig.VERSION_NAME}\""))
+        assertTrue("source image recorded", "0-source.png" in diag.imageNames())
+        val zip = VisionDiagnosticsExport.zip(context, diag)
+        val names = mutableListOf<String>()
+        java.util.zip.ZipInputStream(zip.inputStream()).use { z -> while (true) { val e = z.nextEntry ?: break; names += e.name } }
+        assertTrue(names.containsAll(listOf("README.txt", "report.json", "log.txt", "0-source.png")))
+        diag.imageNames().forEach { assertTrue("$it in zip", it in names) }
+        val share = VisionDiagnosticsExport.shareUri(context, VisionDiagnosticsExport.fileName(), zip)
+        assertEquals("content", share.scheme)
+        assertTrue(VisionDiagnosticsExport.fileName().matches(Regex("khodroyar-vision-diag-[0-9]{8}-[0-9]{6}\\.zip")))
+        File(context.cacheDir, "exports").listFiles()?.filter { it.name.startsWith("khodroyar-vision-diag-") }?.forEach { it.delete() }
+        VisionDiagnosticsExport.dir(context).deleteRecursively()
+    }
 }

@@ -1,5 +1,6 @@
 package com.khodroyar.app.ui.screens
 
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -11,6 +12,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -22,6 +25,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -80,10 +86,11 @@ fun VisionReportScreen(vm: VisionReportViewModel = viewModel()) {
                     Text(p?.stage?.labelFa ?: "در حال آماده‌سازی…", style = MaterialTheme.typography.titleSmall)
                     if (p != null && p.total > 0) {
                         LinearProgressIndicator(progress = { p.done.toFloat() / p.total }, Modifier.fillMaxWidth().testTag("vision-progress"))
-                        Text("بخش ${p.done + 1} از ${p.total} · ${p.rowsRead} ردیف خوانده شد", style = MaterialTheme.typography.bodySmall)
+                        Text(p.detail.ifEmpty { "بخش ${p.done + 1} از ${p.total} · ${p.rowsRead} ردیف خوانده شد" }, style = MaterialTheme.typography.bodySmall)
                     } else LinearProgressIndicator(Modifier.fillMaxWidth().testTag("vision-progress"))
                     OutlinedButton(onClick = vm::cancel, Modifier.fillMaxWidth().testTag("vision-cancel")) { Text("توقف") }
                 } else {
+                    ReadModeChooser(vm.mode) { vm.mode = it }
                     Button(onClick = vm::read, enabled = ready && vm.image != null, modifier = Modifier.fillMaxWidth().testTag("vision-read")) {
                         Icon(Icons.Outlined.DocumentScanner, null); Spacer(Modifier.width(8.dp)); Text("خواندن گزارش (آفلاین)")
                     }
@@ -124,7 +131,83 @@ fun VisionReportScreen(vm: VisionReportViewModel = viewModel()) {
                     onApplyKm = { km -> vm.applyKm(requireNotNull(item.app).id, km) { notice = it } })
             }
         }
+        if (vm.diagnosticLines.isNotEmpty() || vm.diagnostics != null) item {
+            DiagnosticsCard(vm.diagnosticLines, busy = vm.busy, exporting = vm.exporting,
+                onSave = { vm.exportDiagnostics(share = false) {} },
+                onShare = {
+                    vm.exportDiagnostics(share = true) { uri ->
+                        val send = Intent(Intent.ACTION_SEND).setType("application/zip").putExtra(Intent.EXTRA_STREAM, uri)
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        runCatching { context.startActivity(Intent.createChooser(send, "ارسال فایل گزارش عیب‌یابی").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                            .onFailure { notice = "برنامه‌ای برای اشتراک‌گذاری پیدا نشد." }
+                    }
+                },
+                onCopy = {
+                    val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("KhodroYar vision log", vm.diagnosticText()))
+                    notice = "متن گزارش کپی شد."
+                })
+        }
         item { PrivacyFooter() }
+    }
+}
+
+/** 7.0.3: column read (default) or the 7.0.2 band read, to compare both in the diagnostic report. */
+@Composable
+private fun ReadModeChooser(mode: ReportVisionPipeline.ReadMode, onChange: (ReportVisionPipeline.ReadMode) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("روش خواندن", style = MaterialTheme.typography.labelLarge)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ReportVisionPipeline.ReadMode.entries.forEach { m ->
+                FilterChip(selected = mode == m, onClick = { onChange(m) }, label = { Text(m.labelFa) },
+                    modifier = Modifier.testTag("vision-mode-${m.name.lowercase()}"))
+            }
+        }
+    }
+}
+
+/**
+ * 7.0.3 «گزارش عیب‌یابی»: every step of the current/last read, live. The full record (with every image the model saw,
+ * prompts, raw answers and token probabilities) becomes ONE zip only when the user taps «ذخیره» or «ارسال».
+ */
+@Composable
+private fun DiagnosticsCard(lines: List<String>, busy: Boolean, exporting: Boolean, onSave: () -> Unit, onShare: () -> Unit, onCopy: () -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    ElevatedCard(Modifier.fillMaxWidth().testTag("vision-diagnostics")) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.BugReport, null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("گزارش عیب‌یابی", fontWeight = FontWeight.Bold)
+                    Text("${lines.size} رویداد" + if (busy) " · در حال ثبت…" else "", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                TextButton({ expanded = !expanded }, Modifier.testTag("vision-diagnostics-toggle")) { Text(if (expanded) "بستن" else "همه") }
+            }
+            val shown = if (expanded) lines.takeLast(600) else lines.takeLast(6)
+            val scroll = rememberScrollState()
+            LaunchedEffect(lines.size, expanded) { scroll.scrollTo(scroll.maxValue) }
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Column(Modifier.fillMaxWidth().heightIn(max = if (expanded) 420.dp else 160.dp)
+                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(8.dp))
+                    .verticalScroll(scroll).padding(8.dp).testTag("vision-diagnostics-log")) {
+                    shown.forEach { line ->
+                        Text(line, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            color = if (" ERROR " in line) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onSave, enabled = !busy && !exporting, modifier = Modifier.weight(1f).testTag("vision-diagnostics-save")) { Text("ذخیرهٔ فایل") }
+                OutlinedButton(onShare, enabled = !busy && !exporting, modifier = Modifier.weight(1f).testTag("vision-diagnostics-share")) { Text("ارسال فایل") }
+                OutlinedButton(onCopy, enabled = lines.isNotEmpty(), modifier = Modifier.testTag("vision-diagnostics-copy")) { Text("کپی") }
+            }
+            if (exporting) LinearProgressIndicator(Modifier.fillMaxWidth())
+            Text("فایل شامل همهٔ مراحل، تصویر دقیق هر تکه‌ای که به مدل داده شد، دستورها، پاسخ خام مدل با احتمال هر توکن و جدول نهایی است. " +
+                "فقط روی گوشی نگه داشته می‌شود تا خودتان «ذخیره» یا «ارسال» را بزنید (محل ذخیره: ${VisionDiagnosticsExport.placeLabel()}).",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 
@@ -364,7 +447,8 @@ private fun ComparisonCard(item: VisionReportComparison.Item, onInsert: (Service
 
 @Composable
 private fun PrivacyFooter() {
-    Text("پردازش کاملاً روی گوشی انجام می‌شود؛ تصویر و محتوای گزارش به هیچ سروری فرستاده یا در گزارش‌های خطا ثبت نمی‌شود. " +
+    Text("پردازش کاملاً روی گوشی انجام می‌شود؛ تصویر و محتوای گزارش به هیچ سروری فرستاده نمی‌شود. گزارش عیب‌یابی فقط روی گوشی " +
+        "می‌ماند و تنها با زدن «ذخیرهٔ فایل» یا «ارسال فایل» از برنامه بیرون می‌رود. " +
         "مدل فقط هنگام خواندن در حافظه بارگذاری و بلافاصله آزاد می‌شود. دقت روی گوشی واقعی هنوز سنجیده نشده است.",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("vision-privacy"))
 }

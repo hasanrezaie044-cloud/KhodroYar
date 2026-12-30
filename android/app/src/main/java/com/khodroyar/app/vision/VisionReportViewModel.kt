@@ -3,6 +3,7 @@ package com.khodroyar.app.vision
 import android.app.Application
 import android.net.Uri
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
@@ -41,6 +42,13 @@ class VisionReportViewModel(app: Application) : AndroidViewModel(app) {
     /** Column boundaries of the last ruled page (saved as the template on confirmation). */
     var signature by mutableStateOf<List<Float>?>(null); private set
 
+    /** 7.0.3: how rows are given to the model (see [ReportVisionPipeline.ReadMode]). */
+    var mode by mutableStateOf(ReportVisionPipeline.ReadMode.COLUMNS)
+    /** 7.0.3 «گزارش عیب‌یابی»: live lines of the current/last read (on screen) and its recorder (for the export). */
+    val diagnosticLines = mutableStateListOf<String>()
+    var diagnostics by mutableStateOf<VisionDiagnostics?>(null); private set
+    var exporting by mutableStateOf(false); private set
+
     private var job: Job? = null
     @Volatile private var session: VisionSession? = null
     val busy: Boolean get() = job?.isActive == true
@@ -59,35 +67,52 @@ class VisionReportViewModel(app: Application) : AndroidViewModel(app) {
         val uri = image ?: return
         if (busy) return
         message = ""; result = null; comparison = null; confirmed = false
+        diagnosticLines.clear()
+        val readMode = mode
         job = viewModelScope.launch {
+            val diag = withContext(Dispatchers.IO) { runCatching { VisionDiagnosticsExport.start(getApplication()) }.getOrElse { VisionDiagnostics() } }
+            diagnostics = diag
+            diag.snapshot().forEach { diagnosticLines += it.line() }
+            diag.listener = { e -> viewModelScope.launch(Dispatchers.Main.immediate) { diagnosticLines += e.line() } }
+            diag.meta("mode", readMode.name)
+            diag.meta("userQuarterTurns", quarterTurns)
+            fun fail(text: String) { message = text; diag.fail(text) }
             try {
-                val prepared = withContext(Dispatchers.Default) { pipeline.prepare(uri, quarterTurns) { p -> progress = p } }
+                val prepared = withContext(Dispatchers.Default) { pipeline.prepare(uri, quarterTurns, diag) { p -> progress = p } }
                 notes = prepared.notes
                 signature = prepared.grid.takeIf { it.ruled }?.columnSignature()
                 progress = ReportVisionPipeline.Progress(ReportVisionPipeline.Stage.LOAD)
                 val before = VisionSession.memory(getApplication())
+                diag.log("MEMORY", "پیش از بارگذاری مدل: آزاد ${VisionFormat.size(before.availBytes)} از ${VisionFormat.size(before.totalBytes)}")
+                val loadStarted = System.currentTimeMillis()
                 val opened = withContext(Dispatchers.IO) { VisionSession.open(getApplication(), store) }
+                val loaded = VisionSession.memory(getApplication())
+                diag.log("LOAD", "مدل در ${System.currentTimeMillis() - loadStarted}ms بارگذاری شد · آزاد پس از بارگذاری ${VisionFormat.size(loaded.availBytes)}")
+                diag.meta("loadMs", System.currentTimeMillis() - loadStarted)
+                diag.meta("ramAvailableAfterLoad", loaded.availBytes)
                 session = opened
                 val read = try {
-                    withContext(Dispatchers.Default) { pipeline.read(prepared, opened, templates.load()) { p -> progress = p } }
+                    withContext(Dispatchers.Default) { pipeline.read(prepared, opened, templates.load(), readMode, diag) { p -> progress = p } }
                 } finally {
                     session = null
                     withContext(Dispatchers.IO) { opened.close() }
                 }
                 result = read
-                lastStats = "${read.rows.size} ردیف در ${read.elapsedMs / 1000} ثانیه · حافظهٔ آزاد پیش از اجرا ${VisionFormat.size(before.availBytes)}"
+                lastStats = "${read.rows.size} ردیف در ${read.elapsedMs / 1000} ثانیه · ${diag.callCount} فراخوانی مدل · حافظهٔ آزاد پیش از اجرا ${VisionFormat.size(before.availBytes)}"
             } catch (e: CancellationException) {
                 message = "خواندن متوقف شد؛ مدل از حافظه آزاد شد."
+                diag.fail("متوقف شد (کاربر یا خروج از صفحه)")
                 throw e
             } catch (e: VisionSession.OpenException) {
-                message = e.userMessage
+                fail(e.userMessage)
             } catch (e: ReportVisionPipeline.PipelineException) {
-                message = e.userMessage
+                fail(e.userMessage)
             } catch (_: OutOfMemoryError) {
-                message = "حافظه کافی نبود؛ برنامه‌های دیگر را ببندید و دوباره امتحان کنید."
+                fail("حافظه کافی نبود؛ برنامه‌های دیگر را ببندید و دوباره امتحان کنید.")
             } catch (e: Exception) {
-                message = "خواندن انجام نشد (${e.javaClass.simpleName})."
+                fail("خواندن انجام نشد (${e.javaClass.simpleName}: ${e.message.orEmpty().take(200)}).")
             } finally {
+                diag.listener = null
                 progress = null
             }
         }
@@ -177,4 +202,38 @@ class VisionReportViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearMessage() { message = "" }
+
+    /**
+     * 7.0.3: builds the diagnostic zip of the last read and either saves it in Documents/KhodroYar/Diagnostics
+     * ([share] = false) or hands a content Uri to the share sheet ([share] = true). Only on the user's tap.
+     */
+    fun exportDiagnostics(share: Boolean, onShare: (android.net.Uri) -> Unit) {
+        val diag = diagnostics ?: run { message = "هنوز گزارشی ثبت نشده؛ ابتدا یک بار «خواندن گزارش» را بزنید."; return }
+        if (exporting) return
+        exporting = true
+        viewModelScope.launch {
+            try {
+                val app = getApplication<Application>()
+                val name = VisionDiagnosticsExport.fileName()
+                val bytes = withContext(Dispatchers.IO) { VisionDiagnosticsExport.zip(app, diag) }
+                if (share) {
+                    val uri = withContext(Dispatchers.IO) { VisionDiagnosticsExport.shareUri(app, name, bytes) }
+                    onShare(uri)
+                } else {
+                    val uri = withContext(Dispatchers.IO) { VisionDiagnosticsExport.saveToDocuments(app, name, bytes) }
+                    message = if (uri != null) "فایل گزارش عیب‌یابی ذخیره شد: ${VisionDiagnosticsExport.placeLabel()}/$name (${VisionFormat.size(bytes.size.toLong())})"
+                    else "ذخیرهٔ فایل گزارش ممکن نشد؛ «اشتراک‌گذاری» را امتحان کنید."
+                }
+            } catch (e: Exception) {
+                message = "ساخت فایل گزارش ممکن نشد (${e.javaClass.simpleName})."
+            } catch (_: OutOfMemoryError) {
+                message = "حافظه برای ساخت فایل گزارش کافی نبود."
+            } finally {
+                exporting = false
+            }
+        }
+    }
+
+    /** Plain-text log of the last read (for «کپی متن»). */
+    fun diagnosticText(): String = diagnostics?.logText() ?: diagnosticLines.joinToString("\n")
 }

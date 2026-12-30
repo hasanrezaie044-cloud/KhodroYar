@@ -75,7 +75,7 @@ object VisionOutputParser {
                     if (p.peek() == '}') { p.pos++; break }
                     val key = p.string().text
                     p.ws(); p.expect(':'); p.ws()
-                    if (key == "rows" || key == "cells" || key == "row") {
+                    if (key == "rows" || key == "cells" || key == "row" || key == "values" || key == "column") {
                         val v = p.arrayOfRows()
                         if (found == null) found = v
                     } else p.skipValue()
@@ -91,6 +91,40 @@ object VisionOutputParser {
     /** Header answer: a flat array of titles (or {"headers":[…]}). */
     fun headers(text: String): List<String>? = rows(text.replace("\"headers\"", "\"rows\""))?.let { r ->
         if (r.size == 1) r[0].map { it.text } else null
+    }
+
+    /**
+     * 7.0.3 column answer: the cells of ONE column top to bottom — `["a","b"]`, `{"cells":["a","b"]}` or, when the
+     * model wraps every cell, `[["a"],["b"]]`. Anything else (e.g. several values in one inner array) is null.
+     */
+    fun column(text: String): List<Literal>? {
+        val r = rows(text) ?: return null
+        return when {
+            r.size == 1 -> r[0]
+            r.isNotEmpty() && r.all { it.size == 1 } -> r.map { it[0] }
+            else -> null
+        }
+    }
+
+    /**
+     * 7.0.3 single-cell answer (header cell or a cell re-read on its own): a JSON array/object with one or more
+     * strings (joined by a space, e.g. a title printed on two lines) or, if the model ignored the JSON instruction,
+     * the plain text itself without quotes/fences. Offsets point into [text] so the token confidence still applies.
+     */
+    fun single(text: String): Literal? {
+        if (jsonSpan(text) != null) {
+            val cells = column(text) ?: rows(text)?.flatten() ?: return null
+            if (cells.isEmpty()) return Literal("", 0, 0)
+            val joined = cells.joinToString(" ") { it.text.trim() }.trim()
+            return Literal(joined, cells.first().start, cells.last().end)
+        }
+        val trimmed = text.trim().removePrefix("```").removeSuffix("```").trim().trim('"', '«', '»', '`').trim()
+        if (trimmed.isEmpty()) return Literal("", 0, 0)
+        val start = text.indexOf(trimmed).coerceAtLeast(0)
+        val lines = trimmed.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        // A title printed on two lines may come back on two lines; longer answers are chatter, not one cell.
+        if (lines.size > 3 || lines.any { it.length > 40 }) return null
+        return Literal(lines.joinToString(" "), start, start + trimmed.length)
     }
 
     fun values(literals: List<Literal>, map: TokenMap?): List<Value> =

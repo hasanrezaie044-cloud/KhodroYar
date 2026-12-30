@@ -23,6 +23,37 @@ object VisionPrompts {
         append("Use \"\" for an empty cell and \"?\" for a cell you cannot read. ")
         append("Do not repeat the header. Output only {\"rows\": [[...]]} with exactly $rows inner arrays.")
     }
+
+    // ------------------------------------------------------------------ 7.0.3: one column / one cell per image
+    // The 7.0.2 header prompt (whole header row, "from RIGHT to LEFT") came back left-to-right on the real page, so
+    // titles and values were mapped to the wrong columns. A single cell or a single column has no left/right order.
+
+    /** One header cell. */
+    fun headerCell(): String =
+        "The image shows ONE header cell of a printed Persian (Farsi) table. Write its title exactly as printed; " +
+            "if it is printed on two lines, join them with a space. Use \"\" if the cell is blank. " +
+            "Output only a JSON array with one string."
+
+    /** [count] cells of one column, stacked top to bottom. No example values (7.0.1: examples were copied). */
+    fun column(count: Int, title: String): String = buildString {
+        append("The image shows $count cell(s) of ONE column of a printed Persian (Farsi) table, stacked from top to bottom ")
+        append("and separated by horizontal lines.")
+        if (title.isNotBlank()) append(" The column title is \"").append(title.trim()).append("\".")
+        append(" Write the content of each cell from TOP to BOTTOM as a JSON array of exactly $count strings, one string per cell. ")
+        append("Copy Persian digits, Jalali dates (year/month/day) and words exactly as printed in that cell; ")
+        append("a single small dot alone in a cell is the Persian digit zero. ")
+        append("Use \"\" for an empty cell and \"?\" for a cell you cannot read. Read every cell on its own; never invent a value. ")
+        append("Output only the JSON array.")
+    }
+
+    /** One data cell read on its own (after a column answer had the wrong number of cells). */
+    fun cell(title: String): String = buildString {
+        append("The image shows ONE cell of a printed Persian (Farsi) table")
+        if (title.isNotBlank()) append(" from the column \"").append(title.trim()).append("\"")
+        append(". Write its content exactly as printed (digits, a Jalali date year/month/day, or words); ")
+        append("a single small dot alone is the Persian digit zero. ")
+        append("Use \"\" if the cell is empty and \"?\" if you cannot read it. Output only a JSON array with one string.")
+    }
 }
 
 /** Header titles → fields (pure; unit-tested). Each specific field is used once; repeats become OTHER. */

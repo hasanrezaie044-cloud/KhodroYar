@@ -53,6 +53,11 @@ class VisionReportUiTest {
         }
         compose.onNodeWithTag("vision-read").assertIsNotEnabled()
         compose.onNodeWithTag("vision-pick-gallery").assertIsEnabled()
+        // 7.0.3: the column read is the default; the 7.0.2 band read stays selectable for comparison.
+        compose.onNodeWithTag("vision-mode-columns").assertIsSelected()
+        compose.onNodeWithTag("vision-mode-bands").assertIsNotSelected()
+        // No diagnostic panel before any read (nothing recorded just by opening the page).
+        compose.onAllNodesWithTag("vision-diagnostics").assertCountEquals(0)
         compose.onNodeWithTag("vision-report-screen").performScrollToNode(hasTestTag("vision-privacy"))
         compose.onNodeWithTag("vision-privacy").assertExists()
         // Nothing was downloaded, written or loaded just by opening the page.

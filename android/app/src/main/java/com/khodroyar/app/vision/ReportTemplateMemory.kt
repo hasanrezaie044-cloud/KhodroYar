@@ -51,14 +51,16 @@ class ReportTemplateStore(context: Context) {
      * confirmed with the fixed header detection are kept.
      */
     fun load(): ReportTemplate? {
-        if (prefs.contains(LEGACY_KEY)) prefs.edit().remove(LEGACY_KEY).apply()
+        // 7.0.3: 7.0.2 read the whole header row in one answer, which came back left-to-right on the real page;
+        // templates confirmed with those titles are dropped too (titles are now read one cell at a time).
+        if (LEGACY_KEYS.any { prefs.contains(it) }) prefs.edit().apply { LEGACY_KEYS.forEach { remove(it) } }.apply()
         return prefs.getString(KEY, null)?.let { ReportTemplate.fromJson(it) }
     }
     fun save(t: ReportTemplate) { prefs.edit().putString(KEY, t.toJson()).apply() }
-    fun clear() { prefs.edit().remove(KEY).remove(LEGACY_KEY).apply() }
+    fun clear() { prefs.edit().remove(KEY).apply { LEGACY_KEYS.forEach { remove(it) } }.apply() }
 
     private companion object {
-        const val KEY = "default.v702"
-        const val LEGACY_KEY = "default"
+        const val KEY = "default.v703"
+        val LEGACY_KEYS = listOf("default", "default.v702")
     }
 }
