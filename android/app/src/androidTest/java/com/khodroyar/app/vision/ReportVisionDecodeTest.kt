@@ -59,8 +59,8 @@ class ReportVisionDecodeTest {
 
     @Test fun aLargeCameraPhotoIsDownsampledWithinTheLimit() {
         val bmp = ReportVisionPipeline(context).decode(reportJpeg(3000, 4000))!!
-        assertTrue(maxOf(bmp.width, bmp.height) <= ReportVisionPipeline.DECODE_LONG_EDGE)
-        assertEquals(1500, bmp.width) // inSampleSize 2, aspect kept
+        assertEquals(ReportVisionPipeline.DECODE_LONG_EDGE, bmp.height) // 4000 → exactly the 3200 bound
+        assertEquals(2400, bmp.width) // aspect kept
     }
 
     @Test fun exifRotationIsApplied() {

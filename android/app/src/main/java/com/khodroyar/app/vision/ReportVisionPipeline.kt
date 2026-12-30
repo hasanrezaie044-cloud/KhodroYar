@@ -177,9 +177,17 @@ class ReportVisionPipeline(private val context: Context) {
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
         var sample = 1
         while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= DECODE_LONG_EDGE) sample *= 2
-        val bitmap = resolver.openInputStream(uri)?.use {
+        val sampled = resolver.openInputStream(uri)?.use {
             BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = Bitmap.Config.ARGB_8888 })
         } ?: return null
+        // 7.0.1: inSampleSize only halves, so a 4000 px photo stayed 4000 px; finish with one filtered scale so the
+        // documented bound (long edge ≤ DECODE_LONG_EDGE) really holds and later steps use bounded memory.
+        val long = maxOf(sampled.width, sampled.height)
+        val bitmap = if (long <= DECODE_LONG_EDGE) sampled else {
+            val f = DECODE_LONG_EDGE.toDouble() / long
+            Bitmap.createScaledBitmap(sampled, (sampled.width * f).toInt().coerceAtLeast(1), (sampled.height * f).toInt().coerceAtLeast(1), true)
+                .also { if (it !== sampled) sampled.recycle() }
+        }
         val orientation = runCatching { resolver.openInputStream(uri)?.use { ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) } }
             .getOrNull() ?: ExifInterface.ORIENTATION_NORMAL
         val m = Matrix()
