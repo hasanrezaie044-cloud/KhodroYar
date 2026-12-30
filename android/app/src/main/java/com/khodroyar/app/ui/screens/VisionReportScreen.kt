@@ -211,10 +211,10 @@ private fun ImageCard(uri: Uri?, busy: Boolean, onGallery: () -> Unit, onCamera:
             preview?.let { Image(it.asImageBitmap(), "پیش‌نمایش گزارش", Modifier.fillMaxWidth().heightIn(max = 320.dp).testTag("vision-preview"), contentScale = ContentScale.Fit) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onGallery, Modifier.weight(1f).testTag("vision-pick-gallery"), enabled = !busy) {
-                    Icon(Icons.Outlined.PhotoLibrary, null); Spacer(Modifier.width(6.dp)); Text(if (uri == null) "گالری" else "جایگزینی")
+                    Icon(Icons.Outlined.PhotoLibrary, null); Spacer(Modifier.width(6.dp)); Text(if (uri == null) "گالری" else "تعویض", maxLines = 1)
                 }
                 OutlinedButton(onCamera, Modifier.weight(1f).testTag("vision-pick-camera"), enabled = !busy) {
-                    Icon(Icons.Outlined.PhotoCamera, null); Spacer(Modifier.width(6.dp)); Text("دوربین")
+                    Icon(Icons.Outlined.PhotoCamera, null); Spacer(Modifier.width(6.dp)); Text("دوربین", maxLines = 1)
                 }
                 if (uri != null) IconButton(onRemove, Modifier.testTag("vision-image-remove"), enabled = !busy) { Icon(Icons.Outlined.DeleteOutline, "حذف تصویر") }
             }

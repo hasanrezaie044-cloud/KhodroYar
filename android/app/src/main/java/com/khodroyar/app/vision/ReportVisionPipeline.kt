@@ -160,10 +160,13 @@ class ReportVisionPipeline(private val context: Context) {
     }
 
     /** Decodes with EXIF rotation; long edge ≤ [DECODE_LONG_EDGE] via inSampleSize (bounded memory). */
-    private fun decode(uri: Uri): Bitmap? {
+    internal fun decode(uri: Uri): Bitmap? {
         val resolver = context.contentResolver
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) } ?: return null
+        // 7.0.1: a bounds-only decode ALWAYS returns null by design (it only fills outWidth/outHeight). 7.0.0 chained
+        // that null into `?: return null`, so every photo failed with «تصویر باز نشد». Only a missing stream fails here.
+        val stream = resolver.openInputStream(uri) ?: return null
+        stream.use { BitmapFactory.decodeStream(it, null, bounds) }
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
         var sample = 1
         while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= DECODE_LONG_EDGE) sample *= 2
