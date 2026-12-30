@@ -72,7 +72,7 @@ class ReportVisionPipeline(private val context: Context) {
             TemplateDiff.compare(template, columns, grid.columnSignature(), null).same
         val headers: List<String> = if (sameAsTemplate) template!!.headers else {
             onProgress(Progress(Stage.HEADER))
-            val (rgb, w, h) = rgbOf(page, listOf(headerRow))
+            val (rgb, w, h) = rgbOf(page, grid, listOf(headerRow))
             val out = session.run(rgb, w, h, SYSTEM, VisionPrompts.header(if (grid.ruled) columns else null), 160)
             failIfNeeded(out)
             VisionOutputParser.headers(out.text)?.map { it.trim() } ?: List(columns) { "" }
@@ -87,7 +87,7 @@ class ReportVisionPipeline(private val context: Context) {
         bands.forEachIndexed { b, band ->
             currentCoroutineContext().ensureActive()
             onProgress(Progress(Stage.ROWS, b, bands.size, rows.size))
-            val (rgb, w, h) = rgbOf(page, listOf(headerRow) + band)
+            val (rgb, w, h) = rgbOf(page, grid, listOf(headerRow) + band)
             val out = session.run(rgb, w, h, SYSTEM, VisionPrompts.rows(band.size, effectiveColumns, titles), 120 + band.size * effectiveColumns * 14)
             failIfNeeded(out)
             val parsed = VisionOutputParser.rows(out.text)
@@ -106,7 +106,10 @@ class ReportVisionPipeline(private val context: Context) {
             }
         }
         onProgress(Progress(Stage.DONE, bands.size, bands.size, rows.size))
-        val kept = rows.filterNot { r -> r.issue.isEmpty() && r.cells.all { it.empty } } // fully blank printed rows
+        // 7.0.2: confident-but-impossible answers (a value repeated across columns, a date outside the date column, a
+        // column title copied, row numbers or dates out of order) become unreadable / needs-review, never trusted.
+        val kept = VisionRowSanity.checkAll(rows)
+            .filterNot { r -> r.issue.isEmpty() && r.cells.all { it.empty } } // fully blank printed rows
             .mapIndexed { i, r -> r.copy(index = i + 1) }
         return ReportRead(titles, fields, kept, grid.ruled, templateNote, elapsedMs = System.currentTimeMillis() - started)
     }
@@ -140,9 +143,14 @@ class ReportVisionPipeline(private val context: Context) {
     /** Header titles → fields; a field already taken becomes OTHER (the printed title is kept). */
     internal fun assignFields(titles: List<String>): List<ReportField> = VisionFieldMapping.assign(titles)
 
-    /** Crops the rows (full table width), stacks them, scales to [MODEL_WIDTH] and packs RGB bytes. */
-    private fun rgbOf(page: Gray, ranges: List<IntRange>): Triple<ByteArray, Int, Int> {
-        val left = 0; val right = page.w
+    /**
+     * Crops the rows across the TABLE's width (7.0.2: not the whole page — the margins only cost resolution), stacks
+     * them, scales to at most [MODEL_WIDTH] and packs RGB bytes.
+     */
+    private fun rgbOf(page: Gray, grid: TableGrid.Grid, ranges: List<IntRange>): Triple<ByteArray, Int, Int> {
+        val margin = (page.w / 100).coerceAtLeast(4)
+        val left = if (grid.ruled) (grid.columns.minOf { it.first } - margin).coerceAtLeast(0) else 0
+        val right = if (grid.ruled) (grid.columns.maxOf { it.last } + 1 + margin).coerceAtMost(page.w) else page.w
         val pad = 3
         val pieces = ranges.map { r -> (r.first - pad).coerceAtLeast(0)..(r.last + pad).coerceAtMost(page.h - 1) }
         val srcH = pieces.sumOf { it.last - it.first + 1 }
@@ -210,7 +218,12 @@ class ReportVisionPipeline(private val context: Context) {
         const val DECODE_LONG_EDGE = 3200
         const val WORK_LONG_EDGE = 2400
         /** Width of the strip given to the model: enough for printed digits, bounded vision tokens. */
-        const val MODEL_WIDTH = 1280
+        /**
+         * 7.0.2: 1280 → 1600 (quality first, as the owner asked). On Sepahan page 143 a row is ~48 px tall at the
+         * 2400 px working size; at 1280 px across the whole page the digits were ~14 px, now ~19 px across the table.
+         * A band (header + 3 rows) stays ≈ 50 × 7 vision tokens, far inside IMAGE_MAX_TOKENS and N_CTX.
+         */
+        const val MODEL_WIDTH = 1600
         const val BAND_ROWS = 3
         val SYSTEM = VisionPrompts.SYSTEM
     }

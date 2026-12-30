@@ -16,7 +16,11 @@ object VisionPrompts {
         append("The table has $columns columns, read from RIGHT to LEFT")
         if (titles.any { it.isNotBlank() }) append(": ").append(titles.joinToString(" | ") { it.ifBlank { "-" } })
         append(". For each data row below the header, give every cell from RIGHT to LEFT as a JSON array of exactly $columns strings. ")
-        append("Copy digits, dates (like 1405/07/14), times and words exactly as printed. Use \"\" for an empty cell and \"?\" for a cell you cannot read. ")
+        // 7.0.2: NO example values here. 7.0.0 showed a sample date and the model copied it into every cell it could
+        // not read (all of Sepahan page 143 came back as that date). Instructions describe formats in words only.
+        append("Copy digits, Jalali dates (year/month/day), times and words exactly as printed in THAT cell. ")
+        append("Never copy a value from another cell, another row, the header or these instructions. ")
+        append("Use \"\" for an empty cell and \"?\" for a cell you cannot read. ")
         append("Do not repeat the header. Output only {\"rows\": [[...]]} with exactly $rows inner arrays.")
     }
 }

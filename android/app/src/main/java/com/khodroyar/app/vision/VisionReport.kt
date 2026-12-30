@@ -9,10 +9,24 @@ data class CellBox(val left: Float, val top: Float, val right: Float, val bottom
 /** What a column holds. [OTHER] keeps any additional column the form really has, under its printed title. */
 enum class ReportField(val labelFa: String) {
     ROW("ردیف"), DATE("تاریخ"), TIME("ساعت"), VEHICLE("خودرو"), KM("کیلومتر"), ORIGIN("مبدأ"), DESTINATION("مقصد"),
-    SERVICE_TYPE("نوع سرویس"), DRIVER("راننده"), AMOUNT("مبلغ"), OTHER("سایر");
+    SERVICE_TYPE("نوع سرویس"), DRIVER("راننده"), AMOUNT("مبلغ"),
+    /** 7.0.2: a NUMBER of hours (e.g. «ساعات در اختیار» = 9), not a clock time; 7.0.0 mapped it to TIME. */
+    HOURS("ساعات"),
+    OTHER("سایر");
 
     companion object {
         private fun norm(s: String) = PersianInput.latin(s).replace(Regex("[\\s\\u200c._:\\-]+"), "").replace('أ', 'ا').replace('آ', 'ا')
+        /**
+         * 7.0.2: an [OTHER] column whose printed title says it holds a number (tolls, hotel, food, serial, count…).
+         * Used only to flag a non-number there (e.g. a date) for review — the value itself is kept as read.
+         */
+        fun expectsNumber(field: ReportField, title: String): Boolean {
+            if (field in setOf(ROW, KM, AMOUNT, HOURS)) return true
+            if (field != OTHER) return false
+            val t = norm(title)
+            return listOf("عوارض", "هتل", "غذا", "سری", "سريال", "سریال", "تعداد", "مبلغ", "هزینه", "کرایه", "ریال", "تومان").any { it in t }
+        }
+
         /** Title printed in the header → field. Unknown titles stay [OTHER] with their own label. */
         fun fromHeader(title: String): ReportField {
             val t = norm(title)
@@ -20,6 +34,7 @@ enum class ReportField(val labelFa: String) {
             return when {
                 listOf("ردیف", "شماره ردیف", "رديف").any { norm(it) == t } || t == "#" -> ROW
                 "تاریخ" in t -> DATE
+                "ساعات" in t || "دراختیار" in t || "مدت" in t || "تعدادساعت" in t -> HOURS
                 "ساعت" in t || "زمان" in t -> TIME
                 "مبدا" in t || "از" == t -> ORIGIN
                 "مقصد" in t || "به" == t -> DESTINATION
@@ -119,7 +134,7 @@ object CellRules {
         return when (field) {
             ReportField.DATE -> date(text)
             ReportField.TIME -> time(text)
-            ReportField.KM -> number(text, decimals = true)
+            ReportField.KM, ReportField.HOURS -> number(text, decimals = true)
             ReportField.AMOUNT -> number(text, decimals = false)
             ReportField.ROW -> text.filter { it.isDigit() }.takeIf { it.isNotEmpty() && it.length == text.length }
                 ?.let { Checked(it.trimStart('0').ifEmpty { "0" }, true, "") } ?: Checked(text, true, "شمارهٔ ردیف عدد نیست")

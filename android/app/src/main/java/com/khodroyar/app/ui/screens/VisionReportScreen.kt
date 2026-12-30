@@ -245,6 +245,9 @@ private fun SummaryCard(read: ReportRead, notes: List<String>, stats: String) {
     ElevatedCard(Modifier.fillMaxWidth().testTag("vision-summary")) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("${read.rows.size} ردیف خوانده شد · ${read.uncertainCount} مورد نامطمئن", fontWeight = FontWeight.Bold, modifier = Modifier.testTag("vision-row-count"))
+            // 7.0.2: the column titles actually used, so a wrong header (e.g. the page's title box) is visible at once.
+            if (read.headers.any { it.isNotBlank() }) Text("ستون‌ها (راست به چپ): " + read.headers.joinToString(" · ") { it.ifBlank { "—" } },
+                style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("vision-headers"))
             if (read.templateNote.isNotEmpty()) Text("قالب: ${read.templateNote}", style = MaterialTheme.typography.bodySmall)
             notes.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
             if (stats.isNotEmpty()) Text(stats, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

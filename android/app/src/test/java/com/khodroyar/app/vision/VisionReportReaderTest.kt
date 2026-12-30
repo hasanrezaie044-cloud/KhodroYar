@@ -72,6 +72,106 @@ class VisionReportReaderTest {
         assertEquals(ReportField.OTHER, ReportField.fromHeader(""))
     }
 
+    // ------------------------------------------------------------------ 7.0.2: Sepahan page 143 on a real phone
+    private val sepahanTitles = listOf("ردیف", "تاریخ", "مبداء", "مقصد", "کیلومتر", "ساعات در اختیار", "عوارض بزرگراه", "هتل", "غذا", "عوارض", "سری")
+    /** The column titles 7.0.1 used: the page's title box read as if it were the header row (screenshots 2026-12-30). */
+    private val titleBoxTitles = listOf("تاریخ گزارش", "شماره خودرو", "کد راننده", "صورت حساب: حسن", "رضایی خولنجایی", "مایه ۱۴.۵",
+        "در آبان", "منصّه: ۱۴۲۳", "آیت‌های تعاون سپاهان", "۱۴۹", "از")
+
+    private fun readRow(index: Int, titles: List<String>, raw: List<String?>, confidence: Float = 0.99f): ReportRowRead {
+        val fields = VisionFieldMapping.assign(titles)
+        val cells = titles.indices.map { c ->
+            val text = raw.getOrNull(c)
+            if (text == null) ReportCell(fields[c], titles[c], "", "", 0f, false, null, true, "خوانده نشد")
+            else { val k = CellRules.check(fields[c], text); ReportCell(fields[c], titles[c], text, k.value, confidence, k.readable, null, k.issue.isNotEmpty(), k.issue) }
+        }
+        return ReportRowRead(index, cells, null)
+    }
+
+    @Test fun sepahanHeaderMapsHoursToANumberNotAClockTime() {
+        assertEquals(listOf(ReportField.ROW, ReportField.DATE, ReportField.ORIGIN, ReportField.DESTINATION, ReportField.KM, ReportField.HOURS,
+            ReportField.OTHER, ReportField.OTHER, ReportField.OTHER, ReportField.OTHER, ReportField.OTHER), VisionFieldMapping.assign(sepahanTitles))
+        assertEquals("9", CellRules.check(ReportField.HOURS, "۹").value)
+        assertTrue(CellRules.check(ReportField.HOURS, "1405/08/02").issue.isNotEmpty())
+        assertTrue(ReportField.expectsNumber(ReportField.OTHER, "عوارض بزرگراه"))
+        assertTrue(ReportField.expectsNumber(ReportField.OTHER, "سری"))
+        assertFalse(ReportField.expectsNumber(ReportField.OTHER, "ملاحظات"))
+        assertEquals(ReportField.TIME, ReportField.fromHeader("ساعت حرکت")) // a real clock-time column still maps to TIME
+    }
+
+    @Test fun aCorrectSepahanRowPassesUntouched() {
+        val row = readRow(1, sepahanTitles, listOf("۱", "۱۴۰۵/۰۸/۰۲", "اصفهان", "فولاد و بالمکس", "۱۶۰", "۹", "۱۵۰۰۰۰۰۰", "۰", "۰", "۰", "۱۷۹۶"))
+        val checked = VisionRowSanity.check(row, null)
+        assertEquals("", checked.issue)
+        assertTrue(checked.cells.all { it.readable && !it.needsReview })
+        assertEquals("1405/08/02", checked.date)
+        val next = readRow(2, sepahanTitles, listOf("۲", "۱۴۰۵/۰۸/۰۲", "فولاد", "اصفهان", "۸۰", "", "۰", "۰", "۰", "۰", "۲۵۵۸"))
+        assertEquals("", VisionRowSanity.check(next, checked).issue) // zeros and empty hours repeat legitimately
+    }
+
+    @Test fun phoneRun701Row5SameDateInEveryColumnIsRejected() {
+        // Exactly what the phone showed: ten cells of the prompt's sample date at 96–99 %, the 11th unreadable.
+        val row = readRow(5, titleBoxTitles, List(10) { "1405/07/14" } + listOf(null))
+        val checked = VisionRowSanity.check(row, null)
+        assertTrue(checked.cells.none { it.readable && it.value.isNotEmpty() })
+        assertTrue(checked.cells.all { it.confidence == 0f && it.needsReview })
+        assertTrue(checked.issue.contains("دستی"))
+    }
+
+    @Test fun phoneRun701Row36AndRow1AreRejected() {
+        val r36 = VisionRowSanity.check(readRow(36, titleBoxTitles, listOf("22", "1405/07/14", "22", "160", "160") + List(6) { "1405/07/14" }), null)
+        assertTrue(r36.cells.count { !it.readable } >= 9)
+        assertTrue(r36.issue.isNotEmpty())
+        // Row 1 was the real header row read through the title box: title text echoed, values repeated.
+        val r1 = VisionRowSanity.check(readRow(1, titleBoxTitles, listOf("1405/07/14", "41153", "1", "1405/07/14", "1423", "14.5", "آبان", "1423",
+            "آیت های تعاون سپاهان", "149", "از")), null)
+        for (bad in listOf(0, 3, 4, 7, 8, 9, 10)) assertFalse("cell $bad", r1.cells[bad].readable)
+        assertTrue(r1.issue.isNotEmpty())
+    }
+
+    @Test fun rowNumberJumpsDatesBackwardsAndDuplicatedRowsAreFlagged() {
+        val a = VisionRowSanity.check(readRow(1, sepahanTitles, listOf("۷", "۱۴۰۵/۰۸/۰۴", "فولاد", "اصفهان", "۸۰", "", "۰", "۰", "۰", "۰", "۲۵۵۹")), null)
+        val skip = VisionRowSanity.check(readRow(2, sepahanTitles, listOf("۹", "۱۴۰۵/۰۸/۰۵", "فولاد", "اصفهان", "۸۰", "", "۰", "۰", "۰", "۰", "۲۵۵۷")), a)
+        assertTrue(skip.issue.contains("شمارهٔ ردیف"))
+        val back = VisionRowSanity.check(readRow(2, sepahanTitles, listOf("۸", "۱۴۰۵/۰۸/۰۱", "اصفهان", "فولاد", "۱۶۰", "۹", "۰", "۰", "۰", "۰", "۱۷۹۹")), a)
+        assertTrue(back.issue.contains("تاریخ"))
+        val twice = VisionRowSanity.check(readRow(2, sepahanTitles, listOf("۷", "۱۴۰۵/۰۸/۰۴", "فولاد", "اصفهان", "۸۰", "", "۰", "۰", "۰", "۰", "۲۵۵۹")), a)
+        assertTrue(twice.issue.contains("قبل"))
+        val hoursDate = VisionRowSanity.check(readRow(3, sepahanTitles, listOf("۸", "۱۴۰۵/۰۸/۰۵", "اصفهان", "فولاد", "۱۶۰", "۱۴۰۵/۰۸/۰۵", "۰", "۰", "۰", "۰", "۱۷۹۹")), a)
+        assertFalse("a date in the hours column", hoursDate.cells[5].readable)
+    }
+
+    @Test fun promptsCarryNoCopyableExampleValues() {
+        val prompts = listOf(VisionPrompts.SYSTEM, VisionPrompts.header(11), VisionPrompts.header(null), VisionPrompts.rows(3, 11, sepahanTitles))
+        val copyable = Regex("[0-9۰-۹]+\\s*/\\s*[0-9۰-۹]+|[0-9۰-۹]{3,}|[0-9]{1,2}:[0-9]{2}")
+        for (p in prompts) assertNull("prompt must not contain a sample value: $p", copyable.find(p))
+    }
+
+    /** A page like Sepahan's: an outer frame that also encloses a title box with NO column rules, then the table. */
+    private fun framedPage(): Gray {
+        val w = 1100; val h = 900
+        val data = ByteArray(w * h) { 235.toByte() }
+        fun dark(x: Int, y: Int) { if (x in 0 until w && y in 0 until h) data[y * w + x] = 20 }
+        val left = 60; val right = 1040; val frameTop = 40; val headerTop = 160
+        val rowLines = listOf(frameTop, headerTop, 220) + (1..12).map { 220 + it * 50 }
+        for (y in rowLines) for (t in 0..2) for (x in left..right) dark(x, y + t)
+        val bottom = rowLines.last()
+        for (x in listOf(left, right)) for (t in 0..2) for (y in frameTop..bottom) dark(x + t, y)        // outer frame
+        for (x in listOf(200, 340, 480, 620, 760, 900)) for (t in 0..2) for (y in headerTop..bottom) dark(x + t, y) // column rules
+        for (k in 0 until 30) for (y in 80..100) dark(300 + k * 20, y) // title text in the box (short strokes)
+        return Gray(w, h, data)
+    }
+
+    @Test fun titleBoxAboveTheTableIsNotTheHeaderRow() {
+        val grid = TableGrid.detect(framedPage())!!
+        assertTrue(grid.ruled)
+        assertNotNull("the title box is kept apart", grid.preamble)
+        assertTrue(grid.preamble!!.first in 40..45 && grid.preamble!!.last in 155..160)
+        assertEquals("header + 12 data rows", 13, grid.rows.size)
+        assertTrue("first row is the header (160..220)", grid.rows.first().first in 160..166 && grid.rows.first().last in 214..220)
+        assertEquals(7, grid.columns.size)
+    }
+
     // ------------------------------------------------------------------ model output
     @Test fun parserReadsRowsAndUsesTheLowestTokenProbability() {
         val pieces = listOf("```json\n", "{\"rows\": [[\"", "۱", "\", \"", "1405", "/07/", "14", "\", \"\"], [\"", "2", "\", \"?\", \"x\"]]}", "\n```")
