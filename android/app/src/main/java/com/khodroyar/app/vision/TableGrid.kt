@@ -24,7 +24,14 @@ object TableGrid {
          * code and vehicle) — framed by the outer border but not crossed by the column rules. Never a table row.
          */
         val preamble: IntRange? = null,
+        /**
+         * 7.0.4: per-row column ranges (RIGHT to LEFT, same order as [columns]) when the grid comes from
+         * [TableLattice]; the column rules of a scanned sheet bend, so one range per column is only their median.
+         */
+        val rowColumns: List<List<IntRange>>? = null,
     ) {
+        /** Column [c] of row [rowIndex] (index into [rows]): the row's own range when known, else the column's. */
+        fun column(rowIndex: Int, c: Int): IntRange = rowColumns?.getOrNull(rowIndex)?.getOrNull(c) ?: columns[c]
         fun box(row: IntRange, col: IntRange) = CellBox(col.first.toFloat() / width, row.first.toFloat() / height,
             (col.last + 1).toFloat() / width, (row.last + 1).toFloat() / height)
         fun rowBox(row: IntRange) = CellBox(columns.minOf { it.first }.toFloat() / width, row.first.toFloat() / height,

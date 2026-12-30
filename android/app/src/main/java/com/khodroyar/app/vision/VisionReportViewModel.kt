@@ -42,8 +42,8 @@ class VisionReportViewModel(app: Application) : AndroidViewModel(app) {
     /** Column boundaries of the last ruled page (saved as the template on confirmation). */
     var signature by mutableStateOf<List<Float>?>(null); private set
 
-    /** 7.0.3: how rows are given to the model (see [ReportVisionPipeline.ReadMode]). */
-    var mode by mutableStateOf(ReportVisionPipeline.ReadMode.COLUMNS)
+    /** How the page is read (see [ReportVisionPipeline.ReadMode]); 7.0.4: HYBRID by default. */
+    var mode by mutableStateOf(ReportVisionPipeline.ReadMode.HYBRID)
     /** 7.0.3 «گزارش عیب‌یابی»: live lines of the current/last read (on screen) and its recorder (for the export). */
     val diagnosticLines = mutableStateListOf<String>()
     var diagnostics by mutableStateOf<VisionDiagnostics?>(null); private set

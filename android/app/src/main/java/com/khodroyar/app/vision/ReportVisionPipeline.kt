@@ -16,14 +16,17 @@ import kotlinx.coroutines.ensureActive
 
 /**
  * Page → structured rows, entirely on the device:
- * EXIF rotation → paper detection → perspective/deskew (existing scanner core) → gentle enhancement →
- * ruling-line table grid → row bands (header + ≤3 rows, one image at a time) → Qwen3-VL → per-cell values
- * with confidence, box and validation → [ReportRead]. No image or value leaves the phone or is logged.
+ * EXIF rotation → (7.0.4) the page as scanned, or paper detection + perspective rectification when that reads better
+ * → gentle enhancement → table lattice (per-row column rules) → digits read WITHOUT the model from templates the page
+ * teaches itself (its «ردیف» column) → only the header and the text columns (مبداء/مقصد, one call per group of cells
+ * printing the same word) through Qwen3-VL → per-cell values with confidence, box and validation → [ReportRead].
+ * No image or value leaves the phone or is logged.
  */
 class ReportVisionPipeline(private val context: Context) {
     enum class Stage(val labelFa: String) {
         PREPARE("آماده‌سازی تصویر (چرخش، کادر برگه، صاف‌کردن)"), GRID("پیدا کردن خطوط جدول و ردیف‌ها"),
-        LOAD("بارگذاری مدل در حافظه"), HEADER("خواندن عنوان ستون‌ها"), ROWS("خواندن ردیف‌ها"), DONE("پایان")
+        LOAD("بارگذاری مدل در حافظه"), HEADER("خواندن عنوان ستون‌ها"), DIGITS("خواندن ارقام (بدون مدل)"),
+        TEXT("خواندن مبدأ و مقصد"), ROWS("خواندن ردیف‌ها"), DONE("پایان")
     }
 
     data class Progress(val stage: Stage, val done: Int = 0, val total: Int = 0, val rowsRead: Int = 0, val detail: String = "")
@@ -34,13 +37,23 @@ class ReportVisionPipeline(private val context: Context) {
      *    wrong cell count is re-read in halves down to single cells, so a value can never slide into another column.
      *  - [BANDS]: the 7.0.2 way (header + 3 whole rows per image), kept for comparison in the diagnostic report.
      */
-    enum class ReadMode(val labelFa: String) { COLUMNS("ستونی (پیشنهادی)"), BANDS("ردیفی (روش ۷.۰.۲)") }
+    enum class ReadMode(val labelFa: String) {
+        /**
+         * 7.0.4 (default): every digit column (ردیف، تاریخ، کیلومتر، ساعات، عوارض، هتل، غذا، سری …) read by [DigitReader]
+         * without the model; the model reads only the header cells and one cell per group of identical text cells.
+         * Falls back to [COLUMNS] when the page has no lattice or its row numbers cannot teach every digit 1–9.
+         */
+        HYBRID("ترکیبی (پیشنهادی)"),
+        COLUMNS("ستونی با مدل (۷.۰.۳)"),
+        BANDS("ردیفی (۷.۰.۲)"),
+    }
 
     class PipelineException(val userMessage: String) : Exception(userMessage)
 
-    data class Prepared(val page: Gray, val grid: TableGrid.Grid, val notes: List<String>)
+    /** [classic] = the model-free reading of the page (7.0.4); null when no usable lattice was found. */
+    data class Prepared(val page: Gray, val grid: TableGrid.Grid, val notes: List<String>, val classic: ClassicTable? = null)
 
-    /** Steps 1–4: decode with EXIF, find the sheet, rectify, enhance, find the grid. No model needed. */
+    /** Steps 1–4: decode with EXIF, choose the page (as scanned / rectified), enhance, find the table. No model needed. */
     suspend fun prepare(uri: Uri, quarterTurns: Int = 0, diag: VisionDiagnostics? = null, onProgress: (Progress) -> Unit): Prepared {
         onProgress(Progress(Stage.PREPARE))
         val t0 = System.currentTimeMillis()
@@ -52,32 +65,85 @@ class ReportVisionPipeline(private val context: Context) {
         diag?.step("decode", linkedMapOf("w" to source.w, "h" to source.h, "userQuarterTurns" to turns, "ms" to System.currentTimeMillis() - t0))
         diag?.image("0-source", ScanPipeline.downscaleTo(source, 1400))
         currentCoroutineContext().ensureActive()
+        return preparePage(source, turns, diag, onProgress)
+    }
+
+    /**
+     * 7.0.4: the page is first read AS SCANNED (gentle enhancement only). Perspective rectification is tried only
+     * when that page cannot be verified ([ClassicTable.confident]); then the better-scoring page wins. Measured on the
+     * owner's pages: rectification cut the Shahrivar 1405 scan to a wrong quad (no table at all) and cost 4 correct
+     * cells on Ordibehesht 1404, but a phone photo read far better rectified. Pure (no Android types): JVM-tested.
+     */
+    internal suspend fun preparePage(source: Gray, turns: Int, diag: VisionDiagnostics?, onProgress: (Progress) -> Unit): Prepared {
         val notes = mutableListOf<String>()
+        onProgress(Progress(Stage.GRID))
+        // Candidate A: as scanned.
+        var t = System.currentTimeMillis()
+        val plainEnh = DocumentScanner.variant(source, DocumentScanner.Output.GENTLE)
+        val plain = settle(ScanPipeline.downscaleTo(plainEnh.image, WORK_LONG_EDGE), turns)
+        val plainClassic = ClassicTable.analyse(plain.page)
+        diag?.step("page-as-scanned", linkedMapOf<String, Any?>("w" to plain.page.w, "h" to plain.page.h, "autoTurnedDegrees" to plain.turnedDegrees,
+            "enhanceSafe" to plainEnh.safe, "ms" to System.currentTimeMillis() - t) + (plainClassic?.summary()?.mapKeys { "classic." + it.key } ?: mapOf("classic" to "no lattice")))
+        currentCoroutineContext().ensureActive()
+        if (plainClassic != null && plainClassic.confident) {
+            diag?.log("PREP", "صفحه همان‌طور که اسکن/عکاسی شده خوانده می‌شود (صاف‌کردن لازم نشد): ${plainClassic.datesOrdered}/${plainClassic.datesInked} تاریخ معتبر و مرتب")
+            return finish(plain, plainClassic, plainEnh, notes, diag)
+        }
+        // Candidate B: paper detection + perspective rectification (the 7.0.3 chain).
+        onProgress(Progress(Stage.PREPARE, detail = "صاف‌کردن برگه"))
+        t = System.currentTimeMillis()
         val detection = DocumentScanner.detect(source)
         diag?.step("paper", linkedMapOf("found" to detection.found, "clipped" to detection.clipped,
             "quadX" to detection.quad.x.map { it.toDouble() }, "quadY" to detection.quad.y.map { it.toDouble() },
             "confidence" to detection.confidence.map { it.toDouble() }, "reason" to detection.reasonFa, "ms" to detection.elapsedMs))
-        if (!detection.found) notes += "کادر برگه پیدا نشد؛ کل تصویر استفاده شد."
         val rectifiedResult = DocumentScanner.rectify(source, detection.quad)
-        val rectified = rectifiedResult?.page ?: source.also { notes += "صاف‌کردن پرسپکتیو ممکن نشد." }
-        diag?.step("rectify", linkedMapOf("ok" to (rectifiedResult != null), "w" to rectified.w, "h" to rectified.h,
+        diag?.step("rectify", linkedMapOf("ok" to (rectifiedResult != null), "w" to rectifiedResult?.page?.w, "h" to rectifiedResult?.page?.h,
             "notes" to rectifiedResult?.notesFa.orEmpty(), "ms" to (rectifiedResult?.elapsedMs ?: 0L)))
-        val enhanced = DocumentScanner.variant(rectified, DocumentScanner.Output.GENTLE)
-        if (!enhanced.safe) notes += enhanced.reasonFa
-        val scaled = ScanPipeline.downscaleTo(enhanced.image, WORK_LONG_EDGE)
-        diag?.step("enhance", linkedMapOf("safe" to enhanced.safe, "reason" to enhanced.reasonFa, "w" to scaled.w, "h" to scaled.h))
         currentCoroutineContext().ensureActive()
-        onProgress(Progress(Stage.GRID))
-        val settled = if (turns == 0) PageOrientation.settle(scaled) else PageOrientation.Result(scaled, TableGrid.detect(scaled), 0)
-        diag?.step("orientation", linkedMapOf("autoTurnedDegrees" to settled.turnedDegrees, "gridFound" to (settled.grid != null)))
+        val rect = rectifiedResult?.page?.let { r ->
+            val enh = DocumentScanner.variant(r, DocumentScanner.Output.GENTLE)
+            val settled = settle(ScanPipeline.downscaleTo(enh.image, WORK_LONG_EDGE), turns)
+            Triple(settled, ClassicTable.analyse(settled.page), enh)
+        }
+        rect?.let { (settled, classic, _) ->
+            diag?.step("page-rectified", linkedMapOf<String, Any?>("w" to settled.page.w, "h" to settled.page.h, "autoTurnedDegrees" to settled.turnedDegrees,
+                "ms" to System.currentTimeMillis() - t) + (classic?.summary()?.mapKeys { "classic." + it.key } ?: mapOf("classic" to "no lattice")))
+        }
+        val rectClassic = rect?.second
+        val useRect = rect != null && when {
+            rectClassic == null -> plainClassic == null && rect.first.grid != null
+            plainClassic == null -> true
+            else -> rectClassic.score > plainClassic.score
+        }
+        diag?.log("PREP", "انتخاب صفحه: " + (if (useRect) "صاف‌شده" else "همان‌طور که اسکن شده") +
+            " (امتیاز بدون صاف‌کردن ${plainClassic?.score ?: "-"} · صاف‌شده ${rectClassic?.score ?: "-"})")
+        return if (useRect) {
+            if (!detection.found) notes += "کادر برگه پیدا نشد؛ کل تصویر استفاده شد."
+            finish(rect.first, rectClassic, rect.third, notes, diag)
+        } else {
+            finish(plain, plainClassic, plainEnh, notes, diag)
+        }
+    }
+
+    private fun settle(scaled: Gray, turns: Int): PageOrientation.Result =
+        if (turns == 0) PageOrientation.settle(scaled) else PageOrientation.Result(scaled, TableGrid.detect(scaled), 0)
+
+    private fun finish(settled: PageOrientation.Result, classic: ClassicTable?, enhanced: DocumentScanner.Variant, notes: MutableList<String>,
+        diag: VisionDiagnostics?): Prepared {
+        if (!enhanced.safe) notes += enhanced.reasonFa
+        diag?.step("orientation", linkedMapOf("autoTurnedDegrees" to settled.turnedDegrees, "latticeFound" to (classic != null), "gridFound" to (settled.grid != null)))
         if (settled.turnedDegrees != 0) notes += "برگه به پهلو عکاسی شده بود؛ خودکار ${settled.turnedDegrees}° چرخانده شد. اگر وارونه است، دکمهٔ «چرخش» را بزنید."
         val page = settled.page
         diag?.image("1-page", page)
-        val grid = settled.grid ?: throw PipelineException("جدولی در تصویر پیدا نشد. عکس را صاف، روشن و از کل برگه بگیرید؛ اگر برگه کج یا به پهلوست، «چرخش» را بزنید.")
+        // The lattice (per-row columns) when there is one; otherwise the 7.0.3 straight grid.
+        val grid = classic?.lattice?.toGrid() ?: settled.grid
+            ?: throw PipelineException("جدولی در تصویر پیدا نشد. عکس را صاف، روشن و از کل برگه بگیرید؛ اگر برگه کج یا به پهلوست، «چرخش» را بزنید.")
         diag?.grid(page, grid)
+        if (classic != null) diag?.step("classic", classic.summary())
         if (!grid.ruled) notes += "خطوط ستون‌ها پیدا نشد؛ ستون‌ها را مدل تشخیص می‌دهد و همهٔ ردیف‌ها نیاز به بازبینی دارند."
+        if (classic != null && !classic.ready) notes += "شماره‌های ردیف برای یادگرفتن ارقام کافی نبود؛ ارقام هم با مدل خوانده می‌شوند (کندتر)."
         notes.forEach { diag?.log("NOTE", it) }
-        return Prepared(page, grid, notes)
+        return Prepared(page, grid, notes, classic)
     }
 
     /** One model call, recorded in the diagnostic report, failing with a Persian message on engine errors. */
@@ -90,37 +156,46 @@ class ReportVisionPipeline(private val context: Context) {
         return out to id
     }
 
-    /** Pixel span of column [c] plus a small margin, so a Persian zero (a dot next to the column line) is inside. */
-    private fun columnSpan(page: Gray, grid: TableGrid.Grid, c: Int): IntRange {
-        val col = grid.columns[c]
+    /** Pixel span of column [c] (of grid row [rowIndex]) plus a small margin, so a Persian zero next to the line is inside. */
+    private fun columnSpan(page: Gray, grid: TableGrid.Grid, c: Int, rowIndex: Int = 0): IntRange {
+        val col = grid.column(rowIndex, c)
         val m = (page.w / 400).coerceAtLeast(2)
         return (col.first - m).coerceAtLeast(0)..(col.last + m).coerceAtMost(page.w - 1)
     }
 
     /** Steps 5–9: header + rows through the model (session already open), validation, JSON-ready result. */
-    suspend fun read(prepared: Prepared, session: VisionSession, template: ReportTemplate?, mode: ReadMode = ReadMode.COLUMNS,
+    suspend fun read(prepared: Prepared, session: VisionSession, template: ReportTemplate?, mode: ReadMode = ReadMode.HYBRID,
         diag: VisionDiagnostics? = null, onProgress: (Progress) -> Unit): ReportRead {
         val started = System.currentTimeMillis()
-        val (page, grid) = prepared
+        val page = prepared.page; val grid = prepared.grid
         val headerRow = grid.rows.first()
         val dataRows = grid.rows.drop(1)
         if (dataRows.isEmpty()) throw PipelineException("فقط یک ردیف در جدول پیدا شد.")
         val columns = grid.columns.size
-        val effectiveMode = if (grid.ruled) mode else ReadMode.BANDS
-        diag?.log("READ", "روش: ${effectiveMode.labelFa}" + if (effectiveMode != mode) " (جدول بدون خط ستون؛ روش ستونی ممکن نیست)" else "")
+        val classic = prepared.classic?.takeIf { it.ready && it.lattice.columns == columns && it.lattice.rows.size == grid.rows.size }
+        val effectiveMode = when {
+            !grid.ruled -> ReadMode.BANDS
+            mode == ReadMode.HYBRID && classic == null -> ReadMode.COLUMNS
+            else -> mode
+        }
+        diag?.log("READ", "روش: ${effectiveMode.labelFa}" + when {
+            effectiveMode == mode -> ""
+            !grid.ruled -> " (جدول بدون خط ستون؛ روش ستونی ممکن نیست)"
+            else -> " (ارقام بدون مدل ممکن نشد: " + (prepared.classic?.let { "شماره‌های ردیف ${it.reader.calibration?.let { c -> "${c.rowsMatched}/${c.rowsTotal}" } ?: "-"}، ارقام بی‌نمونه ${it.reader.calibration?.digitsMissing?.joinToString("") ?: "همه"}" } ?: "جدول شبکه‌ای پیدا نشد") + ")"
+        })
         val dataHeights = dataRows.map { it.last - it.first + 1 }
 
         // Header: reuse the saved template's titles when the structure is the same; otherwise read them.
         val sameAsTemplate = template != null && grid.ruled &&
             TemplateDiff.compare(template, columns, grid.columnSignature(), null).same
         val headers: List<String> = when {
-            sameAsTemplate -> template!!.headers.also { diag?.log("HEADER", "عنوان‌ها از قالب ذخیره‌شده: " + it.joinToString(" | ")) }
+            sameAsTemplate -> template.headers.also { diag?.log("HEADER", "عنوان‌ها از قالب ذخیره‌شده: " + it.joinToString(" | ")) }
             grid.ruled -> {
                 // 7.0.3: ONE header cell per call. The whole-header call of 7.0.2 answered left-to-right on the real page.
                 (0 until columns).map { c ->
                     currentCoroutineContext().ensureActive()
                     onProgress(Progress(Stage.HEADER, c, columns, 0, "ستون ${c + 1} از $columns"))
-                    val span = columnSpan(page, grid, c)
+                    val span = columnSpan(page, grid, c, 0)
                     val scale = VisionCrops.scaleFor(dataHeights, span.last - span.first + 1, headerRow.last - headerRow.first + 1 + 2 * VisionCrops.PAD)
                     val img = VisionCrops.stack(page, span, listOf(headerRow), scale)
                     val (out, id) = ask(session, diag, "header", "عنوان ستون ${c + 1} (از راست)", img, VisionPrompts.headerCell(), 48)
@@ -144,6 +219,7 @@ class ReportVisionPipeline(private val context: Context) {
         val templateNote = if (template != null) TemplateDiff.compare(template, columns, grid.columnSignature(), headers).note else ""
 
         val rows = when (effectiveMode) {
+            ReadMode.HYBRID -> readHybrid(page, grid, classic!!, dataRows, session, titles, fields, diag, onProgress)
             ReadMode.COLUMNS -> readByColumns(page, grid, dataRows, session, titles, fields, diag, onProgress)
             ReadMode.BANDS -> readByBands(page, grid, headerRow, dataRows, session, effectiveColumns, titles, fields, diag, onProgress)
         }
@@ -209,11 +285,12 @@ class ReportVisionPipeline(private val context: Context) {
         suspend fun readCells(c: Int, idx: List<Int>) {
             if (idx.isEmpty()) return
             currentCoroutineContext().ensureActive()
-            val span = columnSpan(page, grid, c)
-            val ranges = idx.map { dataRows[it] }
-            val stackedH = VisionCrops.pieces(page, ranges).sumOf { it.last - it.first + 1 }
-            val scale = VisionCrops.scaleFor(heights, span.last - span.first + 1, stackedH)
-            val img = VisionCrops.stack(page, span, ranges, scale)
+            // 7.0.4: each row's own column span (the rules of a scanned sheet bend), stitched into one strip.
+            val (strip, stripRows) = VisionCrops.stitch(page, idx.map { columnSpan(page, grid, c, it + 1) }, idx.map { dataRows[it] })
+            val span = 0 until strip.w
+            val stackedH = VisionCrops.pieces(strip, stripRows).sumOf { it.last - it.first + 1 }
+            val scale = VisionCrops.scaleFor(heights, strip.w, stackedH)
+            val img = VisionCrops.stack(strip, span, stripRows, scale)
             val title = titles.getOrElse(c) { "" }
             val label = "ستون ${c + 1} «${title.ifBlank { "—" }}» · ردیف " + if (idx.size == 1) "${idx[0] + 1}" else "${idx.first() + 1} تا ${idx.last() + 1}"
             if (idx.size == 1) {
@@ -240,7 +317,7 @@ class ReportVisionPipeline(private val context: Context) {
         for (c in 0 until columns) {
             for (g in groups) {
                 onProgress(Progress(Stage.ROWS, done, total, 0, "ستون ${c + 1} از $columns «${titles.getOrElse(c) { "" }.ifBlank { "—" }}» · ردیف ${g.first() + 1} تا ${g.last() + 1}"))
-                val inked = g.filter { r -> VisionCrops.ink(mask, page.w, dataRows[r], grid.columns[c]) > 0 }
+                val inked = g.filter { r -> VisionCrops.ink(mask, page.w, dataRows[r], grid.column(r + 1, c)) > 0 }
                 for (r in g) if (r !in inked) { values[r][c] = VisionOutputParser.Value("", 1f); blanks++ }
                 readCells(c, inked)
                 done++
@@ -248,10 +325,117 @@ class ReportVisionPipeline(private val context: Context) {
         }
         diag?.log("ROWS", "$blanks خانه بدون هیچ جوهر (خالی، بدون مدل)")
         return dataRows.mapIndexed { r, range ->
-            val row = buildRow(r + 1, values[r].toList(), columns, titles, fields, grid, range, "")
+            val row = buildRow(r + 1, values[r].toList(), columns, titles, fields, grid, range, "", gridRow = r + 1)
             row.copy(cells = row.cells.mapIndexed { c, cell -> failed[r][c]?.let { cell.copy(issue = it, needsReview = true, readable = false) } ?: cell })
         }
     }
+
+    /**
+     * 7.0.4 hybrid read. Digit columns: [DigitReader] (no model; < 1 s for the whole page on the sandbox JVM — not
+     * measured on a phone). Text columns: [TextColumnClusters] groups the rows printing the same word and the model reads
+     * ONE cell per group; blank cells are blank without the model. Every classical value keeps its template margin in
+     * the diagnostic report; a margin below [LOW_MARGIN] (two digits looked alike) is shown for review.
+     */
+    private suspend fun readHybrid(page: Gray, grid: TableGrid.Grid, classic: ClassicTable, dataRows: List<IntRange>, session: VisionSession,
+        titles: List<String>, fields: List<ReportField>, diag: VisionDiagnostics?, onProgress: (Progress) -> Unit): List<ReportRowRead> {
+        val columns = grid.columns.size
+        val reader = classic.reader
+        val values = Array(dataRows.size) { arrayOfNulls<VisionOutputParser.Value>(columns) }
+        val failed = Array(dataRows.size) { arrayOfNulls<String>(columns) }
+        val review = Array(dataRows.size) { arrayOfNulls<String>(columns) }
+        val heights = dataRows.map { it.last - it.first + 1 }
+        // Digit or text column by the SHAPE of the ink (not by the titles the model read — it misspells them).
+        val shapes = (0 until columns).map { reader.digitShape(it) }
+        val digitCols = (0 until columns).filter { c ->
+            val (like, inked) = shapes[c]
+            c == reader.rowColumn || c == classic.dateColumn || inked == 0 || like >= DIGIT_SHAPE_SHARE * inked
+        }
+        val textCols = (0 until columns).filter { it !in digitCols }
+        diag?.step("columnKinds", linkedMapOf("digitLikeOfInked" to shapes.map { "${it.first}/${it.second}" }, "share" to DIGIT_SHAPE_SHARE,
+            "titlesSayNumber" to (0 until columns).filter { isDigitColumn(fields[it], titles[it]) }.map { it + 1 }))
+        (0 until columns).filter { (it in digitCols) != isDigitColumn(fields[it], titles[it]) && it != reader.rowColumn && it != classic.dateColumn }
+            .forEach { c -> diag?.log("READ", "ستون ${c + 1} «${titles[c].ifBlank { "—" }}»: عنوان و شکل جوهر هم‌خوان نیستند؛ شکل جوهر ملاک شد (${shapes[c].first}/${shapes[c].second} شبیه رقم)") }
+        diag?.log("READ", "ستون‌های رقمی بدون مدل: " + digitCols.joinToString(" ") { "${it + 1}«${titles[it].ifBlank { "—" }}»" } +
+            " · ستون‌های متنی با مدل: " + textCols.joinToString(" ") { "${it + 1}«${titles[it].ifBlank { "—" }}»" }.ifEmpty { "ندارد" })
+
+        // ---- digits, no model
+        val started = System.currentTimeMillis()
+        val cellsLog = ArrayList<List<Any?>>()
+        digitCols.forEachIndexed { k, c ->
+            currentCoroutineContext().ensureActive()
+            onProgress(Progress(Stage.DIGITS, k, digitCols.size, 0, "ستون ${c + 1} «${titles[c].ifBlank { "—" }}»"))
+            val date = c == classic.dateColumn || fields[c] == ReportField.DATE
+            var blank = 0; var low = 0; var unread = 0
+            for (r in dataRows.indices) {
+                val lr = r + 1
+                if (reader.cell(lr, c).count() == 0) { values[r][c] = VisionOutputParser.Value("", 1f); blank++; continue }
+                val read = reader.read(lr, c, date)
+                cellsLog += listOf(lr, c + 1, read.text, read.margin?.let { Math.round(it * 10000) / 10000.0 })
+                if (read.text.isEmpty()) {
+                    failed[r][c] = "روی خانه علامت یا مهر هست و رقمی تشخیص داده نشد"; unread++; continue
+                }
+                val m = read.margin
+                values[r][c] = VisionOutputParser.Value(read.text, when { m == null -> 0.95f; m >= LOW_MARGIN -> 0.9f; else -> 0.45f })
+                if (m != null && m < LOW_MARGIN) { review[r][c] = "دو رقم این خانه به هم شبیه بودند؛ بازبینی کنید"; low++ }
+                if (date && ClassicTable.validDate(read.text) == null) review[r][c] = "تاریخ خوانده‌شده معتبر نیست؛ بازبینی کنید"
+                if (!date && read.text.length > 1 && read.text.startsWith("0")) review[r][c] = "عدد با صفر شروع شده؛ احتمالاً یک نقطه یا لکه هم خوانده شده"
+                if (review[r][c] != null && (m == null || m >= LOW_MARGIN)) low++
+                if (c == reader.rowColumn) {
+                    val expected = (lr + (reader.calibration?.offset ?: 0)).toString()
+                    if (read.text != expected) review[r][c] = "شمارهٔ ردیف با ترتیب نمی‌خواند (انتظار $expected)"
+                }
+            }
+            diag?.log("DIGITS", "ستون ${c + 1} «${titles[c].ifBlank { "—" }}»: ${dataRows.size - blank} خانه خوانده شد · $blank خالی · " +
+                "$low برای بازبینی (شباهت دو رقم <${LOW_MARGIN}، تاریخ نامعتبر یا صفر ابتدای عدد) · $unread بدون رقم قابل‌تشخیص")
+        }
+        diag?.step("digits", linkedMapOf("columns" to digitCols.map { it + 1 }, "ms" to System.currentTimeMillis() - started,
+            "lowMargin" to LOW_MARGIN, "cells" to cellsLog))
+
+        // ---- text columns: one model call per group of identical cells
+        val plans = textCols.map { c -> c to TextColumnClusters.group(grid.rows.size) { lr -> reader.cell(lr, c) } }
+        val total = plans.sumOf { (_, g) -> g.groups.size + g.tiny.size }
+        var done = 0
+        for ((c, plan) in plans) {
+            val title = titles[c]
+            plan.blank.forEach { lr -> values[lr - 1][c] = VisionOutputParser.Value("", 1f) }
+            diag?.log("TEXT", "ستون ${c + 1} «${title.ifBlank { "—" }}»: ${plan.groups.size} گروه · ${plan.tiny.size} خانهٔ کم‌جوهر · ${plan.blank.size} خالی · " +
+                "گروه‌ها: " + plan.groups.joinToString(" ") { g -> g.rows.joinToString(",", "[", "]") })
+            val units = plan.groups.map { it.rows } + plan.tiny.map { listOf(it) }
+            for (members in units) {
+                currentCoroutineContext().ensureActive()
+                onProgress(Progress(Stage.TEXT, done, total, 0, "ستون ${c + 1} «${title.ifBlank { "—" }}» · گروه ${done + 1} از $total"))
+                val rep = members.first()
+                val span = columnSpan(page, grid, c, rep)
+                val row = grid.rows[rep]
+                val scale = VisionCrops.scaleFor(heights, span.last - span.first + 1, row.last - row.first + 1 + 2 * VisionCrops.PAD)
+                val img = VisionCrops.stack(page, span, listOf(row), scale)
+                val label = "ستون ${c + 1} «${title.ifBlank { "—" }}» · ردیف $rep" + if (members.size > 1) " (برای ${members.size} ردیف: ${members.joinToString(",")})" else ""
+                val (out, id) = ask(session, diag, "group", label, img, VisionPrompts.cell(title), 48)
+                val lit = VisionOutputParser.single(out.text)
+                if (lit == null) {
+                    members.forEach { lr -> failed[lr - 1][c] = "پاسخ مدل برای این خانه قابل خواندن نبود" }
+                    diag?.verdict(id, "پاسخ قابل خواندن نبود")
+                } else {
+                    val v = VisionOutputParser.Value(lit.text, out.tokenMap.minProb(lit.start, lit.end))
+                    members.forEach { lr -> values[lr - 1][c] = v }
+                    diag?.verdict(id, "«${lit.text}» → ${members.size} ردیف")
+                }
+                done++
+            }
+        }
+        return dataRows.mapIndexed { r, range ->
+            val row = buildRow(r + 1, values[r].toList(), columns, titles, fields, grid, range, "", gridRow = r + 1)
+            row.copy(cells = row.cells.mapIndexed { c, cell ->
+                failed[r][c]?.let { cell.copy(issue = it, needsReview = true, readable = false) }
+                    ?: review[r][c]?.let { cell.copy(issue = cell.issue.ifEmpty { it }, needsReview = true) } ?: cell
+            })
+        }
+    }
+
+    /** Columns whose cells are printed digits (read by [DigitReader]); everything else is text for the model. */
+    internal fun isDigitColumn(field: ReportField, title: String): Boolean =
+        field in setOf(ReportField.ROW, ReportField.DATE, ReportField.KM, ReportField.HOURS, ReportField.AMOUNT) ||
+            ReportField.expectsNumber(field, title)
 
     private fun failIfNeeded(out: VisionSession.Output) {
         if (out.ok) return
@@ -264,10 +448,10 @@ class ReportVisionPipeline(private val context: Context) {
     }
 
     private fun buildRow(index: Int, values: List<VisionOutputParser.Value?>?, columns: Int, titles: List<String>, fields: List<ReportField>,
-        grid: TableGrid.Grid, range: IntRange, issue: String): ReportRowRead {
+        grid: TableGrid.Grid, range: IntRange, issue: String, gridRow: Int = index): ReportRowRead {
         val cells = (0 until columns).map { c ->
             val v = values?.getOrNull(c)
-            val box = if (grid.ruled) grid.columns.getOrNull(c)?.let { grid.box(range, it) } else grid.rowBox(range)
+            val box = if (grid.ruled && c < grid.columns.size) grid.box(range, grid.column(gridRow, c)) else grid.rowBox(range)
             if (v == null) {
                 ReportCell(fields[c], titles[c], "", "", 0f, false, box, true, "خوانده نشد")
             } else {
@@ -368,6 +552,15 @@ class ReportVisionPipeline(private val context: Context) {
         const val BAND_ROWS = 3
         /** 7.0.3: cells of one column per model call (then halves, then single cells when the count is wrong). */
         const val COLUMN_ROWS = 10
+        /**
+         * 7.0.4: template margin below which a classical digit is shown for review. Measured on the three test pages
+         * read end to end by this code from the original images (960 numeric cells, 24 wrong): margin < 0.05 together
+         * with the two format rules of [readHybrid] (impossible date, number with a leading zero) flags 12 of the 24
+         * wrong cells and 69 of the 936 correct ones. A weak signal — a review hint only, never a reason to drop a value.
+         */
+        const val LOW_MARGIN = 0.05
+        /** 7.0.4: a column is read as digits when at least this share of its inked cells look like digits ([DigitReader.digitShape]). */
+        const val DIGIT_SHAPE_SHARE = 0.8
         val SYSTEM = VisionPrompts.SYSTEM
     }
 }

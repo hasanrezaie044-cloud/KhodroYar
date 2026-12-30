@@ -24,11 +24,53 @@ enum class ReportField(val labelFa: String) {
             if (field in setOf(ROW, KM, AMOUNT, HOURS)) return true
             if (field != OTHER) return false
             val t = norm(title)
-            return listOf("عوارض", "هتل", "غذا", "سری", "سريال", "سریال", "تعداد", "مبلغ", "هزینه", "کرایه", "ریال", "تومان").any { it in t }
+            return NUMBER_WORDS.any { it in t } || tokens(title).any { tok -> NUMBER_WORDS.any { w -> w.length >= 4 && close(tok, w) } }
+        }
+
+        private val NUMBER_WORDS = listOf("عوارض", "هتل", "غذا", "سری", "سريال", "سریال", "تعداد", "مبلغ", "هزینه", "کرایه", "ریال", "تومان")
+
+        /**
+         * 7.0.4: printed titles as the model may misspell them. On the real Sepahan page the model wrote «ریف» for «ردیف»
+         * (so the row column became OTHER) and «عوارض برزکرها» for «عوارض بزرگراه». Order matters on ties (ساعات before ساعت).
+         */
+        private val ALIASES: List<Pair<ReportField, String>> = listOf(
+            ROW to "ردیف", DATE to "تاریخ", ORIGIN to "مبدا", DESTINATION to "مقصد",
+            KM to "کیلومتر", KM to "کارکرد", KM to "مسافت", HOURS to "ساعات", HOURS to "دراختیار", TIME to "ساعت",
+            AMOUNT to "مبلغ", AMOUNT to "کرایه", AMOUNT to "هزینه", DRIVER to "راننده", VEHICLE to "خودرو", VEHICLE to "پلاک",
+        )
+
+        private fun tokens(title: String): List<String> =
+            PersianInput.latin(title).split(Regex("[\\s\\u200c._:\\-]+")).map(::norm).filter { it.isNotEmpty() }
+
+        /** Edit distance ≤ 1 for words up to 5 letters, ≤ 2 for longer ones (never for words under 4 letters). */
+        internal fun close(a: String, b: String): Boolean {
+            if (b.length < 4) return false
+            val limit = if (b.length <= 5) 1 else 2
+            if (kotlin.math.abs(a.length - b.length) > limit) return false
+            return levenshtein(a, b) <= limit
+        }
+
+        internal fun levenshtein(a: String, b: String): Int {
+            var prev = IntArray(b.length + 1) { it }
+            for (i in 1..a.length) {
+                val cur = IntArray(b.length + 1); cur[0] = i
+                for (j in 1..b.length) cur[j] = minOf(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1)
+                prev = cur
+            }
+            return prev[b.length]
         }
 
         /** Title printed in the header → field. Unknown titles stay [OTHER] with their own label. */
         fun fromHeader(title: String): ReportField {
+            val exact = fromHeaderExact(title)
+            if (exact != OTHER || norm(title).isEmpty()) return exact
+            // 7.0.4: a misspelt title — the whole title first, then each word.
+            val candidates = listOf(norm(title)) + tokens(title)
+            for (c in candidates) ALIASES.firstOrNull { (_, alias) -> close(c, alias) }?.let { return it.first }
+            return OTHER
+        }
+
+        private fun fromHeaderExact(title: String): ReportField {
             val t = norm(title)
             if (t.isEmpty()) return OTHER
             return when {

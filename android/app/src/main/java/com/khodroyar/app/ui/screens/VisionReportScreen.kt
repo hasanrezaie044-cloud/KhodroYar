@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -152,12 +153,12 @@ fun VisionReportScreen(vm: VisionReportViewModel = viewModel()) {
     }
 }
 
-/** 7.0.3: column read (default) or the 7.0.2 band read, to compare both in the diagnostic report. */
+/** 7.0.4: hybrid read (default; digits without the model), the 7.0.3 column read or the 7.0.2 band read — kept to compare in the diagnostic report. */
 @Composable
 private fun ReadModeChooser(mode: ReportVisionPipeline.ReadMode, onChange: (ReportVisionPipeline.ReadMode) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("روش خواندن", style = MaterialTheme.typography.labelLarge)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ReportVisionPipeline.ReadMode.entries.forEach { m ->
                 FilterChip(selected = mode == m, onClick = { onChange(m) }, label = { Text(m.labelFa) },
                     modifier = Modifier.testTag("vision-mode-${m.name.lowercase()}"))

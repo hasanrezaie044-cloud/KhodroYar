@@ -93,6 +93,8 @@ class ReportVisionDecodeTest {
         runCatching { runBlocking { ReportVisionPipeline(context).prepare(uri, 0, diag) { } } }
         val json = diag.reportJson()
         assertTrue(json.contains("\"step\": \"file\""))
+        // 7.0.4: the page is first tried as scanned; an empty table (no row numbers to verify it) also tries the paper frame.
+        assertTrue(json.contains("\"step\": \"page-as-scanned\""))
         assertTrue(json.contains("\"step\": \"paper\""))
         assertTrue(json.contains("\"app\": \"${com.khodroyar.app.BuildConfig.VERSION_NAME}\""))
         assertTrue("source image recorded", "0-source.png" in diag.imageNames())

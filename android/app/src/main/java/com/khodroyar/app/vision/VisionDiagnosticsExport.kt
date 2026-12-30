@@ -63,6 +63,7 @@ object VisionDiagnosticsExport {
             "nCtx" to VisionSession.N_CTX, "imageMaxTokens" to VisionSession.IMAGE_MAX_TOKENS,
             "workLongEdge" to ReportVisionPipeline.WORK_LONG_EDGE, "bandWidth" to ReportVisionPipeline.MODEL_WIDTH,
             "columnRows" to ReportVisionPipeline.COLUMN_ROWS, "targetRowPx" to VisionCrops.TARGET_ROW_PX,
+            "lowMargin" to ReportVisionPipeline.LOW_MARGIN, "latticeTrackPx" to TableLattice.TRACK_PX, "defaultDigitHeight" to DigitReader.DEFAULT_H,
         )
     }
 
@@ -86,7 +87,13 @@ object VisionDiagnosticsExport {
                 hline(r.first, left, right, red); hline(r.last, left, right, red)
                 if (i == 0) { hline(r.first + 1, left, right, red); hline(r.last - 1, left, right, red) }
             }
-            grid.columns.forEach { c -> vline(c.first, top, bottom, blue); vline(c.last, top, bottom, blue) }
+            val perRow = grid.rowColumns
+            if (perRow != null && perRow.size == grid.rows.size) {
+                // 7.0.4: each row's own column boundaries (lattice) — bent rules show as steps.
+                grid.rows.forEachIndexed { i, r -> perRow[i].forEach { c -> vline(c.first, r.first, r.last, blue); vline(c.last, r.first, r.last, blue) } }
+            } else {
+                grid.columns.forEach { c -> vline(c.first, top, bottom, blue); vline(c.last, top, bottom, blue) }
+            }
             grid.preamble?.let { p -> hline(p.first, left, right, green); hline(p.last, left, right, green); hline(p.first + 1, left, right, green); hline(p.last - 1, left, right, green) }
             png(name, px, w, h)
         }

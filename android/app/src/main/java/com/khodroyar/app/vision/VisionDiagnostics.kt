@@ -73,6 +73,8 @@ class VisionDiagnostics(private val sink: Sink? = null, private val clock: () ->
             "rows" to grid.rows.map { "${it.first}..${it.last}" },
             "columnsRtl" to grid.columns.map { "${it.first}..${it.last}" },
             "columnSignature" to grid.columnSignature().map { it.toDouble() },
+            // 7.0.4: per-row columns of the lattice (null for the straight 7.0.3 grid).
+            "rowColumnsRtl" to grid.rowColumns?.map { cs -> cs.map { "${it.first}..${it.last}" } },
         )
         synchronized(lock) { gridInfo = info }
         val heights = grid.rows.drop(1).map { it.last - it.first + 1 }.sorted()

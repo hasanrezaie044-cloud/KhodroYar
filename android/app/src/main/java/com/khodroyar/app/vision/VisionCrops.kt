@@ -76,6 +76,31 @@ object VisionCrops {
         return Gray(w, h, out)
     }
 
+    /**
+     * 7.0.4: one strip made of each row's OWN column span ([spans][i] for [rows][i], each widened by [PAD] lines
+     * above and below), left-aligned on white. Returns the strip and the rows' ranges inside it, ready for [stack].
+     * Needed because the rules of a scanned sheet bend: one x-range for 10 rows cut neighbouring columns into the crop.
+     */
+    fun stitch(page: Gray, spans: List<IntRange>, rows: List<IntRange>): Pair<Gray, List<IntRange>> {
+        require(spans.size == rows.size)
+        val clipped = spans.map { it.first.coerceIn(0, page.w - 1)..it.last.coerceIn(0, page.w - 1) }
+        val w = clipped.maxOf { it.last - it.first + 1 }.coerceAtLeast(1)
+        val pieces = pieces(page, rows)
+        val h = pieces.sumOf { it.last - it.first + 1 }
+        val out = ByteArray(w * h) { 255.toByte() }
+        val inner = ArrayList<IntRange>(rows.size)
+        var y = 0
+        for (i in rows.indices) {
+            val p = pieces[i]; val x = clipped[i]
+            for (sy in p) {
+                System.arraycopy(page.data, sy * page.w + x.first, out, (y + sy - p.first) * w, x.last - x.first + 1)
+            }
+            inner += (y + rows[i].first - p.first)..(y + rows[i].last - p.first)
+            y += p.last - p.first + 1
+        }
+        return Gray(w, h, out) to inner
+    }
+
     /** Grey → packed RGB for the native engine. */
     fun rgb(g: Gray): ByteArray {
         val out = ByteArray(g.w * g.h * 3)

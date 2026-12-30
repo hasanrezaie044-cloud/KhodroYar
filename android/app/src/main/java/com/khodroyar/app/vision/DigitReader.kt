@@ -1,0 +1,249 @@
+package com.khodroyar.app.vision
+
+import com.khodroyar.app.vision.GlyphOps.Glyph
+import com.khodroyar.app.vision.GlyphOps.Mask
+import kotlin.math.roundToInt
+
+/**
+ * 7.0.4: classical reader of the printed digits of one page (pure; no model; unit-tested on synthetic sheets).
+ *
+ * The page teaches itself: the «ردیف» column prints the row numbers in order, so its glyphs are labelled digits in
+ * the page's own font, size and print quality. They become the templates; every other digit on the page is the
+ * template it resembles most (cosine similarity of a 32×32 blurred glyph). A Persian zero is a dot (small glyph);
+ * the slash of a date is told apart by position (10 glyphs = yyyy/mm/dd) or by slash templates from the date column.
+ * Nothing depends on one month's values: only on the printed row numbers, which every Sepahan sheet has.
+ *
+ * Ported 1:1 from the audited Python prototype (`reader.py`, `score.py`; report pre-7.0.4: 303/320, 315/320 and
+ * 312/320 numeric cells strictly correct on the three test pages, without excluding any cell). New here: the
+ * first row number may be any value ([Calibration.offset], e.g. 41 on a second page), chosen by the glyph-count
+ * pattern of the column and the agreement of the templates it produces.
+ */
+class DigitReader private constructor(
+    private val ink: BooleanArray,
+    private val pageW: Int,
+    private val pageH: Int,
+    val lattice: TableLattice.Lattice,
+    val rowColumn: Int,
+) {
+    /** Median digit height (px) measured on the row-number column. */
+    var digitHeight = DEFAULT_H; private set
+    /** Median area of a zero dot (px). */
+    var dotArea = 12.0; private set
+    var calibration: Calibration? = null; private set
+    private var labels: List<Char> = emptyList()
+    private var feats: List<DoubleArray> = emptyList()
+    private var slash: List<DoubleArray> = emptyList()
+
+    data class Calibration(val offset: Int, val rowsMatched: Int, val rowsTotal: Int, val templates: Map<Char, Int>, val agreement: Double) {
+        val digitsMissing: List<Char> get() = ('1'..'9').filter { (templates[it] ?: 0) == 0 }
+    }
+
+    /** One glyph's decision, for the diagnostic report. */
+    data class GlyphRead(val label: Char, val how: String, val margin: Double?, val x0: Int, val y0: Int, val w: Int, val h: Int, val area: Int)
+
+    /**
+     * [text] as printed (Latin digits, '/' in dates), "" for a cell without glyphs. [margin] = similarity of the best
+     * template minus the best template of another digit (lowest over the cell's glyphs); null when no glyph needed a
+     * template (only zeros / empty). A small margin means two digits looked alike.
+     */
+    data class CellRead(val text: String, val margin: Double?, val glyphs: List<GlyphRead>)
+
+    // ------------------------------------------------------------------ cell crops
+
+    /**
+     * Ink of one cell: the cell widened by 1 px (rows) and 6 px (columns) so the ruling is long enough to recognise,
+     * ruling erased (vertical runs > 1.5 digit heights, horizontal runs > 3), then cut 3 px inside the cell.
+     */
+    internal fun cell(r: Int, c: Int, h: Double = digitHeight): Mask {
+        val row = lattice.rows[r]; val col = lattice.cells[r][c]
+        val ay0 = row.first - 1; val ay1 = row.last + 1; val ax0 = col.first - 6; val ax1 = col.last + 6
+        val a = Mask(ax1 - ax0 + 1, ay1 - ay0 + 1)
+        for (y in ay0..ay1) for (x in ax0..ax1) if (y in 0 until pageH && x in 0 until pageW && ink[y * pageW + x]) a.px[(y - ay0) * a.w + (x - ax0)] = true
+        val cleaned = GlyphOps.eraseRules(a, (1.5 * h).toInt() + 1, (3 * h).toInt() + 1)
+        val pad = 3
+        val y0 = 1 + pad; val y1 = a.h - 1 - pad; val x0 = 6 + pad; val x1 = a.w - 6 - pad
+        if (y1 <= y0 || x1 <= x0) return Mask(1, 1)
+        val out = Mask(x1 - x0, y1 - y0)
+        for (y in 0 until out.h) for (x in 0 until out.w) out.px[y * out.w + x] = cleaned.px[(y + y0) * a.w + x + x0]
+        return out
+    }
+
+    /** Drops specks, stamps and lines that are not digits or zero dots; keeps the glyphs of one number together. */
+    internal fun clean(gs: List<Glyph>): List<Glyph> {
+        val h = digitHeight
+        val big = gs.filter { it.h >= 0.6 * h }
+        val top = if (big.isEmpty()) null else GlyphOps.median(big.map { it.y0.toDouble() })
+        val bot = if (big.isEmpty()) null else GlyphOps.median(big.map { it.y1.toDouble() })
+        var out = gs.filter { o ->
+            if (o.h > 1.6 * h || o.w > 3 * h) return@filter false
+            if (o.h < 0.6 * h) {
+                if (o.area < 0.25 * dotArea || o.h < 2 || o.w < 2) return@filter false
+                if (o.area > 3 * dotArea && o.h < 0.3 * h) return@filter false
+                if (top != null && bot != null && !(o.cy >= top + 0.2 * (bot - top) && o.cy <= bot + 2)) return@filter false
+            }
+            true
+        }
+        if (out.size > 1) {
+            val med = GlyphOps.median(out.map { it.cx })
+            val span = maxOf(2.5 * h, out.sumOf { it.w } * 1.2)
+            out = out.filter { kotlin.math.abs(it.cx - med) <= span }
+        }
+        return out
+    }
+
+    internal fun glyphsOf(r: Int, c: Int): List<Glyph> = clean(GlyphOps.merge(GlyphOps.glyphs(cell(r, c))))
+
+    /**
+     * 7.0.4: how many inked data cells of column [c] look like printed digits (every glyph ≤ 1.2 digit heights wide and
+     * ≤ 1.5 high) → (digit-like, inked). Measured on the three test pages: digit columns 0.98–1.00, the مبداء/مقصد word
+     * columns 0.03–0.45 — so the split into digit/text columns does not depend on the model reading the titles.
+     */
+    fun digitShape(c: Int): Pair<Int, Int> {
+        var inked = 0; var like = 0
+        for (r in 1 until lattice.rows.size) {
+            val gs = glyphsOf(r, c)
+            if (gs.isEmpty()) continue
+            inked++
+            if (gs.all { (it.x1 - it.x0 + 1) <= 1.2 * digitHeight && (it.y1 - it.y0 + 1) <= 1.5 * digitHeight }) like++
+        }
+        return like to inked
+    }
+
+    /** 32×32 blurred, normalised glyph image + its aspect ratio (the feature the templates are compared with). */
+    internal fun feat(o: Glyph, s: Int = 32): DoubleArray {
+        val sc = s.toDouble() / maxOf(o.h, 1)
+        val nw = Math.rint(o.w * sc).toInt().coerceIn(1, s)
+        val src = IntArray(o.w * o.h) { if (o.mask.px[it]) 255 else 0 }
+        val resized = GlyphOps.resize(src, o.w, o.h, nw, s)
+        val canvas = IntArray(s * s)
+        val left = (s - nw) / 2
+        for (y in 0 until s) for (x in 0 until nw) canvas[y * s + left + x] = resized[y * nw + x]
+        val v = GlyphOps.normalised(GlyphOps.gaussianBlur(canvas, s, s, 1.2))
+        return v + doubleArrayOf(o.w.toDouble() / o.h - 0.5)
+    }
+
+    // ------------------------------------------------------------------ calibration
+
+    private data class Sample(val big: List<Glyph>, val small: List<Glyph>)
+
+    private fun calibrate() {
+        val n = lattice.rows.size
+        if (n < 2) return
+        // Digit height: median glyph height in the row-number column, measured with the default height first.
+        val hs = (1 until n).flatMap { r -> GlyphOps.glyphs(cell(r, rowColumn, DEFAULT_H)).map { it.h.toDouble() } }
+        digitHeight = if (hs.isEmpty()) DEFAULT_H else GlyphOps.median(hs)
+        val samples = (1 until n).map { r ->
+            val gs = GlyphOps.merge(GlyphOps.glyphs(cell(r, rowColumn)))
+            Sample(gs.filter { it.h >= 0.6 * digitHeight }, gs.filter { it.h < 0.6 * digitHeight && it.area >= 6 })
+        }
+        fun matches(s: Sample, number: Int): Boolean {
+            val want = number.toString(); val nz = want.count { it != '0' }
+            return s.big.size == nz && s.big.size + s.small.size >= want.length
+        }
+        // First row number: the offset whose digit-count pattern fits the most rows; ties broken by template agreement.
+        val scored = (0..MAX_OFFSET).map { k -> k to samples.indices.count { matches(samples[it], it + 1 + k) } }
+        val best = scored.maxOf { it.second }
+        if (best == 0) return
+        val candidates = scored.filter { it.second == best }.map { it.first }.take(MAX_TIES)
+        val built = candidates.map { k -> build(samples, k, ::matches) }
+        val chosen = built.maxWithOrNull(compareBy<Built> { it.agreement }.thenBy { -it.offset }) ?: return
+        labels = chosen.labels; feats = chosen.feats; dotArea = chosen.dotArea
+        calibration = Calibration(chosen.offset, best, samples.size, labels.groupingBy { it }.eachCount().toSortedMap(), chosen.agreement)
+    }
+
+    private class Built(val offset: Int, val labels: List<Char>, val feats: List<DoubleArray>, val dotArea: Double, val agreement: Double)
+
+    private fun build(samples: List<Sample>, k: Int, matches: (Sample, Int) -> Boolean): Built {
+        val ls = mutableListOf<Char>(); val fs = mutableListOf<DoubleArray>(); val dots = mutableListOf<Double>()
+        samples.forEachIndexed { i, s ->
+            val want = (i + 1 + k).toString()
+            if (!matches(s, i + 1 + k)) return@forEachIndexed
+            s.big.zip(want.filter { it != '0' }.toList()).forEach { (o, ch) -> ls += ch; fs += feat(o) }
+            if ('0' in want && s.small.isNotEmpty()) dots += s.small.maxOf { it.area }.toDouble()
+        }
+        // Agreement: share of templates whose nearest other template carries the same digit (leave-one-out).
+        var agree = 0
+        for (i in fs.indices) {
+            var bestJ = -1; var bestS = -2.0
+            for (j in fs.indices) if (j != i) { val s = GlyphOps.dot(fs[i], fs[j]); if (s > bestS) { bestS = s; bestJ = j } }
+            if (bestJ >= 0 && ls[bestJ] == ls[i]) agree++
+        }
+        return Built(k, ls, fs, if (dots.isEmpty()) 12.0 else GlyphOps.median(dots), if (fs.size < 2) 0.0 else agree.toDouble() / fs.size)
+    }
+
+    /** Slash templates from a date column: in cells of exactly 10 glyphs (yyyy/mm/dd) glyphs 5 and 8 are the slashes. */
+    fun learnSlashes(dateColumn: Int) {
+        val out = mutableListOf<DoubleArray>()
+        for (r in 1 until lattice.rows.size) {
+            val gs = glyphsOf(r, dateColumn)
+            if (gs.size == 10) { out += feat(gs[4]); out += feat(gs[7]) }
+            if (out.size >= 8) break
+        }
+        slash = out
+    }
+
+    /** True when every digit 1–9 has at least one template; otherwise numbers are not read classically. */
+    val ready: Boolean get() = calibration != null && calibration!!.digitsMissing.isEmpty()
+
+    // ------------------------------------------------------------------ reading
+
+    private fun classify(o: Glyph, allowSlash: Boolean): Pair<Char, Double> {
+        val f = feat(o)
+        var bestL = '?'; var bestS = Double.NEGATIVE_INFINITY
+        val sims = ArrayList<Pair<Char, Double>>(feats.size + slash.size)
+        feats.forEachIndexed { i, t -> sims += labels[i] to GlyphOps.dot(t, f) }
+        if (allowSlash) slash.forEach { t -> sims += '/' to GlyphOps.dot(t, f) }
+        for ((l, s) in sims) if (s > bestS) { bestS = s; bestL = l }
+        val second = sims.filter { it.first != bestL }.maxOfOrNull { it.second } ?: 0.0
+        return bestL to (bestS - second)
+    }
+
+    /** Reads data row [r] (1-based lattice row), column [c]. [date] = the date column (slashes allowed). */
+    fun read(r: Int, c: Int, date: Boolean = false): CellRead {
+        val gs = glyphsOf(r, c)
+        val sb = StringBuilder(); var margin = Double.MAX_VALUE; val det = mutableListOf<GlyphRead>()
+        val positional = date && gs.size == 10
+        gs.forEachIndexed { k, o ->
+            val (label, how, m) = when {
+                positional && (k == 4 || k == 7) -> Triple('/', "position", null)
+                o.h < 0.6 * digitHeight -> Triple('0', "dot", null)
+                else -> classify(o, allowSlash = date && !positional).let { (l, mg) -> Triple(l, "template", mg) }
+            }
+            if (m != null) margin = minOf(margin, m)
+            sb.append(label)
+            det += GlyphRead(label, how, m?.let { (it * 10000).roundToInt() / 10000.0 }, o.x0, o.y0, o.w, o.h, o.area)
+        }
+        return CellRead(sb.toString(), if (margin == Double.MAX_VALUE) null else margin, det)
+    }
+
+    companion object {
+        /** Digit height assumed before it is measured (px at the 1300–2400 px working size of the test pages). */
+        const val DEFAULT_H = 17.0
+        /** Largest first row number tried (a report continued over many pages). */
+        const val MAX_OFFSET = 960
+        private const val MAX_TIES = 12
+
+        /**
+         * Builds the reader for a page whose lattice is known; [rowColumn] is the column printing the row numbers.
+         * Never null — check [ready] (and [calibration]) before trusting it.
+         */
+        fun create(ink: BooleanArray, pageW: Int, pageH: Int, lattice: TableLattice.Lattice, rowColumn: Int): DigitReader =
+            DigitReader(ink, pageW, pageH, lattice, rowColumn).also { it.calibrate() }
+
+        /**
+         * Tries [preferred] first, then the outer columns, and keeps the column whose row numbers calibrate best
+         * (most rows matched). For a page where the header could not be read reliably.
+         */
+        fun findRowColumn(ink: BooleanArray, pageW: Int, pageH: Int, lattice: TableLattice.Lattice, preferred: Int?): DigitReader? {
+            val order = listOfNotNull(preferred, 0, lattice.columns - 1).distinct().filter { it in 0 until lattice.columns }
+            var best: DigitReader? = null
+            for (c in order) {
+                val r = create(ink, pageW, pageH, lattice, c)
+                val cal = r.calibration ?: continue
+                if (best == null || cal.rowsMatched > best.calibration!!.rowsMatched) best = r
+                if (r.ready && cal.rowsMatched >= 0.6 * cal.rowsTotal) break
+            }
+            return best
+        }
+    }
+}
