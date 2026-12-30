@@ -147,9 +147,9 @@ class ReportVisionPipeline(private val context: Context) {
     }
 
     /** One model call, recorded in the diagnostic report, failing with a Persian message on engine errors. */
-    private fun ask(session: VisionSession, diag: VisionDiagnostics?, kind: String, label: String, image: Gray,
+    private fun ask(session: Lazy<VisionSession>, diag: VisionDiagnostics?, kind: String, label: String, image: Gray,
         prompt: String, maxTokens: Int): Pair<VisionSession.Output, Int> {
-        val out = session.run(VisionCrops.rgb(image), image.w, image.h, SYSTEM, prompt, maxTokens)
+        val out = session.value.run(VisionCrops.rgb(image), image.w, image.h, SYSTEM, prompt, maxTokens)
         val id = diag?.call(kind, label, image, SYSTEM, prompt, maxTokens, out.ok, out.error, out.text, out.pieces, out.probs,
             out.encodeMs, out.generateMs, out.promptTokens) ?: 0
         failIfNeeded(out)
@@ -163,9 +163,12 @@ class ReportVisionPipeline(private val context: Context) {
         return (col.first - m).coerceAtLeast(0)..(col.last + m).coerceAtMost(page.w - 1)
     }
 
-    /** Steps 5–9: header + rows through the model (session already open), validation, JSON-ready result. */
-    suspend fun read(prepared: Prepared, session: VisionSession, template: ReportTemplate?, mode: ReadMode = ReadMode.HYBRID,
-        diag: VisionDiagnostics? = null, onProgress: (Progress) -> Unit): ReportRead {
+    /**
+     * Steps 5–9: header + rows, validation, JSON-ready result. 7.0.6: [session] is opened (the model loaded) only when
+     * the first model call is really needed — a page whose titles and words are all in [memory] reads without it.
+     */
+    suspend fun read(prepared: Prepared, session: Lazy<VisionSession>, template: ReportTemplate?, mode: ReadMode = ReadMode.HYBRID,
+        diag: VisionDiagnostics? = null, memory: GlyphMemory? = null, onProgress: (Progress) -> Unit): ReportRead {
         val started = System.currentTimeMillis()
         val page = prepared.page; val grid = prepared.grid
         val headerRow = grid.rows.first()
@@ -192,17 +195,29 @@ class ReportVisionPipeline(private val context: Context) {
             sameAsTemplate -> template.headers.also { diag?.log("HEADER", "عنوان‌ها از قالب ذخیره‌شده: " + it.joinToString(" | ")) }
             grid.ruled -> {
                 // 7.0.3: ONE header cell per call. The whole-header call of 7.0.2 answered left-to-right on the real page.
+                // 7.0.6: a title already read on an earlier page of this form comes from the memory (no call; ~3 s each).
+                val headerInk = (0 until columns).map { c ->
+                    classic?.reader?.cell(0, c)?.takeIf { it.count() > 0 }?.let { TextColumnClusters.signature(it) }
+                }
+                var fromMemory = 0
                 (0 until columns).map { c ->
                     currentCoroutineContext().ensureActive()
                     onProgress(Progress(Stage.HEADER, c, columns, 0, "ستون ${c + 1} از $columns"))
+                    val slot = GlyphMemory.headerSlot(c, columns)
+                    memory?.lookup(GlyphMemory.Kind.HEADER, slot, headerInk[c])?.let { hit ->
+                        fromMemory++
+                        diag?.log("HEADER", "عنوان ستون ${c + 1} از حافظه: «${hit.text}» (شباهت ${"%.2f".format(hit.similarity)}${if (hit.user) "، تأییدشده" else ""})")
+                        return@map hit.text
+                    }
                     val span = columnSpan(page, grid, c, 0)
                     val scale = VisionCrops.scaleFor(dataHeights, span.last - span.first + 1, headerRow.last - headerRow.first + 1 + 2 * VisionCrops.PAD)
                     val img = VisionCrops.stack(page, span, listOf(headerRow), scale)
                     val (out, id) = ask(session, diag, "header", "عنوان ستون ${c + 1} (از راست)", img, VisionPrompts.headerCell(), 48)
                     val title = VisionOutputParser.single(out.text)?.text?.trim().orEmpty()
                     diag?.verdict(id, "عنوان ستون ${c + 1}: «$title»")
+                    memory?.remember(GlyphMemory.Kind.HEADER, slot, headerInk[c], title, 1f, user = false)
                     title
-                }
+                }.also { if (memory != null) diag?.meta("headersFromMemory", fromMemory) }
             }
             else -> {
                 onProgress(Progress(Stage.HEADER))
@@ -219,7 +234,7 @@ class ReportVisionPipeline(private val context: Context) {
         val templateNote = if (template != null) TemplateDiff.compare(template, columns, grid.columnSignature(), headers).note else ""
 
         val rows = when (effectiveMode) {
-            ReadMode.HYBRID -> readHybrid(page, grid, classic!!, dataRows, session, titles, fields, diag, onProgress)
+            ReadMode.HYBRID -> readHybrid(page, grid, classic!!, dataRows, session, titles, fields, diag, memory, onProgress)
             ReadMode.COLUMNS -> readByColumns(page, grid, dataRows, session, titles, fields, diag, onProgress)
             ReadMode.BANDS -> readByBands(page, grid, headerRow, dataRows, session, effectiveColumns, titles, fields, diag, onProgress)
         }
@@ -234,7 +249,7 @@ class ReportVisionPipeline(private val context: Context) {
     }
 
     /** 7.0.2 band read: header + ≤ [BAND_ROWS] rows per image, every cell of a row in one answer. */
-    private suspend fun readByBands(page: Gray, grid: TableGrid.Grid, headerRow: IntRange, dataRows: List<IntRange>, session: VisionSession,
+    private suspend fun readByBands(page: Gray, grid: TableGrid.Grid, headerRow: IntRange, dataRows: List<IntRange>, session: Lazy<VisionSession>,
         effectiveColumns: Int, titles: List<String>, fields: List<ReportField>, diag: VisionDiagnostics?, onProgress: (Progress) -> Unit): List<ReportRowRead> {
         val rows = mutableListOf<ReportRowRead>()
         val bands = dataRows.chunked(BAND_ROWS)
@@ -270,7 +285,7 @@ class ReportVisionPipeline(private val context: Context) {
      * at all are blank without asking the model. When the answer has a different number of cells than asked, the
      * group is split in halves and re-read, down to single cells — values are never shifted between rows or columns.
      */
-    private suspend fun readByColumns(page: Gray, grid: TableGrid.Grid, dataRows: List<IntRange>, session: VisionSession,
+    private suspend fun readByColumns(page: Gray, grid: TableGrid.Grid, dataRows: List<IntRange>, session: Lazy<VisionSession>,
         titles: List<String>, fields: List<ReportField>, diag: VisionDiagnostics?, onProgress: (Progress) -> Unit): List<ReportRowRead> {
         val columns = grid.columns.size
         val mask = TableGrid.threshold(page)
@@ -336,8 +351,8 @@ class ReportVisionPipeline(private val context: Context) {
      * ONE cell per group; blank cells are blank without the model. Every classical value keeps its template margin in
      * the diagnostic report; a margin below [LOW_MARGIN] (two digits looked alike) is shown for review.
      */
-    private suspend fun readHybrid(page: Gray, grid: TableGrid.Grid, classic: ClassicTable, dataRows: List<IntRange>, session: VisionSession,
-        titles: List<String>, fields: List<ReportField>, diag: VisionDiagnostics?, onProgress: (Progress) -> Unit): List<ReportRowRead> {
+    private suspend fun readHybrid(page: Gray, grid: TableGrid.Grid, classic: ClassicTable, dataRows: List<IntRange>, session: Lazy<VisionSession>,
+        titles: List<String>, fields: List<ReportField>, diag: VisionDiagnostics?, memory: GlyphMemory?, onProgress: (Progress) -> Unit): List<ReportRowRead> {
         val columns = grid.columns.size
         val reader = classic.reader
         val values = Array(dataRows.size) { arrayOfNulls<VisionOutputParser.Value>(columns) }
@@ -410,6 +425,12 @@ class ReportVisionPipeline(private val context: Context) {
         val plans = textCols.map { c -> c to TextColumnClusters.group(grid.rows.size) { lr -> reader.cell(lr, c) } }
         val total = plans.sumOf { (_, g) -> g.groups.size + g.tiny.size }
         var done = 0
+        // 7.0.6: every text cell's own ink signature (kept on the cell: a confirmed table teaches the memory) and the
+        // groups whose answer came from the model (remembered after the spelling merge below).
+        val glyphs = Array(dataRows.size) { arrayOfNulls<TextColumnClusters.Signature>(columns) }
+        for (c in textCols) for (r in dataRows.indices) glyphs[r][c] = reader.cell(r + 1, c).takeIf { it.count() > 0 }?.let { TextColumnClusters.signature(it) }
+        val asked = ArrayList<Pair<Int, Int>>() // (column, representative grid row)
+        var remembered = 0
         for ((c, plan) in plans) {
             val title = titles[c]
             plan.blank.forEach { lr -> values[lr - 1][c] = VisionOutputParser.Value("", 1f) }
@@ -420,6 +441,14 @@ class ReportVisionPipeline(private val context: Context) {
                 currentCoroutineContext().ensureActive()
                 onProgress(Progress(Stage.TEXT, done, total, 0, "ستون ${c + 1} «${title.ifBlank { "—" }}» · گروه ${done + 1} از $total"))
                 val rep = members.first()
+                val hit = memory?.lookup(GlyphMemory.Kind.TEXT, 0, glyphs[rep - 1][c])
+                if (hit != null) {
+                    val v = VisionOutputParser.Value(hit.text, hit.confidence)
+                    members.forEach { lr -> values[lr - 1][c] = v }
+                    diag?.log("TEXT", "ستون ${c + 1} ردیف $rep از حافظه: «${hit.text}» → ${members.size} ردیف (شباهت ${"%.2f".format(hit.similarity)}${if (hit.user) "، تأییدشده" else ""})")
+                    remembered++; done++
+                    continue
+                }
                 val span = columnSpan(page, grid, c, rep)
                 val row = grid.rows[rep]
                 val scale = VisionCrops.scaleFor(heights, span.last - span.first + 1, row.last - row.first + 1 + 2 * VisionCrops.PAD)
@@ -434,6 +463,7 @@ class ReportVisionPipeline(private val context: Context) {
                     val v = VisionOutputParser.Value(lit.text, out.tokenMap.minProb(lit.start, lit.end))
                     members.forEach { lr -> values[lr - 1][c] = v }
                     diag?.verdict(id, "«${lit.text}» → ${members.size} ردیف")
+                    asked += c to rep
                 }
                 done++
             }
@@ -454,9 +484,15 @@ class ReportVisionPipeline(private val context: Context) {
                 fixes.forEach { (a, b) -> diag?.log("REPAIR", "متن «$a» (${rowsOf[a]} ردیف) → «$b»") }
             }
         }
+        if (memory != null) {
+            for ((c, rep) in asked) values[rep - 1][c]?.let { v -> memory.remember(GlyphMemory.Kind.TEXT, 0, glyphs[rep - 1][c], v.text, v.confidence, user = false) }
+            diag?.meta("textFromMemory", remembered)
+            if (textCols.isNotEmpty()) diag?.log("TEXT", "حافظهٔ خواندن: $remembered گروه بدون مدل · ${asked.size} گروه با مدل · ${memory.size} مورد در حافظه (${memory.confirmedCount} تأییدشده)")
+        }
         return dataRows.mapIndexed { r, range ->
             val row = buildRow(r + 1, values[r].toList(), columns, titles, fields, grid, range, "", gridRow = r + 1)
-            row.copy(cells = row.cells.mapIndexed { c, cell ->
+            row.copy(cells = row.cells.mapIndexed { c, plain ->
+                val cell = glyphs[r][c]?.let { plain.copy(glyph = it) } ?: plain
                 failed[r][c]?.let { cell.copy(issue = it, needsReview = true, readable = false) }
                     ?: review[r][c]?.let { cell.copy(issue = cell.issue.ifEmpty { it }, needsReview = true) } ?: cell
             })

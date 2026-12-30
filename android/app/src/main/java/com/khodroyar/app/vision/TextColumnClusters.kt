@@ -48,7 +48,8 @@ object TextColumnClusters {
         return runs.filter { r -> r.sumOf { it.area } >= STRAY_SHARE * biggest }.flatten()
     }
 
-    internal class Signature(val v: DoubleArray, val aspect: Double)
+    /** 7.0.6: public, as the key of [GlyphMemory] carried by [ReportCell.glyph]. */
+    class Signature(val v: DoubleArray, val aspect: Double)
 
     internal fun signature(a: GlyphOps.Mask): Signature? {
         // Specks (< 8 px components) are dropped first, then tails and stray marks ([mainInk]).

@@ -54,7 +54,7 @@ fun VisionReportScreen(vm: VisionReportViewModel = viewModel()) {
     var notice by remember { mutableStateOf("") }
     var cameraTarget by remember { mutableStateOf<Uri?>(null) }
 
-    LaunchedEffect(Unit) { VisionModelManager.refresh(context) }
+    LaunchedEffect(Unit) { VisionModelManager.refresh(context); vm.refreshMemoryCount() }
     DisposableEffect(Unit) { onDispose { vm.release() } }
 
     val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let { vm.chooseImage(it) } }
@@ -97,6 +97,7 @@ fun VisionReportScreen(vm: VisionReportViewModel = viewModel()) {
                     }
                     if (!ready) Text("برای خواندن، ابتدا مدل را دانلود کنید.", style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (vm.memoryEntries > 0) ReadingMemoryLine(vm.memoryEntries, vm.memoryConfirmed, vm::clearMemory)
                 }
             }
         }
@@ -154,6 +155,22 @@ fun VisionReportScreen(vm: VisionReportViewModel = viewModel()) {
 }
 
 /** 7.0.4: hybrid read (default; digits without the model), the 7.0.3 column read or the 7.0.2 band read — kept to compare in the diagnostic report. */
+/** 7.0.6: how much the reading memory holds, with a confirmed «پاک کردن». */
+@Composable
+private fun ReadingMemoryLine(entries: Int, confirmed: Int, onClear: () -> Unit) {
+    var ask by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().testTag("vision-memory"), verticalAlignment = Alignment.CenterVertically) {
+        Text("حافظهٔ خواندن: $entries عنوان و واژه ($confirmed تأییدشده) · بدون مدل خوانده می‌شوند",
+            Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        TextButton({ ask = true }, Modifier.testTag("vision-memory-clear")) { Text("پاک کردن") }
+    }
+    if (ask) AlertDialog(onDismissRequest = { ask = false },
+        title = { Text("پاک کردن حافظهٔ خواندن") },
+        text = { Text("عنوان‌ها و واژه‌هایی که از برگه‌های قبلی یاد گرفته شده‌اند پاک می‌شوند و برگهٔ بعدی دوباره با مدل خوانده می‌شود.") },
+        confirmButton = { TextButton({ ask = false; onClear() }, Modifier.testTag("vision-memory-clear-confirm")) { Text("پاک کردن") } },
+        dismissButton = { TextButton({ ask = false }) { Text("انصراف") } })
+}
+
 @Composable
 private fun ReadModeChooser(mode: ReportVisionPipeline.ReadMode, onChange: (ReportVisionPipeline.ReadMode) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

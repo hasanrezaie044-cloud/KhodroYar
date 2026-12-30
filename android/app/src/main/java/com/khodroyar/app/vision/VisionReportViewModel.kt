@@ -15,6 +15,7 @@ import com.khodroyar.app.data.repo.AppRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -27,6 +28,11 @@ class VisionReportViewModel(app: Application) : AndroidViewModel(app) {
     private val repository = AppRepository(app)
     private val store = VisionModelStore(app)
     private val templates = ReportTemplateStore(app)
+    /** 7.0.6 «حافظهٔ خواندن»: titles and words of earlier pages (see [GlyphMemory]); private app storage only. */
+    private val memoryStore = GlyphMemoryStore(java.io.File(app.filesDir, "vision/glyph-memory.txt"))
+    /** Entries in the reading memory (all / confirmed by the user), shown on the screen with a clear button. */
+    var memoryEntries by mutableStateOf(0); private set
+    var memoryConfirmed by mutableStateOf(0); private set
     private val pipeline = ReportVisionPipeline(app)
 
     var image by mutableStateOf<Uri?>(null); private set
@@ -81,24 +87,41 @@ class VisionReportViewModel(app: Application) : AndroidViewModel(app) {
                 val prepared = withContext(Dispatchers.Default) { pipeline.prepare(uri, quarterTurns, diag) { p -> progress = p } }
                 notes = prepared.notes
                 signature = prepared.grid.takeIf { it.ruled }?.columnSignature()
-                progress = ReportVisionPipeline.Progress(ReportVisionPipeline.Stage.LOAD)
                 val before = VisionSession.memory(getApplication())
-                diag.log("MEMORY", "پیش از بارگذاری مدل: آزاد ${VisionFormat.size(before.availBytes)} از ${VisionFormat.size(before.totalBytes)}")
-                val loadStarted = System.currentTimeMillis()
-                val opened = withContext(Dispatchers.IO) { VisionSession.open(getApplication(), store) }
-                val loaded = VisionSession.memory(getApplication())
-                diag.log("LOAD", "مدل در ${System.currentTimeMillis() - loadStarted}ms بارگذاری شد · آزاد پس از بارگذاری ${VisionFormat.size(loaded.availBytes)}")
-                diag.meta("loadMs", System.currentTimeMillis() - loadStarted)
-                diag.meta("ramAvailableAfterLoad", loaded.availBytes)
-                session = opened
+                diag.log("MEMORY", "پیش از اجرا: آزاد ${VisionFormat.size(before.availBytes)} از ${VisionFormat.size(before.totalBytes)}")
+                // 7.0.6: the model is loaded only at the first call it is really needed for (lazy); titles and words
+                // known from earlier pages come from the reading memory, and a fully known page never loads it.
+                val opener = lazy {
+                    val previous = progress
+                    progress = ReportVisionPipeline.Progress(ReportVisionPipeline.Stage.LOAD)
+                    val loadStarted = System.currentTimeMillis()
+                    val opened = VisionSession.open(getApplication(), store)
+                    val loaded = VisionSession.memory(getApplication())
+                    diag.log("LOAD", "مدل در ${System.currentTimeMillis() - loadStarted}ms بارگذاری شد · آزاد پس از بارگذاری ${VisionFormat.size(loaded.availBytes)}")
+                    diag.meta("loadMs", System.currentTimeMillis() - loadStarted)
+                    diag.meta("ramAvailableAfterLoad", loaded.availBytes)
+                    session = opened
+                    progress = previous
+                    opened
+                }
+                val memory = withContext(Dispatchers.IO) { memoryStore.load() }
+                diag.meta("memoryEntries", memory.size)
+                diag.log("MEMORY", "حافظهٔ خواندن: ${memory.size} مورد (${memory.confirmedCount} تأییدشده)")
                 val read = try {
-                    withContext(Dispatchers.Default) { pipeline.read(prepared, opened, templates.load(), readMode, diag) { p -> progress = p } }
+                    withContext(Dispatchers.Default) { pipeline.read(prepared, opener, templates.load(), readMode, diag, memory) { p -> progress = p } }
                 } finally {
                     session = null
-                    withContext(Dispatchers.IO) { opened.close() }
+                    // NonCancellable: after «توقف» the model must still be freed and the memory kept.
+                    withContext(NonCancellable + Dispatchers.IO) {
+                        if (opener.isInitialized()) opener.value.close()
+                        if (memory.changed) memoryStore.save(memory)
+                    }
+                    diag.meta("modelLoaded", opener.isInitialized())
+                    memoryEntries = memory.size; memoryConfirmed = memory.confirmedCount
                 }
                 result = read
-                lastStats = "${read.rows.size} ردیف در ${read.elapsedMs / 1000} ثانیه · ${diag.callCount} فراخوانی مدل · حافظهٔ آزاد پیش از اجرا ${VisionFormat.size(before.availBytes)}"
+                lastStats = "${read.rows.size} ردیف در ${read.elapsedMs / 1000} ثانیه · ${diag.callCount} فراخوانی مدل" +
+                    (if (!opener.isInitialized()) " (مدل لازم نشد)" else "") + " · حافظهٔ آزاد پیش از اجرا ${VisionFormat.size(before.availBytes)}"
             } catch (e: CancellationException) {
                 message = "خواندن متوقف شد؛ مدل از حافظه آزاد شد."
                 diag.fail("متوقف شد (کاربر یا خروج از صفحه)")
@@ -156,12 +179,28 @@ class VisionReportViewModel(app: Application) : AndroidViewModel(app) {
         val columnSignature = signature
         if (saveTemplate && columnSignature != null && columnSignature.size == r.headers.size) templates.save(ReportTemplate(r.headers.size, columnSignature, r.headers))
         viewModelScope.launch {
+            // 7.0.6: the confirmed words (as the user left them) are remembered and beat the model's answers next time.
+            withContext(Dispatchers.IO) {
+                val memory = memoryStore.load()
+                memory.learn(r.rows)
+                if (memory.changed) memoryStore.save(memory)
+                memoryEntries = memory.size; memoryConfirmed = memory.confirmedCount
+            }
             val rows = r.rows
             val dates = rows.mapNotNull { com.khodroyar.app.core.text.PersianInput.date(it.date) }
             if (dates.isEmpty()) { message = "هیچ ردیفی تاریخ معتبر ندارد؛ مقایسه ممکن نیست."; return@launch }
             val services = repository.servicesInRangeOnce(dates.min(), dates.max())
             comparison = VisionReportComparison.compare(rows, services.map { it.toCompare() })
         }
+    }
+
+    /** Forget every remembered title and word («پاک کردن حافظهٔ خواندن»). */
+    fun clearMemory() {
+        viewModelScope.launch(Dispatchers.IO) { memoryStore.clear(); memoryEntries = 0; memoryConfirmed = 0 }
+    }
+
+    fun refreshMemoryCount() {
+        viewModelScope.launch(Dispatchers.IO) { val m = memoryStore.load(); memoryEntries = m.size; memoryConfirmed = m.confirmedCount }
     }
 
     private fun ServiceEntity.toCompare() = VisionReportComparison.AppService(id, date, startTime, km, origin, destination,
