@@ -522,12 +522,17 @@ class OrbitUiSmokeTest {
         compose.onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag("wizard-origin"))).performTextReplacement("مبارکه")
         compose.onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag("wizard-destination"))).performTextReplacement("اصفهان")
         compose.onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag("wizard-destination"))).performImeAction()
+        // 7.0.0: each step now opens at its title, so bring the km stepper into the viewport before tapping it
+        // (a tap outside the scrolled viewport can land on the bottom bar instead).
+        compose.onNodeWithContentDescription("افزایش کیلومتر").performScrollTo()
         repeat(9) { compose.onNodeWithContentDescription("افزایش کیلومتر").performClick() }
         compose.onNodeWithContentDescription("کیلومتر: 90").assertExists()
         shot("r5-wizard-2")
         compose.onNodeWithTag("wizard-next").performClick()
         compose.onNodeWithText("جزئیات و تأیید").assertIsDisplayed()
-        compose.onNodeWithTag("wizard-mission").assertIsDisplayed()
+        // 7.0.0 (A1): the «توضیحات» field sits above the mission card on step 3.
+        compose.onNodeWithTag("service-description").assertExists()
+        compose.onNodeWithTag("wizard-mission").performScrollTo().assertIsDisplayed()
         compose.onAllNodesWithText("حذف این سرویس").assertCountEquals(0)
         shot("r5-wizard-3")
         val before = runBlocking { AppDatabase.get(context).services().allOnce().size }

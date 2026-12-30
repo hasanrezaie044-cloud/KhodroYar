@@ -236,7 +236,7 @@ jobs:
           # catches accidental bloat (6.7.0 was 5,103,701 B). The map library (MapLibre) is NOT in the APK.
           # 7.0.0: the owner approved bundling the offline report-reader runtime (llama.cpp, arm64-v8a, compressed;
           # 6.9.2 was 4,913,792 B). The model itself is never in the APK (audited below).
-          LIMIT=13000000
+          LIMIT=9000000
           test "$BYTES" -le "$LIMIT" || { echo "APK $BYTES B exceeds the 7.0.0 bloat guard of $LIMIT B"; exit 1; }
           python3 - "$APK" <<'PY'
           import sys, zipfile

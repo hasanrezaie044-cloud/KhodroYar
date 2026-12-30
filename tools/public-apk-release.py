@@ -100,7 +100,7 @@ def prepare(apk, verification, directory, expected_head):
     shutil.copyfile(verification, root / 'verification.json')
     (root / 'SHA256SUMS').write_text(f"{proof['sha256']}  {name}\n")
     # No credentials, keystores, private delivery keys, or test APK are copied.
-    policy_version = '۷' if proof['version_code'] >= 82 else '۶' if proof['version_code'] >= 79 else '۵' if proof['version_code'] >= 78 else '۴' if proof['version_code'] >= 77 else '۳' if proof['version_code'] >= 76 else '۲'
+    policy_version = '۸' if proof['version_code'] >= 700 else '۷' if proof['version_code'] >= 82 else '۶' if proof['version_code'] >= 79 else '۵' if proof['version_code'] >= 78 else '۴' if proof['version_code'] >= 77 else '۳' if proof['version_code'] >= 76 else '۲'
     agent_notes = """## ارتقای ۵.۶ از ۵.۵.۸: ایجنت فارسی فقط‌رایگان
 
 - اتصال مستقیم OpenRouter با کلید شخصیِ Keystore-encrypted، مدل اولیه openrouter/free و رضایت تازه؛ بدون بک‌اند اجباری. فهرست مدل/قیمت صفر پیش از هر درخواست، max_price صفر، no paid fallback و منع خرید اعتبار.

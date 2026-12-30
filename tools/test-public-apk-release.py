@@ -84,6 +84,16 @@ class PublicationFixtures(unittest.TestCase):
         self.assertNotIn('هفت اتصال', notes)
         self.assertTrue((output / 'KhodroYar-5.8.0-release-signed.apk').is_file())
 
+    def test_700_notes_disclose_policy_eight(self):
+        self.proof.update(version_code=700, version_name='7.0.0')
+        self.save()
+        output = self.root / 'prepared-700'
+        with patch.object(publication, 'audit_actual_apk'):
+            publication.prepare(self.apk, self.path, output, HEAD)
+        notes = (output / 'test-summary.md').read_text()
+        self.assertIn('حریم خصوصی/سلب مسئولیت نسخهٔ ۸', notes)
+        self.assertNotIn('نسخهٔ ۷،', notes)
+
     def test_changed_apk_bytes_are_rejected(self):
         self.apk.write_bytes(b'different fixture bytes')
         with self.assertRaises(ValueError): self.verify()
