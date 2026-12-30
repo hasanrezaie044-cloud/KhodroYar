@@ -130,7 +130,9 @@ class VisionDiagnostics(private val sink: Sink? = null, private val clock: () ->
         }
         synchronized(lock) {
             resultInfo = linkedMapOf<String, Any?>("headers" to read.headers, "fields" to read.fields.map { it.name },
-                "templateNote" to read.templateNote, "elapsedMs" to read.elapsedMs, "uncertain" to read.uncertainCount, "rows" to rows)
+                "templateNote" to read.templateNote, "elapsedMs" to read.elapsedMs, "uncertain" to read.uncertainCount,
+                "totals" to read.totalChecks.map { t -> linkedMapOf<String, Any?>("column" to t.column + 1, "printed" to t.printed, "sum" to t.sum, "matches" to t.matches) },
+                "rows" to rows)
         }
         log("DONE", "${read.rows.size} ردیف · ${read.uncertainCount} نامطمئن · ${read.elapsedMs / 1000} ثانیه · ${callCount} فراخوانی مدل")
         log("DONE", "عنوان‌ها (راست→چپ): " + read.headers.joinToString(" | ") { it.ifBlank { "—" } })

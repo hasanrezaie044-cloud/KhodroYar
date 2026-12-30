@@ -233,8 +233,9 @@ class ReportVisionPipeline(private val context: Context) {
         diag?.log("HEADER", "نگاشت: " + titles.zip(fields).joinToString(" | ") { (t, f) -> "${t.ifBlank { "—" }}→${f.name}" })
         val templateNote = if (template != null) TemplateDiff.compare(template, columns, grid.columnSignature(), headers).note else ""
 
+        val totals = ArrayList<ReportTotals.Column>()
         val rows = when (effectiveMode) {
-            ReadMode.HYBRID -> readHybrid(page, grid, classic!!, dataRows, session, titles, fields, diag, memory, onProgress)
+            ReadMode.HYBRID -> readHybrid(page, grid, classic!!, dataRows, session, titles, fields, diag, memory, totals, onProgress)
             ReadMode.COLUMNS -> readByColumns(page, grid, dataRows, session, titles, fields, diag, onProgress)
             ReadMode.BANDS -> readByBands(page, grid, headerRow, dataRows, session, effectiveColumns, titles, fields, diag, onProgress)
         }
@@ -244,7 +245,7 @@ class ReportVisionPipeline(private val context: Context) {
         val kept = VisionRowSanity.checkAll(rows)
             .filterNot { r -> r.issue.isEmpty() && r.cells.all { it.empty } } // fully blank printed rows
             .mapIndexed { i, r -> r.copy(index = i + 1) }
-        return ReportRead(titles, fields, kept, grid.ruled, templateNote, elapsedMs = System.currentTimeMillis() - started)
+        return ReportRead(titles, fields, kept, grid.ruled, templateNote, elapsedMs = System.currentTimeMillis() - started, totals = totals)
             .also { diag?.result(it) }
     }
 
@@ -352,7 +353,8 @@ class ReportVisionPipeline(private val context: Context) {
      * the diagnostic report; a margin below [LOW_MARGIN] (two digits looked alike) is shown for review.
      */
     private suspend fun readHybrid(page: Gray, grid: TableGrid.Grid, classic: ClassicTable, dataRows: List<IntRange>, session: Lazy<VisionSession>,
-        titles: List<String>, fields: List<ReportField>, diag: VisionDiagnostics?, memory: GlyphMemory?, onProgress: (Progress) -> Unit): List<ReportRowRead> {
+        titles: List<String>, fields: List<ReportField>, diag: VisionDiagnostics?, memory: GlyphMemory?, totalsOut: MutableList<ReportTotals.Column>,
+        onProgress: (Progress) -> Unit): List<ReportRowRead> {
         val columns = grid.columns.size
         val reader = classic.reader
         val values = Array(dataRows.size) { arrayOfNulls<VisionOutputParser.Value>(columns) }
@@ -407,6 +409,8 @@ class ReportVisionPipeline(private val context: Context) {
                 if (m != null && m < LOW_MARGIN) { review[r][c] = "دو رقم این خانه به هم شبیه بودند؛ بازبینی کنید"; low++ }
                 if (note != null) review[r][c] = note
                 if (!date && text.length > 1 && text.startsWith("0")) review[r][c] = "عدد با صفر شروع شده؛ احتمالاً یک نقطه یا لکه هم خوانده شده"
+                // 7.0.7: a punch hole / blot touching the number swallows a digit with it (Mordad «1639» → «639»).
+                if (review[r][c] == null && c != reader.rowColumn && reader.blotted(lr, c)) review[r][c] = BLOT_NOTE
                 if (review[r][c] != null && (m == null || m >= LOW_MARGIN)) low++
                 if (c == reader.rowColumn && cal != null && text != (lr + cal.offset).toString()) {
                     review[r][c] = "شمارهٔ ردیف با ترتیب نمی‌خواند (انتظار ${lr + cal.offset})"
@@ -421,14 +425,24 @@ class ReportVisionPipeline(private val context: Context) {
         diag?.step("digits", linkedMapOf("columns" to digitCols.map { it + 1 }, "ms" to System.currentTimeMillis() - started,
             "lowMargin" to LOW_MARGIN, "cells" to cellsLog))
 
+        // ---- 7.0.7: the sheet's «جمع» row is not a trip; its sums check the columns (see ReportTotals)
+        val numberCols = digitCols.filter { it != reader.rowColumn && it != classic.dateColumn }
+        val digitTexts = dataRows.indices.map { r -> (0 until columns).map { c -> if (c in digitCols && failed[r][c] == null) values[r][c]?.text else null } }
+        val totalsRow = ReportTotals.find(digitTexts, reader.rowColumn, classic.dateColumn, numberCols)
+        if (totalsRow != null) {
+            totalsOut += ReportTotals.columns(digitTexts, totalsRow, numberCols)
+            diag?.log("TOTALS", "ردیف ${totalsRow + 1} ردیف «جمع» برگه است (بدون شماره و تاریخ؛ جمع ستون‌ها) و جزو ردیف‌ها نیست: " +
+                totalsOut.joinToString(" · ") { t -> "ستون ${t.column + 1}=${t.printed}" })
+        }
+
         // ---- text columns: one model call per group of identical cells
-        val plans = textCols.map { c -> c to TextColumnClusters.group(grid.rows.size) { lr -> reader.cell(lr, c) } }
+        val plans = textCols.map { c -> c to TextColumnClusters.group(grid.rows.size) { lr -> if (lr - 1 == totalsRow) GlyphOps.Mask(1, 1) else reader.cell(lr, c) } }
         val total = plans.sumOf { (_, g) -> g.groups.size + g.tiny.size }
         var done = 0
         // 7.0.6: every text cell's own ink signature (kept on the cell: a confirmed table teaches the memory) and the
         // groups whose answer came from the model (remembered after the spelling merge below).
         val glyphs = Array(dataRows.size) { arrayOfNulls<TextColumnClusters.Signature>(columns) }
-        for (c in textCols) for (r in dataRows.indices) glyphs[r][c] = reader.cell(r + 1, c).takeIf { it.count() > 0 }?.let { TextColumnClusters.signature(it) }
+        for (c in textCols) for (r in dataRows.indices) if (r != totalsRow) glyphs[r][c] = reader.cell(r + 1, c).takeIf { it.count() > 0 }?.let { TextColumnClusters.signature(it) }
         val asked = ArrayList<Pair<Int, Int>>() // (column, representative grid row)
         var remembered = 0
         for ((c, plan) in plans) {
@@ -489,7 +503,8 @@ class ReportVisionPipeline(private val context: Context) {
             diag?.meta("textFromMemory", remembered)
             if (textCols.isNotEmpty()) diag?.log("TEXT", "حافظهٔ خواندن: $remembered گروه بدون مدل · ${asked.size} گروه با مدل · ${memory.size} مورد در حافظه (${memory.confirmedCount} تأییدشده)")
         }
-        return dataRows.mapIndexed { r, range ->
+        return dataRows.mapIndexedNotNull { r, range ->
+            if (r == totalsRow) return@mapIndexedNotNull null
             val row = buildRow(r + 1, values[r].toList(), columns, titles, fields, grid, range, "", gridRow = r + 1)
             row.copy(cells = row.cells.mapIndexed { c, plain ->
                 val cell = glyphs[r][c]?.let { plain.copy(glyph = it) } ?: plain
@@ -626,6 +641,8 @@ class ReportVisionPipeline(private val context: Context) {
          * wrong cells and 69 of the 936 correct ones. A weak signal — a review hint only, never a reason to drop a value.
          */
         const val LOW_MARGIN = 0.05
+        /** 7.0.7: review note of a digit cell with a punch hole or blot on it ([DigitReader.blotted]). */
+        const val BLOT_NOTE = "روی این خانه لکه یا جای سوراخ پانچ هست؛ ممکن است رقمی از عدد پاک شده باشد. با برگه مقایسه کنید"
         /** 7.0.4: a column is read as digits when at least this share of its inked cells look like digits ([DigitReader.digitShape]). */
         const val DIGIT_SHAPE_SHARE = 0.8
         val SYSTEM = VisionPrompts.SYSTEM

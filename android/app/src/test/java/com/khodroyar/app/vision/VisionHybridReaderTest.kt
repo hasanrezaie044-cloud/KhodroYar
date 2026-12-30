@@ -272,6 +272,59 @@ class VisionHybridReaderTest {
         assertEquals("${res.groups.map { it.rows }} tiny ${res.tiny}", 2, res.groups.size + res.tiny.size)
     }
 
+    // ------------------------------------------------------------------ 7.0.7: stray stroke, punch holes, repaired dates
+
+    @Test fun aStrayStrokeAtTheFarEndOfAZeroCellDoesNotHideTheZeroDot() {
+        // Aban phone photo row 29: a stroke high up at the far end of a «٠» cell moved the digit band, the real dot
+        // was dropped as a speck and the stroke was read as «5».
+        var row = -1
+        val s = sheet(seed = 3) { g, centre, values ->
+            row = (1..40).first { values[it - 1][8] == "0" }
+            val (cx, cy) = centre(row, 8)
+            Draw.rect(g, cx - 35, cy - 16, 3, 13)
+        }
+        val ct = ClassicTable.analyse(s.page)!!
+        assertEquals("0", ct.reader.read(row, 8).text)
+        assertReadsEveryDigitCell(s, ct)
+    }
+
+    @Test fun aPunchHoleTouchingANumberIsReportedButCleanCellsAreNot() {
+        // Mordad CamScanner page: the shadow of a punch hole took the «1» of «1639» away with it.
+        var row = -1
+        val s = sheet(seed = 5) { g, centre, values ->
+            row = (1..40).first { values[it - 1][10].length == 4 }
+            val (cx, cy) = centre(row, 10)
+            // a wide ring (the shadow of a hole), overlapping the first digit: wider than three digits are tall
+            val ox = cx - 30
+            for (y in cy - 14..cy + 14) for (x in ox - 34..ox + 34) {
+                val d = kotlin.math.hypot((x - ox) / 31.0, (y - cy) / 12.0)
+                if (kotlin.math.abs(d - 1.0) <= 0.12) Draw.rect(g, x, y, 1, 1)
+            }
+        }
+        val ct = ClassicTable.analyse(s.page)!!
+        assertTrue(ct.reader.blotted(row, 10))
+        val clean = (1..40).flatMap { r -> listOf(0, 1, 4, 5, 6, 7, 8, 9, 10).map { c -> r to c } }.filter { it != row to 10 }
+        assertEquals(emptyList<Pair<Int, Int>>(), clean.filter { (r, c) -> ct.reader.blotted(r, c) })
+    }
+
+    @Test fun aFlatPageWhoseFewOddDatesAreRepairedNeedsNoRectification() {
+        // Six dates written with year 1425 (as the Mordad page's «1425/05/11» was read): only 34/40 in order as read,
+        // all 40 after the column repair, row numbers 40/40 → confident (7.0.6 rectified for 4.4 s and found nothing).
+        val odd = listOf(4, 10, 16, 22, 28, 34)
+        val s = sheet(seed = 4) { g, centre, values ->
+            for (r in odd) {
+                val (cx, cy) = centre(r, 1)
+                for (y in cy - 15..cy + 15) for (x in cx - 75..cx + 75) g[x, y] = 255
+                Draw.text(g, values[r - 1][1].replaceFirst("1405", "1425"), cx, cy)
+            }
+        }
+        val ct = ClassicTable.analyse(s.page)!!
+        assertEquals(1, ct.dateColumn)
+        assertTrue("ordered ${ct.datesOrdered}", ct.datesOrdered < 0.9 * ct.datesInked)
+        assertEquals(40, ct.datesRepairedOrdered)
+        assertTrue(ct.confident)
+    }
+
     // ------------------------------------------------------------------ helpers
 
     @Test fun dateValidationAndOrder() {

@@ -36,6 +36,30 @@ object TextVocabulary {
      * answer for the answers that change (others are absent).
      */
     fun merge(answers: Map<String, Int>): Map<String, String> {
+        // 7.0.7: answers that differ only in spacing are one answer (Mordad: «کار تکس نیمه اول» in مبداء and
+        // «کارتکس نیمه اول» in مقصد of the same row). The variant filling more rows wins; on a tie the one with fewer
+        // spaces (a word split by the model is far more common than two words run together).
+        val spaced = LinkedHashMap<String, String>()
+        answers.keys.groupBy { unspaced(it) }.values.filter { it.size > 1 }.forEach { variants ->
+            val best = variants.maxWith(compareBy<String> { answers[it] ?: 0 }.thenByDescending { normalise(it).count { ch -> ch == ' ' || ch == '\u200C' } }.thenBy { it })
+            variants.filter { it != best }.forEach { spaced[it] = normalise(best) }
+        }
+        val merged = HashMap<String, Int>()
+        answers.forEach { (a, rows) -> val to = spaced[a] ?: a; merged[to] = (merged[to] ?: 0) + rows }
+        val words = mergeWords(merged)
+        val out = LinkedHashMap<String, String>()
+        for (a in answers.keys) {
+            val step = spaced[a] ?: a
+            val fixed = words[step] ?: step
+            if (fixed != a) out[a] = fixed
+        }
+        return out
+    }
+
+    /** Spacing and zero-width non-joiners removed (after [normalise]). */
+    internal fun unspaced(s: String): String = normalise(s).replace(" ", "").replace("\u200C", "")
+
+    private fun mergeWords(answers: Map<String, Int>): Map<String, String> {
         val weight = HashMap<String, Int>()
         answers.forEach { (a, rows) -> normalise(a).split(' ').filter { it.isNotEmpty() }.forEach { w -> weight[w] = (weight[w] ?: 0) + rows } }
         // Heaviest words first; a word that is itself replaced never becomes a target (no chains).

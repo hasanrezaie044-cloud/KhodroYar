@@ -71,15 +71,20 @@ class DigitReader private constructor(
     /** Drops specks, stamps and lines that are not digits or zero dots; keeps the glyphs of one number together. */
     internal fun clean(gs: List<Glyph>): List<Glyph> {
         val h = digitHeight
-        val big = gs.filter { it.h >= 0.6 * h }
-        val top = if (big.isEmpty()) null else GlyphOps.median(big.map { it.y0.toDouble() })
-        val bot = if (big.isEmpty()) null else GlyphOps.median(big.map { it.y1.toDouble() })
+        val big = gs.filter { it.h >= 0.6 * h && it.h <= 1.6 * h && it.w <= 3 * h }
         return gs.filter { o ->
             if (o.h > 1.6 * h || o.w > 3 * h) return@filter false
             if (o.h < 0.6 * h) {
                 if (o.area < SPECK_OF_DOT * dotArea || o.h < 2 || o.w < 2) return@filter false
                 if (o.area > 3 * dotArea && o.h < 0.3 * h) return@filter false
-                if (top != null && bot != null && !(o.cy >= top + 0.2 * (bot - top) && o.cy <= bot + 2)) return@filter false
+                // 7.0.7: a small glyph must sit inside the band of the digits NEXT to it (within one run gap). 7.0.6
+                // used every digit of the cell: a stray stroke at the far end of the cell (the phone photo's Aban
+                // row 29) moved the band and dropped the real zero dot, so the stroke was read as «5».
+                val near = big.filter { b -> maxOf(b.x0, o.x0) - minOf(b.x1, o.x1) <= RUN_GAP * h }
+                if (near.isNotEmpty()) {
+                    val top = GlyphOps.median(near.map { it.y0.toDouble() }); val bot = GlyphOps.median(near.map { it.y1.toDouble() })
+                    if (!(o.cy >= top + 0.2 * (bot - top) && o.cy <= bot + 2)) return@filter false
+                }
             }
             true
         }
@@ -144,6 +149,16 @@ class DigitReader private constructor(
         if (rs.size <= 1) return gs
         val a = anchor(c) ?: return rs.maxBy { run -> run.sumOf { it.area } }
         return rs.minBy { run -> kotlin.math.abs((m.w - run.maxOf { it.x1 }) - a) }
+    }
+
+    /**
+     * 7.0.7: the cell holds a mark too large to be a digit (a punch hole, a stamp, a blot) — [clean] drops it, and a
+     * digit touching it is dropped with it. Measured: the punch holes of the Mordad CamScanner page took the «1» of
+     * «1639» and the «4» of «4146»; the Shahrivar scan's blots sit on cells whose number is illegible.
+     */
+    fun blotted(r: Int, c: Int): Boolean {
+        val h = digitHeight
+        return GlyphOps.merge(join(GlyphOps.glyphs(cell(r, c)))).any { it.h > 1.6 * h || it.w > 3 * h }
     }
 
     /**

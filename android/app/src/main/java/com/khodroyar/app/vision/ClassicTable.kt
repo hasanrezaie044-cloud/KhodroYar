@@ -24,6 +24,8 @@ class ClassicTable private constructor(
     val datesValid: Int,
     /** Longest run (not necessarily adjacent) of valid dates that never goes back in time. */
     val datesOrdered: Int,
+    /** 7.0.7: valid dates in order after [DigitRepair.dates] (the repairs the reading itself applies later). */
+    val datesRepairedOrdered: Int,
     val elapsedMs: Long,
 ) {
     val ready: Boolean get() = reader.ready
@@ -40,7 +42,14 @@ class ClassicTable private constructor(
     val confident: Boolean get() {
         val cal = reader.calibration ?: return false
         if (!ready || cal.rowsMatched < 0.9 * cal.rowsTotal) return false
-        return dateColumn != null && datesInked > 0 && datesOrdered >= 0.9 * datesInked
+        if (dateColumn == null || datesInked == 0) return false
+        if (datesOrdered >= 0.9 * datesInked) return true
+        // 7.0.7: a flat scan whose row numbers calibrate almost perfectly and whose few odd dates are mended by the
+        // column repair is good enough too. Measured: the Mordad CamScanner page (row numbers 33/34, dates in order
+        // 28/33 as read, 33/33 repaired) spent 4.4 s on a rectification that found no table at all; the phone photo
+        // that really needed rectifying calibrated only 36/40 row numbers.
+        return cal.rowsMatched >= REPAIRED_ROWS_SHARE * cal.rowsTotal && datesOrdered >= REPAIRED_MIN_READ_SHARE * datesInked &&
+            datesRepairedOrdered >= 0.9 * datesInked
     }
 
     fun summary(): Map<String, Any?> = linkedMapOf(
@@ -52,11 +61,16 @@ class ClassicTable private constructor(
         "templatesPerDigit" to reader.calibration?.templates?.entries?.joinToString(",") { "${it.key}:${it.value}" },
         "templateAgreement" to reader.calibration?.agreement,
         "digitsMissing" to reader.calibration?.digitsMissing?.joinToString(""),
-        "dateColumn" to dateColumn, "datesInked" to datesInked, "datesValid" to datesValid, "datesOrdered" to datesOrdered,
+        "dateColumn" to dateColumn, "datesInked" to datesInked, "datesValid" to datesValid, "datesOrdered" to datesOrdered, "datesRepairedOrdered" to datesRepairedOrdered,
         "ready" to ready, "confident" to confident, "score" to score, "ms" to elapsedMs,
     )
 
     companion object {
+        /** 7.0.7: share of matched row numbers needed before repaired dates may make a page [confident]. */
+        const val REPAIRED_ROWS_SHARE = 0.95
+        /** …and the share of dates that must already be in order as read. */
+        const val REPAIRED_MIN_READ_SHARE = 0.75
+
         /** Lattice → reader → date column → score. Null when no lattice is found. */
         fun analyse(page: Gray, preferredRowColumn: Int? = null): ClassicTable? {
             val started = System.currentTimeMillis()
@@ -65,19 +79,22 @@ class ClassicTable private constructor(
             val ink = BooleanArray(page.w * page.h) { (page.data[it].toInt() and 0xFF) <= lattice.threshold }
             val reader = DigitReader.findRowColumn(ink, page.w, page.h, lattice, preferredRowColumn) ?: return null
             var dateColumn: Int? = null
-            var inked = 0; var valid = 0; var ordered = 0
+            var inked = 0; var valid = 0; var ordered = 0; var repairedOrdered = 0
             if (reader.ready) {
                 dateColumn = findDateColumn(reader, lattice)
                 if (dateColumn != null) {
                     reader.learnSlashes(dateColumn)
-                    val inkedRows = (1 until lattice.rows.size).filter { r -> reader.cell(r, dateColumn).count() > 0 }
-                    val dates = inkedRows.mapNotNull { r -> validDate(reader.read(r, dateColumn, date = true).text) }
-                    inked = inkedRows.size
+                    val texts = (1 until lattice.rows.size).map { r ->
+                        if (reader.cell(r, dateColumn).count() > 0) reader.read(r, dateColumn, date = true).text else null
+                    }
+                    val dates = texts.mapNotNull { t -> t?.let { validDate(it) } }
+                    inked = texts.count { it != null }
                     valid = dates.size
                     ordered = longestNonDecreasing(dates)
+                    repairedOrdered = longestNonDecreasing(DigitRepair.dates(texts).mapNotNull { f -> f?.text?.let { validDate(it) } })
                 }
             }
-            return ClassicTable(page, lattice, ink, reader, dateColumn, inked, valid, ordered, System.currentTimeMillis() - started)
+            return ClassicTable(page, lattice, ink, reader, dateColumn, inked, valid, ordered, repairedOrdered, System.currentTimeMillis() - started)
         }
 
         /** The column where most cells hold exactly 10 glyphs (yyyy/mm/dd), if that is ≥ 30 % of the rows. */

@@ -350,11 +350,39 @@ private fun SummaryCard(read: ReportRead, notes: List<String>, stats: String) {
             if (read.headers.any { it.isNotBlank() }) Text("ستون‌ها (راست به چپ): " + read.headers.joinToString(" · ") { it.ifBlank { "—" } },
                 style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("vision-headers"))
             if (read.templateNote.isNotEmpty()) Text("قالب: ${read.templateNote}", style = MaterialTheme.typography.bodySmall)
+            // 7.0.7: the sheet's «جمع» row is kept out of the trips; its sums check the columns (live while editing).
+            if (read.totals.isNotEmpty()) TotalsLines(read.totalChecks)
             notes.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
             if (stats.isNotEmpty()) Text(stats, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text("روی هر خانه بزنید تا اصلاح شود. خانه‌های زرد نیاز به بررسی دارند؛ خانهٔ خالی خالی می‌ماند و هرگز صفر نمی‌شود.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+    }
+}
+
+/**
+ * 7.0.7: «ردیف جمع برگه» — each printed sum against the sum of the rows. Columns whose printed sum and row sum are
+ * both 0 (the hotel/food/toll columns of most months) are not listed unless they disagree.
+ */
+@Composable
+private fun TotalsLines(checks: List<ReportTotals.Check>) {
+    val shown = checks.filter { !it.matches || (ReportTotals.number(it.printed)?.signum() ?: 1) != 0 }
+    val bad = checks.count { !it.matches }
+    Column(Modifier.testTag("vision-totals"), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text("ردیف «جمع» برگه جزو ردیف‌ها حساب نشد؛ با جمع ردیف‌ها مقایسه شد:", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+        shown.forEach { t ->
+            val name = t.header.ifBlank { "ستون ${t.column + 1}" }
+            val ok = t.matches
+            Text(
+                if (ok) "✓ $name: ${t.printed} (برابر جمع ردیف‌ها)"
+                else "✗ $name: برگه ${t.printed} · جمع ردیف‌ها ${t.sum ?: "؟ (خانهٔ نامعتبر در ستون)"} — یکی از خانه‌های این ستون را بررسی کنید",
+                style = MaterialTheme.typography.bodySmall,
+                color = if (ok) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag("vision-total-${t.column}"),
+            )
+        }
+        if (bad == 0 && shown.size < checks.size) Text("ستون‌های دیگر جمع: ۰ (برابر)", style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

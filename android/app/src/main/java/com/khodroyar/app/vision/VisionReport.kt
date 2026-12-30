@@ -132,7 +132,12 @@ data class ReportRead(
     val modelVersion: String = VisionModelManifest.MODEL_VERSION,
     val runtimeVersion: String = VisionModelManifest.RUNTIME_VERSION,
     val elapsedMs: Long = 0,
+    /** 7.0.7: the printed sums of the sheet's «جمع» row (kept out of [rows]); empty when the page has none. */
+    val totals: List<ReportTotals.Column> = emptyList(),
 ) {
+    /** 7.0.7: each printed sum against the sum of the rows as they are now (updates while cells are corrected). */
+    val totalChecks: List<ReportTotals.Check> get() = ReportTotals.check(totals, rows, headers)
+
     val uncertainCount: Int get() = rows.sumOf { r -> r.cells.count { it.needsReview } + if (r.issue.isNotEmpty()) 1 else 0 }
 
     fun toJson(): org.json.JSONObject {
@@ -141,6 +146,9 @@ data class ReportRead(
         o.put("headers", org.json.JSONArray(headers))
         o.put("fields", org.json.JSONArray(fields.map { it.name }))
         if (templateNote.isNotEmpty()) o.put("template", templateNote)
+        if (totals.isNotEmpty()) o.put("totals", org.json.JSONArray(totalChecks.map { t ->
+            org.json.JSONObject().put("column", t.column).put("header", t.header).put("printed", t.printed).put("sum", t.sum ?: "").put("matches", t.matches)
+        }))
         val rows = org.json.JSONArray()
         this.rows.forEach { r ->
             val cells = org.json.JSONArray()
