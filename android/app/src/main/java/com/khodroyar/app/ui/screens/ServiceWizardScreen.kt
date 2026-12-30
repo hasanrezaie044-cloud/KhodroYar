@@ -342,9 +342,13 @@ private fun ServiceWizardBody(
     var presetDialog by remember { mutableStateOf(false) }
     var dateDialog by remember { mutableStateOf(false) }
 
+    // 7.0.0: a new step starts at its title. The steps share one scroll state, so a long step 1 scrolled to its
+    // bottom used to open step 2 with the header («مسیر و کارکرد») off screen (also the OrbitUiSmokeTest:517 flake).
+    val formScroll = rememberScrollState()
+    LaunchedEffect(step) { formScroll.scrollTo(0) }
     Column(Modifier.fillMaxSize()) {
         Column(
-            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).testTag("service-form-list")
+            Modifier.weight(1f).fillMaxWidth().verticalScroll(formScroll).testTag("service-form-list")
                 .clearFocusOnTap().padding(horizontal = AppDimens.screenPadding).padding(top = 8.dp, bottom = AppDimens.gutter),
         ) {
             /* ------------------------------------------------------------ header */
