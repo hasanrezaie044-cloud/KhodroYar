@@ -43,7 +43,7 @@ class VisionReportViewModel(app: Application) : AndroidViewModel(app) {
     @Volatile private var session: VisionSession? = null
     val busy: Boolean get() = job?.isActive == true
 
-    fun setImage(uri: Uri?) {
+    fun chooseImage(uri: Uri?) {
         if (busy) return
         image = uri; result = null; comparison = null; confirmed = false; message = ""; notes = emptyList()
     }

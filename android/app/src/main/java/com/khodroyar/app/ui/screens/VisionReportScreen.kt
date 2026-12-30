@@ -50,10 +50,10 @@ fun VisionReportScreen(vm: VisionReportViewModel = viewModel()) {
     LaunchedEffect(Unit) { VisionModelManager.refresh(context) }
     DisposableEffect(Unit) { onDispose { vm.release() } }
 
-    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let { vm.setImage(it) } }
+    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let { vm.chooseImage(it) } }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         val target = cameraTarget
-        if (ok && target != null) vm.setImage(target)
+        if (ok && target != null) vm.chooseImage(target)
         cameraTarget = null
     }
     fun openCamera() {
@@ -70,7 +70,7 @@ fun VisionReportScreen(vm: VisionReportViewModel = viewModel()) {
         item {
             ImageCard(vm.image, busy = vm.busy,
                 onGallery = { runCatching { gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) } },
-                onCamera = ::openCamera, onRemove = { vm.setImage(null) })
+                onCamera = ::openCamera, onRemove = { vm.chooseImage(null) })
         }
         item {
             val ready = modelState is VisionModelManager.State.Ready
