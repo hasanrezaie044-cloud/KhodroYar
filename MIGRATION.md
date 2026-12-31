@@ -148,7 +148,10 @@ android.permission.POST_NOTIFICATIONS
 android.permission.USE_BIOMETRIC
 ```
 
-`SYSTEM_ALERT_WINDOW`, all location, contacts, SMS, phone, camera, microphone,
+(7.0.8 adds `android.permission.CAMERA` for the offline report scanner — a runtime
+permission asked on first use; `INTERNET`/`ACCESS_NETWORK_STATE` returned in 5.1.x.)
+
+`SYSTEM_ALERT_WINDOW`, all location, contacts, SMS, phone, camera (until 7.0.8), microphone,
 external storage, `QUERY_ALL_PACKAGES`, ad-ID **and `INTERNET`** are each pinned with
 `tools:node="remove"`, so a transitive dependency cannot merge them back in.
 

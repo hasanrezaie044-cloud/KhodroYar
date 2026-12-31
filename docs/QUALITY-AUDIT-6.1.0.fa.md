@@ -76,7 +76,7 @@
 |---|---|---|---|---|
 | کم | `android/app/src/main/res/values/themes.xml:5` | `NewApi` | `android:windowLayoutInDisplayCutoutMode` از API ۲۷ به بعد وجود دارد، ولی minSdk برنامه ۲۴ است. روی Android 7 تا 8.0 این ویژگی نادیده گرفته می‌شود و برنامه کرش نمی‌کند. فقط محتوا زیر بریدگی (ناچ) صفحه کشیده نمی‌شود. | این آیتم را به `res/values-v27/themes.xml` (یک پوستهٔ هم‌نام) منتقل کنید. |
 | کم | `.../notifications/AutoServiceWorker.kt:44` | `RestrictedApi` | `is ListenableWorker.Result.Success` از کلاسی استفاده می‌کند که WorkManager آن را «داخلی» علامت زده است. الان درست کار می‌کند، ولی نسخه‌های بعدی WorkManager ممکن است آن را تغییر دهند. | یک متغیر `succeeded` را در همان شاخه‌ای که `Result.success()` برمی‌گرداند مقدار دهید و به‌جای بررسی نوع، همان را بررسی کنید. |
-| مثبت کاذب | `android/app/src/main/AndroidManifest.xml:27, 28, 29, 31, 32` | `PermissionImpliesUnsupportedChromeOsHardware` | این خطوط مجوز نمی‌خواهند. با `tools:node="remove"` مجوزهای پیامک، تماس و دوربین را که کتابخانه‌ها اضافه می‌کنند **حذف** می‌کنند. | لازم نیست؛ این خطوط حفاظت حریم خصوصی‌اند. |
+| مثبت کاذب | `android/app/src/main/AndroidManifest.xml:27, 28, 29, 31, 32` | `PermissionImpliesUnsupportedChromeOsHardware` | این خطوط مجوز نمی‌خواهند. با `tools:node="remove"` مجوزهای پیامک، تماس و دوربین را که کتابخانه‌ها اضافه می‌کنند **حذف** می‌کنند (از ۷٫۰٫۸ مجوز دوربین برای اسکنر گزارش‌خوان عمداً اعلام می‌شود). | لازم نیست؛ این خطوط حفاظت حریم خصوصی‌اند. |
 | مثبت کاذب | `AndroidManifest.xml:38` | `QueryAllPackagesPermission` | این خط هم `QUERY_ALL_PACKAGES` را حذف می‌کند (`tools:node="remove"`). | لازم نیست. |
 
 ### هشدارهای مهم‌تر

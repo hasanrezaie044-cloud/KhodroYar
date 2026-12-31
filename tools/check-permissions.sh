@@ -15,6 +15,8 @@ ALLOWED=(
   "android.permission.USE_BIOMETRIC"
   "android.permission.INTERNET"
   "android.permission.ACCESS_NETWORK_STATE"
+  # 7.0.8: the offline report scanner's live camera (runtime permission, asked on first use only).
+  "android.permission.CAMERA"
 )
 
 # Explicitly banned; presence of any of these is a hard failure.
@@ -31,7 +33,6 @@ BANNED=(
   "android.permission.RECEIVE_SMS"
   "android.permission.READ_PHONE_STATE"
   "android.permission.CALL_PHONE"
-  "android.permission.CAMERA"
   "android.permission.RECORD_AUDIO"
   "android.permission.READ_EXTERNAL_STORAGE"
   "android.permission.WRITE_EXTERNAL_STORAGE"

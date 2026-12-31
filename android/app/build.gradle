@@ -26,8 +26,8 @@ android {
         applicationId 'com.khodroyar.app'
         minSdk 24
         targetSdk 36
-        versionCode 707
-        versionName '7.0.7'
+        versionCode 708
+        versionName '7.0.8'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         vectorDrawables.useSupportLibrary = true
         // Real runtime only for arm64-v8a release builds; every other ABI ships a ~10 KB stub so the APK
@@ -131,6 +131,14 @@ dependencies {
 
     // Android image/PDF preparation only; no native OCR engine or model assets.
     implementation 'androidx.exifinterface:exifinterface:1.4.1'
+
+    // 7.0.8 report scanner: live camera preview, frame analysis and capture (Apache-2.0, on-device only;
+    // no Google Play services or ML Kit). camera-view brings camera-video/media3 transitively; R8 strips them.
+    def cameraxVersion = '1.7.0'
+    implementation "androidx.camera:camera-core:${cameraxVersion}"
+    implementation "androidx.camera:camera-camera2:${cameraxVersion}"
+    implementation "androidx.camera:camera-lifecycle:${cameraxVersion}"
+    implementation "androidx.camera:camera-view:${cameraxVersion}"
 
     implementation 'androidx.core:core-ktx:1.17.0'
     implementation 'androidx.activity:activity-compose:1.11.0'

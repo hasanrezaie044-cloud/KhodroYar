@@ -32,15 +32,13 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.khodroyar.app.core.rates.ServiceType
 import com.khodroyar.app.core.text.PersianInput
+import com.khodroyar.app.ui.components.rememberCameraGate
 import com.khodroyar.app.vision.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.util.UUID
 
 /**
  * Big round PART B — «گزارش‌خوان هوشمند آفلاین». A separate tool: it never touches the assistants. The model
@@ -52,23 +50,22 @@ fun VisionReportScreen(vm: VisionReportViewModel = viewModel()) {
     val context = LocalContext.current
     val modelState by VisionModelManager.state.collectAsState()
     var notice by remember { mutableStateOf("") }
-    var cameraTarget by remember { mutableStateOf<Uri?>(null) }
+    // 7.0.8: both the camera and a gallery picture open the in-app report scanner (CameraX, fully offline).
+    var scanStart by remember { mutableStateOf<ScanStart?>(null) }
 
     LaunchedEffect(Unit) { VisionModelManager.refresh(context); vm.refreshMemoryCount() }
     DisposableEffect(Unit) { onDispose { vm.release() } }
 
-    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let { vm.chooseImage(it) } }
-    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        val target = cameraTarget
-        if (ok && target != null) vm.chooseImage(target)
-        cameraTarget = null
-    }
-    fun openCamera() {
-        val dir = File(context.cacheDir, "exports").apply { mkdirs() }
-        dir.listFiles()?.filter { it.name.startsWith("vision-camera-") }?.forEach { it.delete() }
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", File(dir, "vision-camera-${UUID.randomUUID()}.jpg"))
-        cameraTarget = uri
-        runCatching { camera.launch(uri) }.onFailure { notice = "دوربین باز نشد." }
+    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let { scanStart = ScanStart.Picture(it) } }
+    val cameraGate = rememberCameraGate { notice = "بدون اجازهٔ دوربین، اسکنر باز نمی‌شود؛ عکس را می‌توانید از «گالری» انتخاب کنید." }
+    fun openCamera() = cameraGate { scanStart = ScanStart.Camera }
+    scanStart?.let { start ->
+        ReportScannerFlow(start, onRead = { uri ->
+            scanStart = null
+            vm.chooseImage(uri)
+            if (modelState is VisionModelManager.State.Ready) vm.read()
+            else notice = "صفحه آماده است؛ برای خواندن، ابتدا مدل را دانلود کنید."
+        }, onDismiss = { scanStart = null })
     }
 
     LazyColumn(Modifier.fillMaxSize().testTag("vision-report-screen"), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {

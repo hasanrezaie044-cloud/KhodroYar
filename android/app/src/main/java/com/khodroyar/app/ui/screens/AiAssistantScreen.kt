@@ -81,6 +81,8 @@ fun AiAssistantScreen(vm: AiAssistantViewModel = viewModel(), onNavigate: (Agent
         }
         cameraCapture = null
     }
+    // 7.0.8: CAMERA is declared now (report scanner), so the system camera needs the permission first.
+    val cameraGate = com.khodroyar.app.ui.components.rememberCameraGate { toast.show("بدون اجازهٔ دوربین عکس گرفته نمی‌شود") }
     val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { text ->
             vm.editDraft(listOf(vm.draftText, text).filter { it.isNotBlank() }.joinToString(" "))
@@ -171,8 +173,10 @@ fun AiAssistantScreen(vm: AiAssistantViewModel = viewModel(), onNavigate: (Agent
     if (showAttachments) ChatAttachmentSheet(
         onCamera = {
             showAttachments = false
-            try { val uri = vm.imageStore.cameraUri(); cameraCapture = uri.toString(); camera.launch(uri) }
-            catch (_: Exception) { cameraCapture?.let { vm.imageStore.discardCamera(Uri.parse(it)) }; cameraCapture = null; toast.show("دوربین در دسترس نیست") }
+            cameraGate {
+                try { val uri = vm.imageStore.cameraUri(); cameraCapture = uri.toString(); camera.launch(uri) }
+                catch (_: Exception) { cameraCapture?.let { vm.imageStore.discardCamera(Uri.parse(it)) }; cameraCapture = null; toast.show("دوربین در دسترس نیست") }
+            }
         }, onGallery = {
             showAttachments = false
             try { gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }

@@ -70,6 +70,8 @@ fun WorkReportScreen(vm: WorkReportViewModel = viewModel()) {
             if (saved && file.length() > 0) vm.importDocuments(listOf(ReportCapture.uri(context, file))) { file.delete() } else file.delete()
         }
     }
+    // 7.0.8: CAMERA is declared now (report scanner), so even the system camera needs the permission first.
+    val cameraGate = com.khodroyar.app.ui.components.rememberCameraGate { vm.showError("بدون اجازهٔ دوربین عکس گرفته نمی‌شود؛ از «عکس / PDF» استفاده کنید.") }
     fun changePages(action: () -> Unit) {
         if (vm.rows.isEmpty() && vm.companyCounts.isEmpty()) action() else pageAction = action
     }
@@ -86,10 +88,10 @@ fun WorkReportScreen(vm: WorkReportViewModel = viewModel()) {
             }
             if (vm.scannerEnabled) {
                 Spacer(Modifier.width(8.dp))
-                FilledTonalButton(onClick = { changePages {
+                FilledTonalButton(onClick = { changePages { cameraGate {
                     try { val file = ReportCapture.newFile(context); captureFile = file.path; camera.launch(ReportCapture.uri(context, file)) }
                     catch (_: Exception) { captureFile?.let { java.io.File(it).delete() }; captureFile = null; vm.showError("برنامهٔ دوربین در دسترس نیست؛ از «عکس / PDF» استفاده کنید.") }
-                } }, enabled = !vm.busy, modifier = Modifier.testTag("report-camera")) {
+                } } }, enabled = !vm.busy, modifier = Modifier.testTag("report-camera")) {
                     Icon(Icons.Outlined.PhotoCamera, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("دوربین")
                 }
             }

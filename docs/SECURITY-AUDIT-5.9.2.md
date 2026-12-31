@@ -9,7 +9,7 @@ Everything below was verified by reading the current source, not earlier reports
 ### Manifest / platform
 | Item | State |
 |---|---|
-| Permissions | `POST_NOTIFICATIONS`, `USE_BIOMETRIC`, `INTERNET`, `ACCESS_NETWORK_STATE`; location/camera/storage/contacts/SMS/AD_ID explicitly `tools:node="remove"` |
+| Permissions | `POST_NOTIFICATIONS`, `USE_BIOMETRIC`, `INTERNET`, `ACCESS_NETWORK_STATE`; location/camera/storage/contacts/SMS/AD_ID explicitly `tools:node="remove"` (7.0.8: `CAMERA` is now declared for the offline report scanner, runtime-asked on first use) |
 | Exported | only `MainActivity` (launcher + static shortcuts). Receiver, FileProvider, androidx-startup are `exported=false` |
 | Backup | `allowBackup=false`, `fullBackupContent=false`, `dataExtractionRules` present |
 | Cleartext | blocked only by the targetSdk default; **no `networkSecurityConfig`** |
