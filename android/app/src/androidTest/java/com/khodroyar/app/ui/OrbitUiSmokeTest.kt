@@ -68,6 +68,7 @@ class OrbitUiSmokeTest {
         check(Build.HARDWARE.contains("ranchu") || Build.HARDWARE.contains("goldfish")) {
             "A disposable emulator is required: these UI fixtures replace the test app's data."
         }
+        com.khodroyar.app.workreport.CompanyReportVisibility.set(context, false) // 7.2.0 default: hidden
         // UTP can apply device settings after the runner script has configured the
         // emulator. Set/verify this INSIDE instrumentation too; do not fake IME
         // insets or bypass the real keyboard assertions below.
@@ -672,7 +673,13 @@ class OrbitUiSmokeTest {
         assertEquals(count, runBlocking { AppDatabase.get(context).services().allOnce().size })
         awaitIme(false, "service-cancel")
         compose.onNodeWithTag("nav-REPORTS").performClick()
-        compose.onNodeWithTag("report-list").performScrollToNode(hasTestTag("open-work-report"))
+        // 7.2.0: the company comparison is hidden by default and only the five-tap toggle (here: its store) shows it.
+        compose.onNodeWithTag("report-list").assertIsDisplayed()
+        compose.onAllNodesWithTag("open-work-report").assertCountEquals(0)
+        compose.runOnIdle { com.khodroyar.app.workreport.CompanyReportVisibility.set(context, true) }
+        compose.waitUntil(10_000) {
+            runCatching { compose.onNodeWithTag("report-list").performScrollToNode(hasTestTag("open-work-report")); true }.getOrDefault(false)
+        }
         compose.onNode(hasText("مقایسهٔ کارکرد شرکت") and hasAnyAncestor(hasTestTag("open-work-report"))).performClick()
         compose.onNodeWithTag("work-report-screen").assertIsDisplayed()
         compose.onNodeWithTag("report-import").assertIsDisplayed()
@@ -681,7 +688,9 @@ class OrbitUiSmokeTest {
         compose.onNodeWithContentDescription("بازگشت").performClick()
         compose.onNodeWithTag("report-list").assertIsDisplayed()
         compose.onNodeWithTag("nav-REPORTS").assertIsSelected()
-        // The company report is a child of Reports, never a tool.
+        // Turned off again, it disappears from Tools and Reports completely.
+        compose.runOnIdle { com.khodroyar.app.workreport.CompanyReportVisibility.set(context, false) }
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("open-work-report").fetchSemanticsNodes().isEmpty() }
         compose.onNodeWithTag("nav-TOOLS").performClick()
         compose.onNode(hasText("مقایسهٔ کارکرد شرکت") and hasAnyAncestor(hasTestTag("tools-hub"))).assertDoesNotExist()
         compose.onNode(hasText("دستیار ترافیک") and hasAnyAncestor(hasTestTag("tools-hub"))).performScrollTo().performClick()
