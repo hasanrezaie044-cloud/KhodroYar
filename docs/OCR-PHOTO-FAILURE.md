@@ -1,3 +1,5 @@
+> **Historical (6.8.1).** FastOCR was removed in 7.2.0; reports are read only by the offline smart reader.
+
 # Camera photo vs scan: FastOCR `no_text_detected` (6.8.1 analysis)
 
 Inputs: the same company report page, supplied twice by the owner. They are kept privately and

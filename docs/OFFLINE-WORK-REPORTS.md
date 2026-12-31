@@ -1,6 +1,6 @@
 > **Historical document (through 5.5.5).** The offline engine and old custom-endpoint
-> assist were removed in 5.5.6. Current behaviour: [FastOCR/report guide](FASTOCR-ASSIST.md)
-> and [Bazaar updates](BAZAAR-UPDATES.md). The historical tests/claims below do not
+> assist were removed in 5.5.6. Current behaviour (7.2.0): [offline AI guide](AI-MODEL-MANAGEMENT.fa.md)
+> and [Bazaar updates](BAZAAR-UPDATES.md); FastOCR was removed in 7.2.0. The historical tests/claims below do not
 > describe the current release.
 
 # گزارش کارکرد آفلاین و دستیار بازه‌ای — بر پایهٔ ۵.۴.۰

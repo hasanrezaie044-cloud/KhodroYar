@@ -1,6 +1,6 @@
 # مدیریت خودرو — Native Android
 
-## Current source: 6.8.0 (versionCode 680), targetSdk/compileSdk 36, minSdk 24, Room 10
+## Current source: 7.2.0 (versionCode 720), targetSdk/compileSdk 36, minSdk 24, Room 11
 
 Same `com.khodroyar.app` package and original signing identity; JDK 25, AGP 9.2, Kotlin 2.3.
 Only a signed Release APK is produced (no Debug APK, no AAB) and CI enforces an APK size budget.
@@ -38,6 +38,21 @@ Only a signed Release APK is produced (no Debug APK, no AAB) and CI enforces an 
 - **6.2.0–6.4.1**: round 7–10 redesign, personnel links (Room 9), route management and Neshan
   traffic key fixes.
 
+- **7.2.0 — offline AI only**: OpenRouter, Groq and FastOCR are removed completely (clients,
+  HTTP/SSE, settings, key storage, model catalog worker, tests and guides); stored keys and old
+  company-report drafts are purged once on upgrade. The assistant has two on-device modes:
+  «هوش آفلاین Qwen» (llama.cpp running the **same** Qwen3-VL-2B Q4_K_M file the smart offline reader
+  downloads — no second download) and the unchanged rule-based internal assistant. Qwen uses the
+  existing `PersianToolAgent`/`AgentToolRegistry` (validated tool arguments, approval before every
+  write/edit/delete, memory, multi-step tasks), a Persian domain router (≤ 6 tools per turn) and a
+  GBNF grammar built from the tool schemas. `LocalModelHost` is the single shared model manager:
+  the reader always has priority, the assistant model is freed after 120 s idle or under memory
+  pressure, and two copies are never loaded. New read-only tools: maintenance prediction and
+  anomaly detection. The smart offline reader (UI, OCR, image processing, tables, models, native
+  code) is unchanged and stays in Tools. «مقایسهٔ کارکرد شرکت» is hidden, not deleted: five quick
+  taps on the faint version line at the bottom of Tools toggle it (stored on this device only);
+  its page text is entered offline. Privacy policy v9. Guide: [offline AI](docs/AI-MODEL-MANAGEMENT.fa.md).
+
 See [CHANGELOG.md](CHANGELOG.md) for the full Persian release notes.
 
 ### Earlier: 5.9.2 (versionCode 85), Room 8
@@ -74,8 +89,7 @@ Same `com.khodroyar.app`, Room 6, financial formulas and original signing identi
   exactly three AI systems — the lightweight offline assistant, OpenRouter and Groq;
   GapGPT/custom backend, Gemini, Claude, Fireworks, GPT and Cloudflare were removed in
   5.8.0 and stored retired modes fall back to the offline assistant. No provider changes
-  automatically. See the [current AI guide](docs/AI-MODEL-MANAGEMENT.fa.md)
-  and [official-source provider matrix](docs/AI-PROVIDERS.fa.md). Mock compatibility is
+  automatically. (Removed in 7.2.0; see the [offline AI guide](docs/AI-MODEL-MANAGEMENT.fa.md).) Mock compatibility is
   not live account, Persian quality, billing-plan or Iran-access verification.
 - **Existing native-tool agent**: all previous typed app tools, approvals, snapshots,
   transactions, readback and quick-mileage journal remain integrated. A model can only
@@ -83,8 +97,7 @@ Same `com.khodroyar.app`, Room 6, financial formulas and original signing identi
   bulk services, genuine stored rates/Jalali calendars, financial comparisons, read-only
   company-report analysis, insurance/maintenance and offline/manual work are unchanged.
   No backend is required. Metadata caches are at most 60 seconds; six-hour OpenRouter
-  background work is metadata-only, never an inference/evaluation. See the [historical
-  tool/security architecture](docs/OPENROUTER-AGENT.fa.md).
+  background work is metadata-only, never an inference/evaluation. (Online providers removed in 7.2.0.)
 - **Count-first company reports**: Reports → Company service counts shows a compact
   date/company/app/difference table. Difference is **app − company**: company 2 and
   app 3 on `1405/07/05` gives **+1**, even when all km/hours cells are blank. No
@@ -118,7 +131,7 @@ Same `com.khodroyar.app`, Room 6, financial formulas and original signing identi
   chat. New chat/history/clear/automation/sections and integrated AI/model settings live
   behind the gear. Back and all other app navigation remain available.
 
-Guides: [FastOCR/daily counts (Persian)](docs/FASTOCR-ASSIST.md),
+Guides: [offline AI (7.2.0)](docs/AI-MODEL-MANAGEMENT.fa.md),
 [route sources and limitations](docs/TRAFFIC-ROUTES.md),
 [Bazaar-ready privacy policy](docs/PRIVACY-POLICY.fa.md),
 [Bazaar publishing/update contract](docs/BAZAAR-UPDATES.md), [changes](CHANGELOG.md),
@@ -193,7 +206,7 @@ The current assistant has two **explicit** choices:
 
 The retired GapGPT/backend protocol classes and the `backend/` proxy were removed in 5.8.0;
 historical chats are kept and reopen with the offline assistant.
-Read [current agent setup and limits](docs/OPENROUTER-AGENT.fa.md) and
+Read [offline AI (7.2.0)](docs/AI-MODEL-MANAGEMENT.fa.md) and
 [API-free local commands](docs/LOCAL-AGENT.md). Room is at schema version 8 (migration 6→7 adds record attachments and loan installments; 7→8 adds the per-service delivery status).
 Each create/edit/delete requires a fresh exact preview and approval; a recurring rule receives
 scoped permission once, then runs until paused/deleted/expired.

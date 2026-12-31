@@ -28,7 +28,7 @@ interface QwenSession {
     fun cancel()
 }
 
-fun interface QwenRuntime {
+interface QwenRuntime {
     /** Throws [LocalModelHost.Unavailable] with a Persian message when the model cannot be used right now. */
     suspend fun <T> session(block: suspend (QwenSession) -> T): T
 }
