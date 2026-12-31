@@ -42,7 +42,9 @@ class TableTrimTest {
 
     @Test fun aDarkEdgeBandOutsideTheFrameIsWhitenedAndTheTableIsUntouched() {
         val g = page(); band(g, 30, 1862, 30)
-        val (out, trim) = assertNotNull(TableScan.whitenOutside(g)).let { it!! }
+        val res = TableScan.whitenOutside(g)
+        assertNotNull(TableScan.lastTrimMiss, res)
+        val (out, trim) = res!!
         assertTrue("left side near the frame: $trim", trim.left in 60..l)
         insideUnchanged(g, out)
         for (y in 0 until h) for (x in 30 until 60) assertEquals("band pixel ($x,$y)", 255, out[x, y])
