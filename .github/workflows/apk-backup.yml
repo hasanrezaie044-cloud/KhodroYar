@@ -1,0 +1,34 @@
+name: APK backup (7.1.0 known-good)
+
+# Keeps the exact signed 7.1.0 APK the user tested (CI run 52933900792, commit 4463d04, tag backup-7.1.0-good)
+# for 90 days instead of the normal 14. Private Actions artifact — no public release. Runs once when this file changes.
+on:
+  push:
+    branches: [arena/c66aaad2-khodroyar-v4-1-0-jdk25-phase1]
+    paths: ['.github/workflows/apk-backup.yml']
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: khodroyar-original-signed-release
+          run-id: 52933900792
+          github-token: ${{ github.token }}
+          path: apk
+      - name: List and checksum
+        run: |
+          ls -la apk
+          ( cd apk && sha256sum * | tee SHA256SUMS.backup )
+          echo "::notice title=Backup 7.1.0::$(cd apk && ls *.apk | head -1) kept for 90 days"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: khodroyar-7.1.0-known-good-backup
+          path: apk/
+          retention-days: 90
+          if-no-files-found: error
