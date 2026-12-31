@@ -274,7 +274,14 @@ fun ReportScannerFlow(start: ScanStart, onRead: (Uri) -> Unit, onDismiss: () -> 
                                 busy = true
                                 scope.launch {
                                     message = try {
-                                        withContext(Dispatchers.IO) { TableScanner.saveToGallery(context, o.page ?: src.luma) }
+                                        withContext(Dispatchers.IO) {
+                                            // 7.1.2: the saved picture loses the dark paper/desk edge around the table
+                                            // (only bands outside the frame; the reader keeps the page as shown).
+                                            val page = o.page ?: src.luma
+                                            val clean = runCatching { TableScan.forGallery(page) }.getOrNull()
+                                            TableScanner.saveToGallery(context, clean ?: page) +
+                                                (if (clean != null) " · $GALLERY_EDGE_NOTE" else "")
+                                        }
                                     } catch (e: Exception) { "ذخیره در گالری انجام نشد: ${e.message ?: ""}" }
                                     busy = false
                                 }
@@ -671,3 +678,6 @@ private fun ColumnScope.CornerEditor(src: TableScanner.Source, initial: Document
         }
     }
 }
+
+/** 7.1.2: shown after «ذخیره در گالری» when [TableScan.forGallery] removed a dark edge from the saved picture. */
+private const val GALLERY_EDGE_NOTE = "سایهٔ تیرهٔ لبهٔ کاغذ در تصویر ذخیره‌شده سفید شد"

@@ -34,7 +34,12 @@ class DigitReader private constructor(
     private var feats: List<DoubleArray> = emptyList()
     private var slash: List<DoubleArray> = emptyList()
 
-    data class Calibration(val offset: Int, val rowsMatched: Int, val rowsTotal: Int, val templates: Map<Char, Int>, val agreement: Double) {
+    /**
+     * [latinZero] (7.1.2): the row numbers print a full-height Latin «0» (10, 20, 30 …) instead of the Persian dot «٠»,
+     * so «0» was learned as an ordinary template digit.
+     */
+    data class Calibration(val offset: Int, val rowsMatched: Int, val rowsTotal: Int, val templates: Map<Char, Int>, val agreement: Double,
+                           val latinZero: Boolean = false) {
         val digitsMissing: List<Char> get() = ('1'..'9').filter { (templates[it] ?: 0) == 0 }
     }
 
@@ -204,29 +209,38 @@ class DigitReader private constructor(
             val gs = GlyphOps.merge(GlyphOps.glyphs(cell(r, rowColumn)))
             Sample(gs.filter { it.h >= 0.6 * digitHeight }, gs.filter { it.h < 0.6 * digitHeight && it.area >= 6 })
         }
+        // Persian zero: «٠» is a small dot, so a number has one big glyph per non-zero digit plus dots.
         fun matches(s: Sample, number: Int): Boolean {
             val want = number.toString(); val nz = want.count { it != '0' }
             return s.big.size == nz && s.big.size + s.small.size >= want.length
         }
+        // 7.1.2 Latin zero (1403 forms, a possible 1406 form): «0» is a full-height glyph like any other digit.
+        fun matchesLatin(s: Sample, number: Int): Boolean = s.big.size == number.toString().length
         // First row number: the offset whose digit-count pattern fits the most rows; ties broken by template agreement.
         val scored = (0..MAX_OFFSET).map { k -> k to samples.indices.count { matches(samples[it], it + 1 + k) } }
-        val best = scored.maxOf { it.second }
+        val scoredLatin = (0..MAX_OFFSET).map { k -> k to samples.indices.count { matchesLatin(samples[it], it + 1 + k) } }
+        // Latin only when it explains strictly more rows: below row 10 both agree, and on a Persian page «10» is one
+        // big glyph + a dot, which the Latin pattern (two big glyphs) never fits — Persian pages keep the 7.1.1 path.
+        val latin = scoredLatin.maxOf { it.second } > scored.maxOf { it.second }
+        val use = if (latin) scoredLatin else scored
+        val fits: (Sample, Int) -> Boolean = if (latin) ::matchesLatin else ::matches
+        val best = use.maxOf { it.second }
         if (best == 0) return
-        val candidates = scored.filter { it.second == best }.map { it.first }.take(MAX_TIES)
-        val built = candidates.map { k -> build(samples, k, ::matches) }
+        val candidates = use.filter { it.second == best }.map { it.first }.take(MAX_TIES)
+        val built = candidates.map { k -> build(samples, k, fits, latin) }
         val chosen = built.maxWithOrNull(compareBy<Built> { it.agreement }.thenBy { -it.offset }) ?: return
         labels = chosen.labels; feats = chosen.feats; dotArea = chosen.dotArea
-        calibration = Calibration(chosen.offset, best, samples.size, labels.groupingBy { it }.eachCount().toSortedMap(), chosen.agreement)
+        calibration = Calibration(chosen.offset, best, samples.size, labels.groupingBy { it }.eachCount().toSortedMap(), chosen.agreement, latin)
     }
 
     private class Built(val offset: Int, val labels: List<Char>, val feats: List<DoubleArray>, val dotArea: Double, val agreement: Double)
 
-    private fun build(samples: List<Sample>, k: Int, matches: (Sample, Int) -> Boolean): Built {
+    private fun build(samples: List<Sample>, k: Int, matches: (Sample, Int) -> Boolean, latinZero: Boolean = false): Built {
         val ls = mutableListOf<Char>(); val fs = mutableListOf<DoubleArray>(); val dots = mutableListOf<Double>()
         samples.forEachIndexed { i, s ->
             val want = (i + 1 + k).toString()
             if (!matches(s, i + 1 + k)) return@forEachIndexed
-            s.big.zip(want.filter { it != '0' }.toList()).forEach { (o, ch) -> ls += ch; fs += feat(o) }
+            s.big.zip((if (latinZero) want else want.filter { it != '0' }).toList()).forEach { (o, ch) -> ls += ch; fs += feat(o) }
             if ('0' in want && s.small.isNotEmpty()) dots += s.small.maxOf { it.area }.toDouble()
         }
         // Agreement: share of templates whose nearest other template carries the same digit (leave-one-out).

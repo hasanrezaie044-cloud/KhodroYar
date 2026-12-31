@@ -56,11 +56,29 @@ class ReportTemplateStore(context: Context) {
         if (LEGACY_KEYS.any { prefs.contains(it) }) prefs.edit().apply { LEGACY_KEYS.forEach { remove(it) } }.apply()
         return prefs.getString(KEY, null)?.let { ReportTemplate.fromJson(it) }
     }
-    fun save(t: ReportTemplate) { prefs.edit().putString(KEY, t.toJson()).apply() }
-    fun clear() { prefs.edit().remove(KEY).apply { LEGACY_KEYS.forEach { remove(it) } }.apply() }
+
+    /**
+     * 7.1.2: the template confirmed for a form with [columns] columns (the 1405 form has 11, the 1403 form 10, a 1406
+     * form may differ again). Falls back to the most recent template when it has that many columns — templates saved
+     * by 7.1.1 and earlier keep working. Null when no form with this column count was confirmed yet.
+     */
+    fun load(columns: Int): ReportTemplate? =
+        prefs.getString(keyFor(columns), null)?.let { ReportTemplate.fromJson(it) }?.takeIf { it.columns == columns }
+            ?: load()?.takeIf { it.columns == columns }
+
+    /** Saves [t] as the most recent template and as the template for its column count (other counts are kept). */
+    fun save(t: ReportTemplate) { val json = t.toJson(); prefs.edit().putString(KEY, json).putString(keyFor(t.columns), json).apply() }
+    fun clear() {
+        prefs.edit().remove(KEY).apply {
+            LEGACY_KEYS.forEach { remove(it) }
+            prefs.all.keys.filter { it.startsWith(BY_COLUMNS) }.forEach { remove(it) }
+        }.apply()
+    }
 
     private companion object {
         const val KEY = "default.v703"
+        const val BY_COLUMNS = "columns.v712."
         val LEGACY_KEYS = listOf("default", "default.v702")
+        fun keyFor(columns: Int) = BY_COLUMNS + columns
     }
 }

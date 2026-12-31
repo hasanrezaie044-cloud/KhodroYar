@@ -61,6 +61,7 @@ class ClassicTable private constructor(
         "templatesPerDigit" to reader.calibration?.templates?.entries?.joinToString(",") { "${it.key}:${it.value}" },
         "templateAgreement" to reader.calibration?.agreement,
         "digitsMissing" to reader.calibration?.digitsMissing?.joinToString(""),
+        "latinZero" to reader.calibration?.latinZero,
         "dateColumn" to dateColumn, "datesInked" to datesInked, "datesValid" to datesValid, "datesOrdered" to datesOrdered, "datesRepairedOrdered" to datesRepairedOrdered,
         "ready" to ready, "confident" to confident, "score" to score, "ms" to elapsedMs,
     )

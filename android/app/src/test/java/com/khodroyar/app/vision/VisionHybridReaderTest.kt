@@ -33,27 +33,32 @@ class VisionHybridReaderTest {
         }
 
         /** One glyph with its left edge at [x], vertically centred on [cy]; returns its advance. */
-        fun glyph(g: Gray, ch: Char, x: Int, cy: Int): Int {
+        fun glyph(g: Gray, ch: Char, x: Int, cy: Int, latin: Boolean = false): Int {
             val top = cy - H / 2
-            when (ch) {
-                '0' -> { rect(g, x, cy - 2, 4, 4); return 4 + 4 }            // Persian zero: a dot
-                '/' -> { for (i in 0 until H) rect(g, x + (7 - i * 7 / (H - 1)), top + i, S, 1); return 9 + 4 }
+            when {
+                ch == '0' && latin -> { for (s in "abcdef") seg(g, s, x, top); return W + 4 } // Latin zero: full height
+                ch == '0' -> { rect(g, x, cy - 2, 4, 4); return 4 + 4 }            // Persian zero: a dot
+                ch == '/' -> { for (i in 0 until H) rect(g, x + (7 - i * 7 / (H - 1)), top + i, S, 1); return 9 + 4 }
                 else -> {
-                    val m = H / 2
-                    for (s in SEG.getValue(ch)) when (s) {
-                        'a' -> rect(g, x, top, W, S); 'd' -> rect(g, x, top + H - S, W, S); 'g' -> rect(g, x, top + m - 1, W, S)
-                        'b' -> rect(g, x + W - S, top, S, m + 1); 'c' -> rect(g, x + W - S, top + m - 1, S, H - m + 1)
-                        'f' -> rect(g, x, top, S, m + 1); 'e' -> rect(g, x, top + m - 1, S, H - m + 1)
-                    }
-                    return (if (ch == '1') W else W) + 4
+                    for (s in SEG.getValue(ch)) seg(g, s, x, top)
+                    return W + 4
                 }
             }
         }
 
-        fun text(g: Gray, s: String, cx: Int, cy: Int) {
-            val width = s.sumOf { when (it) { '0' -> 8; '/' -> 13; else -> W + 4 } } - 4
+        private fun seg(g: Gray, s: Char, x: Int, top: Int) {
+            val m = H / 2
+            when (s) {
+                'a' -> rect(g, x, top, W, S); 'd' -> rect(g, x, top + H - S, W, S); 'g' -> rect(g, x, top + m - 1, W, S)
+                'b' -> rect(g, x + W - S, top, S, m + 1); 'c' -> rect(g, x + W - S, top + m - 1, S, H - m + 1)
+                'f' -> rect(g, x, top, S, m + 1); 'e' -> rect(g, x, top + m - 1, S, H - m + 1)
+            }
+        }
+
+        fun text(g: Gray, s: String, cx: Int, cy: Int, latin: Boolean = false) {
+            val width = s.sumOf { when (it) { '0' -> if (latin) W + 4 else 8; '/' -> 13; else -> W + 4 } } - 4
             var x = cx - width / 2
-            for (ch in s) x += glyph(g, ch, x, cy)
+            for (ch in s) x += glyph(g, ch, x, cy, latin)
         }
 
         /** Two different connected "words" (wider than any digit), as مبداء/مقصد print the same city again and again. */
@@ -68,7 +73,7 @@ class VisionHybridReaderTest {
      * (7–9 mostly the «٠» dot). [bend] = how far (px) the column rules drift sideways from the top of the table to
      * the bottom, as on a scanned sheet; [seed] changes every value (a different month).
      */
-    private fun sheet(firstRow: Int = 1, bend: Int = 0, seed: Int = 1,
+    private fun sheet(firstRow: Int = 1, bend: Int = 0, seed: Int = 1, latinZero: Boolean = false,
         extra: (g: Gray, centre: (Int, Int) -> Pair<Int, Int>, values: List<List<String>>) -> Unit = { _, _, _ -> }): Sheet {
         val widths = listOf(70, 170, 150, 150, 110, 110, 100, 90, 90, 90, 110) // RTL
         val rowH = 40; val top = 120; val left = 40
@@ -113,7 +118,7 @@ class VisionHybridReaderTest {
                 when {
                     v.isEmpty() -> Unit
                     c == 2 || c == 3 -> Draw.word(g, if (v == "A") 0 else 1, cx, cy)
-                    else -> Draw.text(g, v, cx, cy)
+                    else -> Draw.text(g, v, cx, cy, latinZero)
                 }
             }
             values += row
@@ -168,11 +173,30 @@ class VisionHybridReaderTest {
         assertEquals(0, cal.offset)
         assertEquals(40, cal.rowsMatched)
         assertTrue(cal.digitsMissing.isEmpty())
+        assertFalse("a Persian page keeps the dot zero", cal.latinZero)
         assertEquals(1, ct.dateColumn)
         assertEquals(40, ct.datesValid)
         assertEquals(40, ct.datesOrdered)
         assertTrue(ct.confident)
         assertEquals(40 * 1000 + 40, ct.score)
+        assertReadsEveryDigitCell(s, ct)
+    }
+
+    @Test fun aFormPrintingTheLatinZeroLearnsItFromTheRowNumbers() {
+        // 7.1.2: the 1403 form (and maybe a 1406 one) prints 10, 20, 30, 40 and every zero as a full-height «0». 7.1.1
+        // only knew the Persian dot, so the phone read 1403/02/01 as «1493/62/61» and 120 km as «126».
+        val s = sheet(seed = 4, latinZero = true)
+        val ct = ClassicTable.analyse(s.page)
+        assertNotNull(ct); ct!!
+        assertTrue(ct.summary().toString(), ct.ready)
+        val cal = ct.reader.calibration!!
+        assertTrue(ct.summary().toString(), cal.latinZero)
+        assertEquals(0, cal.offset)
+        assertEquals(40, cal.rowsMatched)
+        assertEquals(4, cal.templates['0']) // from 10, 20, 30, 40
+        assertEquals(true, ct.summary()["latinZero"])
+        assertEquals(40, ct.datesValid)
+        assertTrue(ct.confident)
         assertReadsEveryDigitCell(s, ct)
     }
 

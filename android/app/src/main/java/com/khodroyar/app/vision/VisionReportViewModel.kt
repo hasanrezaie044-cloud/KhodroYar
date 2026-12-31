@@ -117,7 +117,7 @@ class VisionReportViewModel(app: Application) : AndroidViewModel(app) {
                 diag.meta("memoryEntries", memory.size)
                 diag.log("MEMORY", "حافظهٔ خواندن: ${memory.size} مورد (${memory.confirmedCount} تأییدشده)")
                 val read = try {
-                    withContext(Dispatchers.Default) { pipeline.read(prepared, opener, templates.load(), readMode, diag, memory) { p -> progress = p } }
+                    withContext(Dispatchers.Default) { pipeline.read(prepared, opener, templates.load(), readMode, diag, memory, templates::load) { p -> progress = p } }
                 } finally {
                     session = null
                     // NonCancellable: after «توقف» the model must still be freed and the memory kept.

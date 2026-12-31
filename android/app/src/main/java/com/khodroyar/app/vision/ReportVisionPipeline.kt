@@ -167,14 +167,21 @@ class ReportVisionPipeline(private val context: Context) {
      * Steps 5–9: header + rows, validation, JSON-ready result. 7.0.6: [session] is opened (the model loaded) only when
      * the first model call is really needed — a page whose titles and words are all in [memory] reads without it.
      */
-    suspend fun read(prepared: Prepared, session: Lazy<VisionSession>, template: ReportTemplate?, mode: ReadMode = ReadMode.HYBRID,
-        diag: VisionDiagnostics? = null, memory: GlyphMemory? = null, onProgress: (Progress) -> Unit): ReportRead {
+    /**
+     * [recentTemplate] = the most recent confirmed form; [templateFor] (7.1.2) = the confirmed form with a given column count,
+     * so a 10-column (1403) and an 11-column (1405) form each reuse their own titles. Without a template for this
+     * column count the most recent one is still compared, which reports the changed column count.
+     */
+    suspend fun read(prepared: Prepared, session: Lazy<VisionSession>, recentTemplate: ReportTemplate?, mode: ReadMode = ReadMode.HYBRID,
+        diag: VisionDiagnostics? = null, memory: GlyphMemory? = null, templateFor: ((Int) -> ReportTemplate?)? = null,
+        onProgress: (Progress) -> Unit): ReportRead {
         val started = System.currentTimeMillis()
         val page = prepared.page; val grid = prepared.grid
         val headerRow = grid.rows.first()
         val dataRows = grid.rows.drop(1)
         if (dataRows.isEmpty()) throw PipelineException("فقط یک ردیف در جدول پیدا شد.")
         val columns = grid.columns.size
+        val template = templateFor?.invoke(columns)?.takeIf { it.columns == columns } ?: recentTemplate
         val classic = prepared.classic?.takeIf { it.ready && it.lattice.columns == columns && it.lattice.rows.size == grid.rows.size }
         val effectiveMode = when {
             !grid.ruled -> ReadMode.BANDS

@@ -373,6 +373,10 @@ object TableScan {
         private set
 
     private fun trimMiss(why: String): Trim? { lastTrimMiss = why; return null }
+    private fun <T> trimMissNull(why: String): T? { lastGlueMiss = why; return null }
+    /** Why the last gallery-mode [findTrim] did not take a band for one glued to the frame (diagnostics). */
+    @Volatile var lastGlueMiss: String = ""
+        private set
 
     /**
      * 7.1.1: on a finished (cleaned) page, the table's four outer rules and anything dark OUTSIDE them — a strip of
@@ -387,9 +391,10 @@ object TableScan {
      *  - something dark really lies outside (at least [TRIM_MIN_DARK] of the page), so a clean page is never touched;
  *  - the page is at least [FRAME_WIDTH] px wide and tall (the scanner's own full-resolution output).
      */
-    fun findTrim(page: Gray): Trim? {
+    fun findTrim(page: Gray, gallery: Boolean = false): Trim? {
         // Only at the scanner's full resolution: on a small page (a screenshot, a compressed chat photo) digits are a
         // few pixels tall and any change of the page flips some of them; such a page is left exactly as it was.
+        if (gallery) lastGlueMiss = ""
         if (page.w < FRAME_WIDTH || page.h < FRAME_WIDTH) return trimMiss("page under ${FRAME_WIDTH}px")
         val g = ImageOps.resizeToWidth(page, FRAME_WIDTH)
         val k = FRAME_WIDTH.toDouble() / page.w
@@ -402,11 +407,50 @@ object TableScan {
         val vRuns = coverRuns(colCover, h * 0.30); val hRuns = coverRuns(rowCover, w * 0.30)
         val band = max(16.0, w * TRIM_BAND)
         fun thin(r: IntRange) = r.last - r.first + 1 <= band
-        val left = vRuns.firstOrNull(::thin) ?: return trimMiss("no left rule")
-        val right = vRuns.lastOrNull(::thin) ?: return trimMiss("no right rule")
-        val top = hRuns.firstOrNull(::thin) ?: return trimMiss("no top rule")
-        val bottom = hRuns.lastOrNull(::thin) ?: return trimMiss("no bottom rule")
-        if (left.first > w * 0.10 || right.last < w * 0.90 || top.first > h * 0.10 || bottom.last < h * 0.90) return trimMiss("frame not at the page edge")
+        // 7.1.2 [gallery] only: a dark band GLUED to the frame (the owner's 1405 scan of 31 Dec: a grey paper edge
+        // touching the left and bottom rules) is one wide run; its inner edge is the frame rule.
+        // Printed rule width: the median thin run, less the 2 px the masks were widened by on each side.
+        val rule = (vRuns + hRuns).filter(::thin).map { it.last - it.first + 1 }.sorted()
+            .let { if (it.isEmpty()) 3 else it[it.size / 2] - 4 }.coerceIn(2, 8)
+        fun glued(runs: List<IntRange>, first: Boolean, size: Int): Pair<IntRange, IntRange>? {
+            if (!gallery) return null
+            val outer = (if (first) runs.firstOrNull() else runs.lastOrNull()) ?: return null
+            if (thin(outer)) return null
+            if (first && outer.last >= size * 0.10 || !first && outer.first <= size * 0.90) return null
+            // The run is widened by the dilation of the rule mask: the rule is the darkest rule-wide window among the
+            // innermost columns of the run.
+            val vertical = runs === vRuns
+            val across = if (vertical) h else w
+            fun at(a: Int, c: Int) = g.data[if (vertical) a * w + c else c * w + a].toInt() and 0xFF
+            val lineRange = (across * 0.05).toInt() until (across * 0.95).toInt()
+            fun mean(cols: IntRange) = lineRange.sumOf { a -> cols.sumOf { at(a, it) } }.toDouble() / (lineRange.count() * cols.count())
+            val inner = (0..6).map { o -> if (first) (outer.last - o - rule + 1)..(outer.last - o) else (outer.first + o)..(outer.first + o + rule - 1) }
+                .filter { it.first >= outer.first && it.last <= outer.last }.minByOrNull { mean(it) } ?: return null
+            val body = if (first) outer.first until inner.first else (inner.last + 1)..outer.last
+            if (body.count() < rule) return null
+            // The inner edge must really be a printed rule: clearly darker than the band beside it, on most lines
+            // where the band is there. A band that buries the rule (or a black desk) is not guessed at.
+            var lines = 0; var ruled = 0
+            for (a in lineRange) {
+                val bm = body.sumOf { at(a, it) }.toDouble() / body.count()
+                if (bm >= TRIM_DARK) continue
+                lines++
+                val rm = inner.sumOf { at(a, it) }.toDouble() / inner.count()
+                if (rm <= TRIM_DARK / 2 && rm <= bm * 0.75) ruled++
+            }
+            if (lines == 0 || ruled < lines * 0.7) return trimMissNull("glued band without a rule ($ruled/$lines lines)")
+            return inner to outer
+        }
+        val gl = glued(vRuns, true, w); val gr = glued(vRuns, false, w); val gt = glued(hRuns, true, h); val gb = glued(hRuns, false, h)
+        val left = gl?.first ?: vRuns.firstOrNull(::thin) ?: return trimMiss("no left rule")
+        val right = gr?.first ?: vRuns.lastOrNull(::thin) ?: return trimMiss("no right rule")
+        val top = gt?.first ?: hRuns.firstOrNull(::thin) ?: return trimMiss("no top rule")
+        val bottom = gb?.first ?: hRuns.lastOrNull(::thin) ?: return trimMiss("no bottom rule")
+        // Rules of the table run on through a glued band, so they are checked against the band's outer edge.
+        val leftEnd = gl?.second?.first ?: left.first; val rightEnd = gr?.second?.last ?: right.last
+        val topEnd = gt?.second?.first ?: top.first; val bottomEnd = gb?.second?.last ?: bottom.last
+        val edge = if (gallery) GALLERY_EDGE else 0.10
+        if (left.first > w * edge || right.last < w * (1 - edge) || top.first > h * edge || bottom.last < h * (1 - edge)) return trimMiss("frame not at the page edge")
         if (right.first - left.last < w * 0.5 || bottom.first - top.last < h * 0.5) return trimMiss("frame too small")
         // Every rule of the table must end at the four sides (a few px of tolerance).
         val tol = max(4, w / 150)
@@ -416,7 +460,7 @@ object TableScan {
             for (x in 0 until w) if (hMask[y * w + x]) { if (a < 0) a = x; b = x }
             if (a < 0) continue
             rows++
-            if (a < left.first - tol || b > right.last + tol) badRows++
+            if (a < leftEnd - tol || b > rightEnd + tol) badRows++
         }
         var cols = 0; var badCols = 0
         for (r in vRuns) if (thin(r) && r.first >= left.first && r.last <= right.last) for (x in r) {
@@ -424,7 +468,7 @@ object TableScan {
             for (y in 0 until h) if (vMask[y * w + x]) { if (a < 0) a = y; b = y }
             if (a < 0) continue
             cols++
-            if (a < top.first - tol || b > bottom.last + tol) badCols++
+            if (a < topEnd - tol || b > bottomEnd + tol) badCols++
         }
         if (rows == 0 || cols == 0 || badRows > rows * 0.10 || badCols > cols * 0.10) return trimMiss("rules run past the frame ($badRows/$rows rows, $badCols/$cols columns)")
         val gap = max(3, w / 250)
@@ -450,6 +494,53 @@ object TableScan {
             if (t.right < page.w - 1) java.util.Arrays.fill(out, row + t.right + 1, row + page.w, white)
         }
         return Gray(page.w, page.h, out) to t
+    }
+
+    /**
+     * 7.1.2 «ذخیره در گالری»: a copy of the finished [page] without the dark paper / desk edge around the table, or
+     * null when nothing is sure enough to remove (the page is then saved exactly as shown). Only for the saved picture
+     * — the reader never sees it. The frame comes from [findTrim] (gallery mode: also a band glued to the frame, frame
+     * up to [GALLERY_EDGE] from the edge); outside it only BANDS are whitened: connected non-white areas at least 30 %
+     * of the side long and on average thicker than a printed rule (a title, a signature, a stamp or an underline
+     * outside the table stays). The table itself is never changed.
+     */
+    fun forGallery(page: Gray): Gray? {
+        val t = runCatching { findTrim(page, gallery = true) }.getOrNull() ?: return null
+        val w = page.w; val h = page.h
+        // The table rectangle up to the outer edge of the frame rules ([findTrim] keeps a small gap; 1 px of it stays).
+        val gap = (max(3, FRAME_WIDTH / 250) * w.toDouble() / FRAME_WIDTH).toInt() - 1
+        val x0 = (t.left + gap).coerceAtMost(w - 1); val x1 = (t.right - gap).coerceAtLeast(x0)
+        val y0 = (t.top + gap).coerceAtMost(h - 1); val y1 = (t.bottom - gap).coerceAtLeast(y0)
+        fun outside(x: Int, y: Int) = x < x0 || x > x1 || y < y0 || y > y1
+        val px = page.data.copyOf()
+        val minThick = max(16.0, FRAME_WIDTH * TRIM_BAND) * w / FRAME_WIDTH * 0.6
+        fun band(i: Int) = (px[i].toInt() and 0xFF) < GALLERY_SHADOW && outside(i % w, i / w)
+        val seen = BooleanArray(w * h)
+        val queue = IntArray(w * h)
+        var cleared = 0
+        for (y in 0 until h) for (x in 0 until w) {
+            if (!outside(x, y)) continue
+            val start = y * w + x
+            if (seen[start] || !band(start)) continue
+            var head = 0; var tail = 0
+            queue[tail++] = start; seen[start] = true
+            var bx0 = x; var bx1 = x; var by0 = y; var by1 = y
+            while (head < tail) {
+                val i = queue[head++]; val cx = i % w; val cy = i / w
+                if (cx < bx0) bx0 = cx; if (cx > bx1) bx1 = cx; if (cy < by0) by0 = cy; if (cy > by1) by1 = cy
+                if (cx > 0 && !seen[i - 1] && band(i - 1)) { seen[i - 1] = true; queue[tail++] = i - 1 }
+                if (cx < w - 1 && !seen[i + 1] && band(i + 1)) { seen[i + 1] = true; queue[tail++] = i + 1 }
+                if (cy > 0 && !seen[i - w] && band(i - w)) { seen[i - w] = true; queue[tail++] = i - w }
+                if (cy < h - 1 && !seen[i + w] && band(i + w)) { seen[i + w] = true; queue[tail++] = i + w }
+            }
+            // A band: at least 30 % of the page long and on average thicker than a printed rule.
+            val longest = max(bx1 - bx0 + 1, by1 - by0 + 1)
+            val long = (bx1 - bx0 + 1) >= w * GALLERY_LONG || (by1 - by0 + 1) >= h * GALLERY_LONG
+            if (!long || tail.toDouble() / longest < minThick) continue
+            for (k in 0 until tail) px[queue[k]] = 255.toByte()
+            cleared += tail
+        }
+        return if (cleared == 0) null else Gray(w, h, px)
     }
 
     /** Maximal runs of indices whose [cover] is at least [min]. */
@@ -977,6 +1068,12 @@ object TableScan {
     /** Dark share of the page that must lie outside the frame before anything is whitened. */
     const val TRIM_MIN_DARK = 0.002
     const val TRIM_NOTE = "لبهٔ تیرهٔ کاغذ/میز بیرون قاب جدول سفید شد"
+    /** 7.1.2 [forGallery]: the frame may lie this share of the page from the edge (the title above the table). */
+    const val GALLERY_EDGE = 0.20
+    /** 7.1.2 [forGallery]: grey level below which a pixel outside the frame belongs to a band (its soft fringe too). */
+    const val GALLERY_SHADOW = 215
+    /** 7.1.2 [forGallery]: a band is at least this share of the page long (a stamp or a word never is). */
+    const val GALLERY_LONG = 0.30
     private const val MIN_PAPER_STEP = 40
     private const val MIN_PAPER_AREA = 0.15
     private const val MIN_PAPER_FILL = 0.88

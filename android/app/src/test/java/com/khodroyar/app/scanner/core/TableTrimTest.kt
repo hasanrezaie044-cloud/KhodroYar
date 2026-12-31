@@ -83,4 +83,45 @@ class TableTrimTest {
         assertNull(TableScan.whitenOutside(g))
         assertTrue(TableScan.lastTrimMiss, TableScan.lastTrimMiss.contains("edge"))
     }
+
+    // ------------------------------------------------------------------ 7.1.2 «ذخیره در گالری»
+
+    /** A flat grey band (the owner's 1405 scan of 31 Dec: ~80 grey) glued to the outside of the left frame rule and below the bottom one. */
+    private fun gluedBands(g: Gray, x0: Int = l - 32, y1: Int = b + 4 + 30) {
+        for (y in 0 until h) for (x in x0 until l) g[x, y] = 80
+        for (y in b + 4 until y1) for (x in 0 until w) g[x, y] = 80
+    }
+
+    @Test fun theGalleryCopyLosesABandGluedToTheFrameButKeepsTheTable() {
+        val g = page(); gluedBands(g)
+        assertNull("the reader's page is not changed by this", TableScan.whitenOutside(g))
+        val out = TableScan.forGallery(g)
+        assertNotNull(TableScan.lastTrimMiss + " / " + TableScan.lastGlueMiss, out); out!!
+        insideUnchanged(g, out)
+        for (y in 0 until b) for (x in l - 32 until l - 3) assertEquals("left band ($x,$y)", 255, out[x, y])
+        for (x in 0 until w) for (y in b + 8 until b + 34) assertEquals("bottom band ($x,$y)", 255, out[x, y])
+        // The frame rules themselves stay black.
+        for (y in t until b) assertEquals("left rule ($l,$y)", 0, out[l + 1, y])
+    }
+
+    @Test fun theGalleryCopyKeepsTitlesAndThinLinesOutsideTheFrame() {
+        val g = page(); gluedBands(g)
+        // A title above the table: separate letter blobs and a long thin underline.
+        for (k in 0 until 20) for (y in 18 until 42) for (x in 400 + k * 30 until 400 + k * 30 + 18) g[x, y] = 0
+        for (y in 48 until 51) for (x in 350 until 1100) g[x, y] = 0
+        val out = TableScan.forGallery(g)!!
+        for (y in 18 until 51) for (x in 350 until 1100) assertEquals("title ($x,$y)", g[x, y], out[x, y])
+    }
+
+    @Test fun theGalleryCopyDoesNotGuessWhenTheBandBuriesTheRule() {
+        val g = page(frameLeft = 20); band(g, 0, null, 40)
+        val out = TableScan.forGallery(g)
+        // Either nothing is removed, or at most what lies left of the buried rule — never the table.
+        if (out != null) insideUnchanged(g, out, x0 = 20)
+    }
+
+    @Test fun aCleanPageIsSavedToTheGalleryAsItIs() {
+        assertNull(TableScan.forGallery(page()))
+        assertNull(TableScan.forGallery(Gray.of(900, 1200, 255)))
+    }
 }
