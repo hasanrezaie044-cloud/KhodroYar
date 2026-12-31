@@ -23,5 +23,10 @@
 -keep class com.khodroyar.app.vision.VisionNative { native <methods>; }
 -keep interface com.khodroyar.app.vision.VisionNative$TokenListener { boolean onToken(java.lang.String, float); }
 
+# 7.2.0: the offline assistant engine (agent_jni.cpp, same libkyvision) binds these by JNI name. Without the
+# listener rule R8 renames onText and every generation fails with "bad_listener" on the phone.
+-keep class com.khodroyar.app.ai.local.AgentNative { native <methods>; }
+-keep interface com.khodroyar.app.ai.local.AgentNative$TextListener { boolean onText(java.lang.String); }
+
 # 7.1.0: the UVDoc engine (libkydewarp.so) binds these by JNI name.
 -keep class com.khodroyar.app.scanner.dewarp.UvDocNative { native <methods>; }
