@@ -32,7 +32,16 @@ object AIToolExposure {
         val page = if (j.has("page")) java.math.BigDecimal(j.get("page").toString()).intValueExact() else 1
         require(page in 1..10); g to page
     }.getOrNull()
-    private fun page(g: String, p: Int) = AgentToolRegistry.tools.filter { group(it) == g }.drop((p - 1) * 8).take(8)
+    /**
+     * 7.2.0: tools the model must not even see. «مقایسهٔ کارکرد شرکت» is hidden until the owner turns it on with the
+     * 5-tap gesture in «ابزارها»; execution is refused separately in [AppAgentTools].
+     */
+    @Volatile var hiddenTools: () -> Set<String> = {
+        if (com.khodroyar.app.workreport.CompanyReportVisibility.cachedVisible) emptySet() else setOf(COMPANY_TOOL)
+    }
+    const val COMPANY_TOOL = "compare_company_report"
+    fun visible(tool: ToolSpec): Boolean = tool.name !in hiddenTools()
+    private fun page(g: String, p: Int) = AgentToolRegistry.tools.filter { group(it) == g && visible(it) }.drop((p - 1) * 8).take(8)
     fun discover(call: FunctionCall): ToolOutcome {
         val (g, p) = selection(call) ?: return ToolOutcome(false, "گروه یا صفحهٔ ابزار معتبر نیست.")
         val tools = page(g, p)
@@ -41,6 +50,6 @@ object AIToolExposure {
     fun tools(messages: List<FunctionMessage>, enabled: Boolean): List<ToolSpec> {
         if (!enabled || greeting(messages)) return emptyList()
         val selected = messages.asReversed().firstNotNullOfOrNull { m -> m.calls.lastOrNull { it.name == DISCOVER }?.let(::selection) }
-        return (listOf(discovery) + AgentToolRegistry.tools.filter { it.name in basic } + (selected?.let { page(it.first, it.second) } ?: emptyList())).distinctBy { it.name }
+        return (listOf(discovery) + AgentToolRegistry.tools.filter { it.name in basic && visible(it) } + (selected?.let { page(it.first, it.second) } ?: emptyList())).distinctBy { it.name }
     }
 }

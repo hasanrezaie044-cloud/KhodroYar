@@ -1,0 +1,12 @@
+root ::= "<tool_call>" "\n" "{\"name\": " call "}" "\n" "</tool_call>"
+call ::= c-analyze-fuel | c-add-fuel
+c-analyze-fuel ::= "\"analyze_fuel\", \"arguments\": " a-analyze-fuel
+a-analyze-fuel ::= "{" ( p-year r1 | p-month | "" ) "}"
+r1 ::= ( ", " p-month )?
+p-year ::= "\"year\": " int
+p-month ::= "\"month\": " int
+c-add-fuel ::= "\"add_fuel\", \"arguments\": " "{" "\"liters\": " num ", \"total_cost\": " num ( ", \"fuel_type\": " ("\"gov\"" | "\"semi\"" | "\"free\"") )? ( ", \"date\": " date )? ( ", \"note\": " text )? "}"
+int ::= "-"? [0-9] [0-9]? [0-9]? [0-9]?
+num ::= [0-9] [0-9]? [0-9]? [0-9]? [0-9]? [0-9]? [0-9]? [0-9]? ( "." [0-9] [0-9]? )?
+date ::= "\"" ( [0-9] [0-9] [0-9] [0-9] "/" [0-9] [0-9]? "/" [0-9] [0-9]? | "today" | "yesterday" ) "\""
+text ::= "\"" [^"\\\x00-\x1f]{0,20} "\""

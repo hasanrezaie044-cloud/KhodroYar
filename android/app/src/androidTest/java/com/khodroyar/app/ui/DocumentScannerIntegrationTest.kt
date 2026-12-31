@@ -87,12 +87,11 @@ class DocumentScannerIntegrationTest {
         compose.waitForIdle()
         assertNull("No scanner without opt-in", vm.scan)
         compose.onNodeWithTag("report-scanner").assertDoesNotExist()
-        val upload = vm.documents.uploadFor(vm.pages.single())
-        assertEquals(ReportUpload.Kind.ORIGINAL_IMAGE, upload.kind)
-        assertArrayEquals("6.8.1: the original photo bytes are sent", file.readBytes(), upload.bytes)
+        // The imported page is kept byte for byte (7.2.0: nothing is uploaded any more).
+        assertArrayEquals("the original photo bytes are kept", file.readBytes(), File(vm.documents.directory, vm.pages.single().file).readBytes())
     }
 
-    @Test fun optInCropConfirmAcceptSendsTheScanAndTheOriginalCanBeRestored() {
+    @Test fun optInCropConfirmAcceptSavesTheScanAndTheOriginalCanBeRestored() {
         val vm = WorkReportViewModel(context.applicationContext as Application)
         viewModels.put("on", vm)
         screen(vm)
@@ -121,19 +120,17 @@ class DocumentScannerIntegrationTest {
         assertTrue(scanned.name.startsWith("اسکن"))
         assertTrue(vm.isScanned(scanned))
         assertTrue("original file is kept", File(vm.documents.directory, original.file).isFile)
-        // The scan goes out through the unchanged 6.8.1 image path, byte for byte.
-        val upload = vm.documents.uploadFor(scanned)
-        assertEquals(ReportUpload.Kind.ORIGINAL_IMAGE, upload.kind)
-        assertEquals("jpg", upload.extension)
-        assertArrayEquals(File(vm.documents.directory, scanned.file).readBytes(), upload.bytes)
-        val decoded = BitmapFactory.decodeByteArray(upload.bytes, 0, upload.bytes.size)
+        // The saved scan is a full-resolution JPEG page.
+        val scanBytes = File(vm.documents.directory, scanned.file).readBytes()
+        assertTrue("JPEG bytes", scanBytes.size > 3 && scanBytes[0] == 0xFF.toByte() && scanBytes[1] == 0xD8.toByte())
+        val decoded = BitmapFactory.decodeByteArray(scanBytes, 0, scanBytes.size)
         assertEquals(review.outputWidth, decoded.width)
         assertEquals(review.outputHeight, decoded.height)
         decoded.recycle()
         compose.runOnIdle { vm.revertScan(scanned.id) }
         compose.waitUntil(10000) { vm.pages.singleOrNull()?.file == original.file }
         assertFalse(vm.isScanned(vm.pages.single()))
-        assertArrayEquals(file.readBytes(), vm.documents.uploadFor(vm.pages.single()).bytes)
+        assertArrayEquals(file.readBytes(), File(vm.documents.directory, vm.pages.single().file).readBytes())
     }
 
     @Test fun skippingKeepsThePageExactlyAsImported() {
@@ -151,25 +148,10 @@ class DocumentScannerIntegrationTest {
         assertEquals(original, vm.pages.single())
         assertFalse(vm.isScanned(original))
     }
-    /** FastOCR answers failed/no_text_detected for an image page; nothing real is contacted. */
-    private class NoTextFastOcr : FastOcrClient.Transport {
-        val requests = mutableListOf<FastOcrClient.Request>()
-        override fun execute(request: FastOcrClient.Request): FastOcrClient.Response {
-            requests += request
-            fun response(body: String, status: Int = 200) = FastOcrClient.Response(status, body.toByteArray())
-            return when {
-                request.url == "${FastOcrClient.BASE}/v1/documents" -> response("""{"id":"doc-1","upload_url":"https://storage.example.test/upload-1"}""")
-                request.method == "PUT" -> response("")
-                request.url.endsWith("/start") -> response("", 202)
-                else -> response("""{"status":"failed","error":{"type":"invalid_request","code":"no_text_detected","message":"The API found no readable text in the file."}}""")
-            }
-        }
-    }
-
-    @Test fun noTextDetectedOffersAScanOfExactlyThatPageWithoutSendingAgain() {
-        val mock = NoTextFastOcr()
-        val vm = WorkReportViewModel(context.applicationContext as Application, FastOcrReportReader(FastOcrClient(mock, sleeper = {})))
-        viewModels.put("no-text", vm)
+    /** 7.2.0 (FastOCR removed): a one-off scan of exactly one page, then offline text for that scanned page. */
+    @Test fun oneOffPageScanKeepsAutomaticScanningOffAndTheScannedPageAcceptsOfflineText() {
+        val vm = WorkReportViewModel(context.applicationContext as Application)
+        viewModels.put("one-off-scan", vm)
         screen(vm)
         compose.waitUntil(30000) { !vm.busy }
         assertFalse("automatic scanning stays off", vm.scannerEnabled)
@@ -177,35 +159,20 @@ class DocumentScannerIntegrationTest {
         compose.runOnIdle { vm.importDocuments(listOf(FileProvider.getUriForFile(context, "com.khodroyar.app.fileprovider", file))) }
         compose.waitUntil(30000) { !vm.busy && vm.pages.size == 1 }
         val original = vm.pages.single()
-        try {
-            compose.runOnIdle { assertTrue(vm.saveFastOcrKey("fok_live_synthetic_fixture_not_a_secret")); vm.recognizeFastOcr() }
-            compose.waitUntil(30000) { !vm.busy && vm.error != null }
-            val sent = mock.requests.size
-            assertEquals(4, sent) // create, PUT, start, one status poll; no output request after failure
-            val advice = requireNotNull(vm.noTextPage)
-            assertEquals(original.id, advice.pageId)
-            assertTrue(advice.canScan)
-            assertTrue(vm.error!!.contains("no_text_detected"))
-            assertTrue(vm.recognized.isEmpty() && vm.rows.isEmpty())
-            compose.onNodeWithTag("report-no-text-scan").assertExists().performClick()
-            compose.waitUntil(60000) { vm.scan?.stage == ReportScanState.Stage.CROP }
-            assertEquals(original.id, vm.scan!!.pageId)
-            assertNull(vm.noTextPage)
-            assertFalse("the one-off scan does not turn automatic scanning on", vm.scannerEnabled)
-            assertEquals("opening the scanner sends nothing", sent, mock.requests.size)
-            compose.onNodeWithTag("report-scan-crop-confirm").performClick()
-            compose.waitUntil(60000) { vm.scan?.stage == ReportScanState.Stage.REVIEW }
-            compose.onNodeWithTag("report-scan-accept").performClick()
-            compose.waitUntil(60000) { vm.scan == null && vm.pages.singleOrNull()?.id != original.id }
-            assertTrue(vm.isScanned(vm.pages.single()))
-            assertEquals("still nothing sent until the user reads online again", sent, mock.requests.size)
-            // A scanned page that still has no text gets advice, not another scan button.
-            compose.runOnIdle { vm.recognizeFastOcr() }
-            compose.waitUntil(30000) { !vm.busy && vm.error != null }
-            assertFalse(requireNotNull(vm.noTextPage).canScan)
-            compose.onNodeWithTag("report-no-text-scan").assertDoesNotExist()
-        } finally {
-            compose.runOnIdle { vm.clearFastOcrKey() }
-        }
+        assertNull("import alone never opens the scanner", vm.scan)
+        compose.runOnIdle { vm.scanPage(original.id) }
+        compose.waitUntil(60000) { vm.scan?.stage == ReportScanState.Stage.CROP }
+        assertEquals(original.id, vm.scan!!.pageId)
+        assertFalse("the one-off scan does not turn automatic scanning on", vm.scannerEnabled)
+        compose.onNodeWithTag("report-scan-crop-confirm").performClick()
+        compose.waitUntil(60000) { vm.scan?.stage == ReportScanState.Stage.REVIEW }
+        compose.onNodeWithTag("report-scan-accept").performClick()
+        compose.waitUntil(60000) { vm.scan == null && vm.pages.singleOrNull()?.id != original.id }
+        val scanned = vm.pages.single()
+        assertTrue(vm.isScanned(scanned))
+        compose.runOnIdle { vm.importText(scanned.id, "7 1405/07/05 شهر الف شهر ب . .") }
+        compose.waitUntil(30000) { !vm.busy && vm.rows.size == 1 }
+        assertEquals(ReportTextSource.USER_TEXT, vm.recognized.single().source)
+        assertTrue(ReportReadCoverage.complete(vm.pages, vm.recognized))
     }
 }

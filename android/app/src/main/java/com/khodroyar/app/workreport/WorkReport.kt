@@ -9,7 +9,8 @@ data class OcrWord(val text: String, val left: Float, val top: Float, val right:
     val x get() = (left + right) / 2
     val y get() = (top + bottom) / 2
 }
-enum class ReportTextSource { LEGACY, FASTOCR, USER_TEXT }
+/** Where a page's text came from. Texts read by the retired online OCR (7.1.x drafts) decode as [LEGACY]. */
+enum class ReportTextSource { LEGACY, USER_TEXT }
 data class OcrPage(val id: String, val number: Int, val words: List<OcrWord>, val text: String,
     val companyRows: List<CompanyOcrRow> = emptyList(),
     val source: ReportTextSource = ReportTextSource.LEGACY, val incomplete: Boolean = false)

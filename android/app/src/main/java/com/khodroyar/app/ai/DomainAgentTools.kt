@@ -165,7 +165,7 @@ class DomainAgentTools(context: Context, private val repo: AppRepository) : Agen
     }
     private suspend fun company(call: ValidatedCall): ToolOutcome {
         val start = requireNotNull(call.str("start_date")); val end = requireNotNull(call.str("end_date")); require(PersianInput.days(start, end) != null)
-        val draft = WorkReportDraft(reportDirectory).load() ?: return ToolOutcome(true, "گزارش شرکت وارد نشده؛ ابتدا از گزارش‌ها ← مقایسهٔ کارکرد شرکت سند را با رضایت خود وارد/بخوانید. هیچ سندی به OpenRouter ارسال نمی‌شود.")
+        val draft = WorkReportDraft(reportDirectory).load() ?: return ToolOutcome(true, "گزارش شرکت وارد نشده؛ ابتدا از گزارش‌ها ← مقایسهٔ کارکرد شرکت متن صفحه‌ها را وارد کنید. سند و متن آن روی همین گوشی می‌ماند.")
         val services = repo.servicesInRangeOnce(start, end)
         val comparison = DateServiceCountComparison.compare(draft.rows, services.map { it.date }, start, end, draft.companyCounts)
         val different = comparison.filter { it.difference != 0 }

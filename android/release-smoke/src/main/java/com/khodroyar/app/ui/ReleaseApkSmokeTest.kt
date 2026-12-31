@@ -23,7 +23,7 @@ import java.util.regex.Pattern
 
 /**
  * Accessibility-only interaction with the exact originally signed R8 APK.
- * Tests online-only consent/cancel, explicit synthetic TEXT entry + count-first comparison,
+ * Tests the hidden five-tap company-comparison toggle, offline synthetic TEXT entry + count-first comparison,
  * and the genuine marketplace IPC/deep link against a disposable store fixture.
  * Never calls a live OCR provider and is NOT live Bazaar publishing proof.
  */
@@ -206,6 +206,15 @@ class ReleaseApkSmokeTest {
                 device.waitForIdle()
             }
             stage("three actual synthetic app services registered through the signed app's real form for 1405/07/05")
+            // 7.2.0: the company comparison is hidden by default; five quick taps on the faint version line in Tools reveal it.
+            tagged("nav-REPORTS").click(); device.waitForIdle()
+            assertNull("Company comparison must be hidden by default", device.findObject(By.res("open-work-report")))
+            tagged("nav-TOOLS").click(); device.waitForIdle()
+            assertNull(device.findObject(By.res("hub-company-report")))
+            val versionLine = scrollTo(By.res("hub-version"), "tools-hub").visibleCenter
+            repeat(5) { device.click(versionLine.x, versionLine.y) }
+            assertTrue("Five quick taps must reveal the company comparison", device.wait(Until.hasObject(By.res("hub-company-report")), 10000))
+            stage("company comparison hidden by default and revealed by the five-tap toggle in Tools")
             tagged("nav-REPORTS").click()
             scrollTo(By.res("open-work-report"), "report-list").click()
             // 6.9.0: the bundled on-device scanner is opt-in; the 6.8.1 import path stays the default.
@@ -217,12 +226,10 @@ class ReleaseApkSmokeTest {
             find(By.textContains("khodroyar-online-review-fixture"), 20000).click()
             device.waitForIdle(2000)
             device.findObject(By.res(Pattern.compile(".*:id/action_menu_select")))?.click()
-            scrollTo(By.res("report-online-assist"), "work-report-list").click()
-            scrollTo(By.res("report-fastocr-host"), "report-online-consent-list")
-            assertFalse("No API key, no consent to upload", tagged("report-online-send").isEnabled)
-            tagged("report-online-cancel").click()
-            stage("FastOCR destination/explicit consent shown, upload cancelled; no live provider invoked")
+            scrollTo(By.res("report-offline-note"), "work-report-list")
+            assertNull("FastOCR is removed: no online reading button", device.findObject(By.res("report-online-assist")))
             assertNull(device.findObject(By.res("report-ocr")))
+            stage("company comparison reads page text fully offline; no online OCR control exists")
             scrollTo(By.res("report-import-text"), "work-report-list").click()
             val syntheticText = "1405/07/05 شهر الف شهر ب . .\n1405/07/05 شهر ب شهر الف . .\n1405/07/06 شهر الف شهر ب . ."
             tagged("report-text-input").apply { click(); text = syntheticText }

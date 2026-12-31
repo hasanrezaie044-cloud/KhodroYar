@@ -10,8 +10,9 @@ class AIToolExposureTest {
         assertTrue(AIToolExposure.tools(greeting, true).isEmpty())
         val tools = AIToolExposure.tools(listOf(FunctionMessage("user", "وضعیت سرویس را بگو")), true)
         assertEquals(10, tools.size); assertTrue(tools.any { it.name == AIToolExposure.DISCOVER })
-        val compact = OpenRouterToolSchemas.tools(tools, compact = true).toString().toByteArray().size
-        val full = OpenRouterToolSchemas.tools().toString().toByteArray().size
+        // 7.2.0: the schemas are rendered for the on-device model (the online wire format was removed).
+        val compact = com.khodroyar.app.ai.local.QwenChatFormat.render("", tools, emptyList()).toByteArray().size
+        val full = com.khodroyar.app.ai.local.QwenChatFormat.render("", AgentToolRegistry.tools, emptyList()).toByteArray().size
         assertTrue("compact=$compact full=$full", compact < full / 3)
         assertTrue(AIToolExposure.tools(greeting, false).isEmpty())
     }
@@ -25,8 +26,11 @@ class AIToolExposureTest {
             assertTrue(schemas.size <= 18); discovered += schemas.map { it.name }
             assertTrue(AIToolExposure.discover(call).ok)
         }
-        assertTrue(discovered.containsAll(AgentToolRegistry.tools.map { it.name }))
-        assertEquals(AgentToolRegistry.tools.map { it.name }.toSet(), discovered - AIToolExposure.DISCOVER)
+        // 7.2.0: the hidden company comparison is not discoverable while its 5-tap switch is off (the JVM default).
+        val expected = AgentToolRegistry.tools.map { it.name }.toSet() - AIToolExposure.COMPANY_TOOL
+        assertTrue(discovered.containsAll(expected))
+        assertEquals(expected, discovered - AIToolExposure.DISCOVER)
+        assertFalse(AIToolExposure.COMPANY_TOOL in discovered)
     }
     @Test fun invalidDiscoveryNeverAccessesApplicationRecordsOrProducesDefinitionsForUnknownTools() {
         for (args in listOf("{}", """{"group":"private","page":1}""", """{"group":"finance","page":1.5}""", """{"group":"finance","page":0}""", """{"group":"finance","page":1,"sql":"secret"}""")) {
@@ -76,7 +80,7 @@ class AIToolExposureTest {
         assertTrue(transcripts.first().any { "PRIVATE-OLD-MESSAGE" in it.content })
         assertEquals(2, transcripts.last().size); assertTrue(transcripts.last().none { "PRIVATE-OLD" in it.content })
         val id = requireNotNull(transcripts.last().first().turnId)
-        assertFalse(OpenRouterWire.messageJson(transcripts.last().first()).toString().contains(id))
+        assertFalse(com.khodroyar.app.ai.local.QwenChatFormat.render(transcripts.last().first().content, emptyList(), transcripts.last().drop(1)).contains(id))
         assertTrue(transcripts.last().first().content.toByteArray().size < 500)
     }
 }

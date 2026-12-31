@@ -45,122 +45,60 @@ import kotlinx.coroutines.withContext
 
 @Composable
 internal fun ChatBrandIcon(brand: String, modifier: Modifier = Modifier.size(22.dp)) {
-    val asset = when (brand.lowercase()) {
-        "openrouter" -> R.drawable.ai_brand_openrouter
-        "google" -> R.drawable.ai_brand_google
-        "groq" -> R.drawable.ai_brand_groq
-        "anthropic" -> R.drawable.ai_brand_anthropic
-        "gpt", "openai" -> R.drawable.ai_brand_openai
-        "nvidia" -> R.drawable.ai_brand_nvidia
-        "meta" -> R.drawable.ai_brand_meta
-        "qwen" -> R.drawable.ai_brand_qwen
-        "deepseek" -> R.drawable.ai_brand_deepseek
-        "mistral" -> R.drawable.ai_brand_mistral
-        else -> null
-    }
-    if (asset != null) Icon(painterResource(asset), null, modifier = modifier, tint = MaterialTheme.colorScheme.onSurface)
+    if (brand.lowercase() == "qwen") Icon(painterResource(R.drawable.ai_brand_qwen), null, modifier = modifier, tint = MaterialTheme.colorScheme.onSurface)
     else Icon(if (brand == "local") Icons.Outlined.OfflineBolt else Icons.Outlined.Memory, null, modifier = modifier)
 }
 
-/** A model row intentionally contains exactly a brand mark, model name and real context capacity. */
-@Composable
-private fun CompactModelRow(item: AIModelView, selectedId: String, enabled: Boolean, onPick: (String) -> Unit, tagPrefix: String) {
-    val model = item.model
-    val selected = model.key.id == selectedId
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        Surface(onClick = { onPick(model.key.id) }, enabled = enabled,
-            shape = RoundedCornerShape(16.dp),
-            color = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
-            modifier = Modifier.fillMaxWidth().testTag("$tagPrefix${model.key.id}").semantics { this.selected = selected }) {
-            Row(Modifier.padding(horizontal = 12.dp, vertical = 12.dp).heightIn(min = 28.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                ChatBrandIcon(ChatModelPresentation.brand(model).first)
-                Text(model.name.ifBlank { model.key.id }.substringAfter(": "), Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Ltr),
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                    Text(ChatModelPresentation.capacity(model.capability.contextLength), Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                        style = MaterialTheme.typography.labelMedium.copy(textDirection = TextDirection.Ltr))
-                }
-            }
-        }
-    }
+/** Human-readable state of the offline Qwen intelligence (no network, no model load just for this). */
+internal fun qwenStatusText(state: QwenAvailability, reason: String = ""): String = when (state) {
+    QwenAvailability.READY -> "آماده · فایل مدل گزارش‌خوان روی گوشی است"
+    QwenAvailability.NOT_DOWNLOADED -> "مدل هنوز دانلود نشده؛ یک بار از گزارش‌خوان هوشمند دانلود کنید (همان فایل، بدون دانلود دوم)"
+    QwenAvailability.READER_BUSY -> "گزارش‌خوان در حال خواندن است؛ اولویت با آن است"
+    QwenAvailability.UNSUPPORTED -> "روی این گوشی پشتیبانی نمی‌شود" + (if (reason.isNotBlank()) " ($reason)" else "")
 }
 
-/** Packs are collapsed independently, rather than a flat provider-wide list. No inference is run here. */
-@Composable
-internal fun ModelPackList(models: List<AIModelView>, selectedId: String, enabled: Boolean, onPick: (String) -> Unit,
-    tagPrefix: String = "ai-chat-model-", includeUnavailable: Boolean = false) {
-    val now = System.currentTimeMillis()
-    val visible = if (includeUnavailable) models else models.filter { it.selectableAt(now) }
-    val packs = remember(visible) { ChatModelPresentation.packs(visible) }
-    val initial = packs.firstOrNull { p -> p.models.any { it.model.key.id == selectedId } }?.brand ?: packs.firstOrNull()?.brand
-    var open by remember(packs.map { it.brand }) { mutableStateOf(initial) }
-    packs.forEach { pack ->
-        Column(Modifier.fillMaxWidth().testTag("ai-model-pack-${pack.brand}")) {
-            Surface(onClick = { open = if (open == pack.brand) null else pack.brand }, shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
-                Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ChatBrandIcon(pack.brand)
-                    Text(pack.title, Modifier.weight(1f).semantics { heading() }, fontWeight = FontWeight.SemiBold,
-                        style = MaterialTheme.typography.titleSmall.copy(textDirection = TextDirection.Content))
-                    Icon(if (open == pack.brand) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                        if (open == pack.brand) "بستن بسته" else "مدل‌های ${pack.title}", Modifier.size(20.dp))
-                }
-            }
-            AnimatedVisibility(open == pack.brand) {
-                Column(Modifier.padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    pack.models.forEach { item -> CompactModelRow(item, selectedId, enabled && item.selectableAt(now), onPick, tagPrefix) }
-                }
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-    }
-}
-
+/**
+ * 7.2.0: choose one of the two on-device assistants (replaces the online provider/model picker).
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ChatModelSheet(mode: AiMode, models: AIModelState, selectedId: String, busy: Boolean,
-    onProvider: (AiMode) -> Unit, onPick: (String) -> Unit, onRefresh: () -> Unit, onSettings: () -> Unit, onDismiss: () -> Unit) {
+internal fun ChatModeSheet(mode: AiMode, qwen: QwenAvailability, qwenReason: String, busy: Boolean,
+    onMode: (AiMode) -> Unit, onOpenReader: () -> Unit, onSettings: () -> Unit, onDismiss: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp), containerColor = MaterialTheme.colorScheme.surface,
-        modifier = Modifier.testTag("ai-model-sheet")) {
-        Column(Modifier.fillMaxWidth().padding(bottom = 18.dp)) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("انتخاب مدل", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                IconButton(onClick = onRefresh, enabled = !busy && mode != AiMode.LOCAL, modifier = Modifier.testTag("ai-chat-refresh-models")) {
-                    Icon(Icons.Outlined.Refresh, "تازه‌سازی مدل‌ها")
-                }
+        modifier = Modifier.testTag("ai-mode-sheet")) {
+        Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("انتخاب دستیار", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Text("هر دو روی همین گوشی کار می‌کنند و چیزی به اینترنت نمی‌فرستند.", style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            ModeRow(selected = mode == AiMode.QWEN, enabled = !busy, brand = "qwen", title = "هوش آفلاین Qwen",
+                subtitle = "گفتگوی آزاد فارسی، کار چندمرحله‌ای و پاسخ از سوابق شما · " + qwenStatusText(qwen, qwenReason),
+                tag = "ai-mode-QWEN") { onMode(AiMode.QWEN) }
+            ModeRow(selected = mode == AiMode.LOCAL, enabled = !busy, brand = "local", title = "دستیار داخلی",
+                subtitle = "دستورهای کوتاه و سریع (ثبت، گزارش، کار خودکار) بدون مدل؛ همیشه در دسترس", tag = "ai-mode-LOCAL") { onMode(AiMode.LOCAL) }
+            if (qwen == QwenAvailability.NOT_DOWNLOADED) OutlinedButton(onClick = onOpenReader, modifier = Modifier.fillMaxWidth().testTag("ai-open-reader")) {
+                Icon(Icons.Outlined.DocumentScanner, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("رفتن به گزارش‌خوان برای دانلود مدل")
             }
-            LazyRow(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentPadding = PaddingValues(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(AIProviderRegistry.supportedModes, key = { it.name }) { provider ->
-                    val descriptor = AIProviderRegistry.get(provider)
-                    FilterChip(selected = mode == provider, onClick = { if (provider != mode) onProvider(provider) }, enabled = !busy,
-                        label = { Text(descriptor.title) }, leadingIcon = { ChatBrandIcon(descriptor.id, Modifier.size(17.dp)) },
-                        modifier = Modifier.testTag("ai-chat-provider-${provider.name}"))
-                }
+            TextButton(onClick = onSettings, enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("ai-mode-settings")) {
+                Icon(Icons.Outlined.Tune, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("تنظیمات دستیار")
             }
-            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 22.dp))
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 440.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {
-                if (mode == AiMode.LOCAL) item {
-                    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
-                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            ChatBrandIcon("local"); Text("دستیار آفلاین", Modifier.weight(1f)); Text("—", style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-                } else item {
-                    ModelPackList(models.models, selectedId, !busy, onPick, includeUnavailable = true)
-                    if (models.models.isEmpty() && !busy) Text("فهرست مدل‌ها آماده نیست", Modifier.padding(12.dp),
-                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                item {
-                    TextButton(onClick = onSettings, enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("ai-model-connection-settings")) {
-                        Icon(Icons.Outlined.Tune, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("تنظیم اتصال")
-                    }
-                }
+        }
+    }
+}
+
+@Composable
+private fun ModeRow(selected: Boolean, enabled: Boolean, brand: String, title: String, subtitle: String, tag: String, onClick: () -> Unit) {
+    Surface(onClick = onClick, enabled = enabled, shape = RoundedCornerShape(18.dp),
+        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+        border = if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
+        modifier = Modifier.fillMaxWidth().testTag(tag).semantics { this.selected = selected }) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ChatBrandIcon(brand)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            if (selected) Icon(Icons.Outlined.CheckCircle, "انتخاب‌شده", tint = MaterialTheme.colorScheme.primary)
         }
     }
 }
@@ -181,7 +119,7 @@ internal fun ChatOptionsSheet(taskCount: Int, enabled: Boolean, onNew: () -> Uni
             ChatOption("کارهای خودکار", Icons.Outlined.AutoAwesome, enabled, onTasks, count = taskCount)
             ChatOption("حافظه و کارهای دستیار", Icons.Outlined.Psychology, enabled, onMemory)
             HorizontalDivider(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-            ChatOption("تنظیمات هوش مصنوعی و مدل‌ها", Icons.Outlined.Tune, enabled, onSettings)
+            ChatOption("تنظیمات دستیار", Icons.Outlined.Tune, enabled, onSettings)
         }
     }
 }
@@ -251,7 +189,7 @@ internal fun ChatImageThumbnail(file: File, modifier: Modifier = Modifier, onCli
 @Composable
 internal fun ChatComposer(value: String, onChange: (String) -> Unit, image: File?, imageLoading: Boolean,
     enabled: Boolean, busy: Boolean, placeholder: String, onAdd: () -> Unit, onRemoveImage: () -> Unit,
-    onSend: () -> Unit, onVoice: () -> Unit) {
+    onSend: () -> Unit, onVoice: () -> Unit, allowAttach: Boolean = true) {
     Surface(color = MaterialTheme.colorScheme.background) {
         Surface(shape = RoundedCornerShape(30.dp), color = MaterialTheme.colorScheme.surfaceContainerLow,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
@@ -269,9 +207,9 @@ internal fun ChatComposer(value: String, onChange: (String) -> Unit, image: File
                 }
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                     Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = onAdd, enabled = enabled, modifier = Modifier.size(48.dp).testTag("ai-attach")) {
+                        if (allowAttach) IconButton(onClick = onAdd, enabled = enabled, modifier = Modifier.size(48.dp).testTag("ai-attach")) {
                             Icon(Icons.Outlined.Add, "پیوست", Modifier.size(25.dp))
-                        }
+                        } else Spacer(Modifier.width(12.dp))
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                             BasicTextField(value, onChange, enabled = enabled, maxLines = 5,
                                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface, textDirection = TextDirection.Content),

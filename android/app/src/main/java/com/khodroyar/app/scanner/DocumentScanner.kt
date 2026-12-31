@@ -23,7 +23,7 @@ import kotlin.math.abs
  *    offered when [Enhancer.checkForOcr] confirms that stroke energy was preserved.
  */
 object DocumentScanner {
-    /** Long edge of the rectified page. FastOCR recommends ≥ 2000 px on the short side. */
+    /** Long edge of the rectified page. ≥ 2000 px on the short side keeps small digits legible for text recognition. */
     const val OUTPUT_LONG_EDGE = 3200
 
     /** Corner support below which the crop screen marks a handle as a guess. */

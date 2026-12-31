@@ -105,6 +105,9 @@ fun CarManagerRoot(
     var agentReturn by remember { mutableStateOf(false) }
     var destination by remember { mutableStateOf(AppDestination.HOME) }
     var companyReportOpen by remember { mutableStateOf(false) }
+    // 7.2.0: hidden-by-default company comparison (5 taps on the Tools version line). Turning it off closes it at once.
+    val companyReportVisible by remember { com.khodroyar.app.workreport.CompanyReportVisibility.flow(context) }.collectAsState()
+    LaunchedEffect(companyReportVisible) { if (!companyReportVisible) companyReportOpen = false }
     var tool by remember { mutableStateOf<ToolDestination?>(null) }
     // Board 25: the open settings sub-page (null = the index); the assistant sheet asked for from settings.
     var settingsPage by rememberSaveable { mutableStateOf<String?>(null) }
@@ -488,7 +491,7 @@ fun CarManagerRoot(
                             )
 
                             /* ---------------------------------------------- tools */
-                            CompanyReportRoute -> WorkReportScreen()
+                            CompanyReportRoute -> WorkReportScreen(onOpenOfflineReader = { companyReportOpen = false; tool = ToolDestination.VISION_REPORT })
                             ToolDestination.FUEL -> FuelScreen(
                                 repository,
                                 quickDate = quick?.takeIf { it.tool == ToolDestination.FUEL }?.date,
@@ -527,7 +530,8 @@ fun CarManagerRoot(
                                     AgentSection.RATES -> tool = ToolDestination.RATES
                                     AgentSection.TRAFFIC -> tool = ToolDestination.TRAFFIC
                                     AgentSection.SEARCH -> overlay = Overlay.Search
-                                    AgentSection.WORK_REPORT -> { tool = null; destination = AppDestination.REPORTS; companyReportOpen = true }
+                                    AgentSection.WORK_REPORT -> { tool = null; destination = AppDestination.REPORTS; companyReportOpen = companyReportVisible }
+                                    AgentSection.VISION_READER -> tool = ToolDestination.VISION_REPORT
                                 }
                             })
 
@@ -575,6 +579,7 @@ fun CarManagerRoot(
                                 settings = settings,
                                 attention = attention,
                                 onBackup = { destination = AppDestination.SETTINGS; settingsPage = "backup" },
+                                onCompanyReport = { agentReturn = false; quick = null; overlay = null; tool = null; destination = AppDestination.REPORTS; companyReportOpen = true },
                             )
                             AppDestination.CALENDAR -> HistoryScreen(
                                 repository = repository,
@@ -588,7 +593,7 @@ fun CarManagerRoot(
                                 onQuickExpense = { date -> quick = QuickEntry(ToolDestination.FINANCE, date); tool = ToolDestination.FINANCE },
                                 monthRequests = historyMonth,
                             )
-                            AppDestination.REPORTS -> ReportsScreen(repository, onOpenService = { overlay = Overlay.EditService(it) }, onWorkReport = { companyReportOpen = true },
+                            AppDestination.REPORTS -> ReportsScreen(repository, onOpenService = { overlay = Overlay.EditService(it) }, onWorkReport = { companyReportOpen = true }, showWorkReport = companyReportVisible,
                                 onHeader = { reportSubtitle = it }, shareRequests = reportShare, filterRequests = reportFilter, state = reportState)
                             AppDestination.SETTINGS -> SettingsScreen(repository, settings, onToggleTheme,
                                 page = settingsPage, onPage = { settingsPage = it },

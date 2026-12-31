@@ -137,6 +137,8 @@ fun ReportsScreen(
     repository: AppRepository,
     onOpenService: (ServiceEntity) -> Unit = {},
     onWorkReport: () -> Unit = {},
+    /** 7.2.0: the company comparison row exists only while the owner has it turned on (hidden by default). */
+    showWorkReport: Boolean = false,
     /** Board 10 header subtitle («۱ تا ۱۱ آذر ۱۴۰۵ | ۱۸ سرویس»), shown by the shell. */
     onHeader: (String) -> Unit = {},
     /** Incremented by the header share / filter icons. */
@@ -374,7 +376,7 @@ fun ReportsScreen(
             CostMix(data)
         }
         /* ----------------------------------------------------------- unchanged: work report */
-        item(key = "work-report") {
+        if (showWorkReport) item(key = "work-report") {
             Box(Modifier.testTag("open-work-report")) {
                 ActionRow(title = "مقایسهٔ کارکرد شرکت", subtitle = "تاریخ و تعداد سرویس",
                     icon = Icons.Outlined.DocumentScanner, onClick = onWorkReport)

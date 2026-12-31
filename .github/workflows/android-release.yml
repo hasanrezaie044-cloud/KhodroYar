@@ -507,14 +507,14 @@ jobs:
           run-id: ${{ inputs.evidence_run_id }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/native-test-diagnostics
-      - name: Expose bounded synthetic online report and runtime evidence
+      - name: Expose bounded synthetic offline report and runtime evidence
         run: |
           python3 - <<'PY'
           import json, os
           from pathlib import Path
           roots = [Path(os.environ['RUNNER_TEMP']) / name for name in ('native-test-diagnostics', 'signed-test-diagnostics')]
           for root in roots:
-              for name in ('online-report.json', 'runtime.json'):
+              for name in ('offline-report.json', 'runtime.json'):
                   for path in root.rglob(name):
                       assert path.stat().st_size <= 65536
                       data = json.loads(path.read_text())
@@ -522,7 +522,7 @@ jobs:
                       text = json.dumps(data, ensure_ascii=False)[:24000]
                       for index in range(0, len(text), 3500):
                           piece = text[index:index+3500].replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
-                          print(f'::notice title=Synthetic online-only evidence {name} {index//3500+1}::' + piece)
+                          print(f'::notice title=Synthetic offline evidence {name} {index//3500+1}::' + piece)
           PY
       - name: Expose bounded emulator crash diagnostics through checks
         run: |

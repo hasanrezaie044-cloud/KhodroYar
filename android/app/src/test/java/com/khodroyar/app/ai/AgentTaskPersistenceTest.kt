@@ -9,7 +9,7 @@ import java.nio.file.Files
 
 /** Level-2 agent: persistent plans, operation ids, tool budget, cancellation, partial success and memory provenance. */
 class AgentTaskPersistenceTest {
-    private val f = OpenRouterFixture
+    private val f = AgentFixture
     private class Script(vararg steps: FunctionResult) : FunctionCallingProvider {
         val replies = ArrayDeque(steps.toList()); val transcripts = mutableListOf<List<FunctionMessage>>()
         override suspend fun complete(messages: List<FunctionMessage>, onText: (String) -> Unit): FunctionResult {

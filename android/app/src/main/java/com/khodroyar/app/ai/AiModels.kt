@@ -3,18 +3,18 @@ package com.khodroyar.app.ai
 /** One message sent to the model. [role] is "system", "user" or "assistant". */
 data class AiMessage(val role: String, val content: String)
 
-/** Local is an explicit command assistant, not a downloaded/generative language model. */
 /**
- * Exactly three assistant systems. Values written by older versions for retired connections
- * (ONLINE, GAPGPT_DIRECT, GEMINI, CLAUDE, ...) are read back as [LOCAL]: the offline assistant
- * never sends anything, so a retired connection can never silently become a different network
- * provider.
+ * 7.2.0: exactly two assistant systems, both fully on the device:
+ *  - [QWEN]  the main offline intelligence (Qwen3-VL-2B, the reader's own downloaded model, text only);
+ *  - [LOCAL] the internal rule-based command assistant (no model, always available).
+ * The online providers (OpenRouter, Groq) were removed. Every value written by an older version for an online or
+ * retired connection reads back as [LOCAL]: nothing can silently start a model download or a network connection.
  */
 enum class AiMode {
-    LOCAL, OPENROUTER, GROQ;
+    LOCAL, QWEN;
 
     companion object {
-        val RETIRED = setOf("ONLINE", "GAPGPT_DIRECT", "GEMINI", "CLOUDFLARE", "CEREBRAS", "HUGGING_FACE", "AVALAI", "CLAUDE", "FIREWORKS", "GPT")
+        val RETIRED = setOf("OPENROUTER", "GROQ", "ONLINE", "GAPGPT_DIRECT", "GEMINI", "CLOUDFLARE", "CEREBRAS", "HUGGING_FACE", "AVALAI", "CLAUDE", "FIREWORKS", "GPT")
         fun fromStored(raw: String?, absent: AiMode): AiMode = when {
             raw.isNullOrBlank() -> absent
             raw in RETIRED -> LOCAL
@@ -37,28 +37,6 @@ sealed interface AiResult {
     ) : AiResult
 }
 
-/** Result of the connection test shown in the assistant settings. */
-data class AiProviderStatus(
-    val reachable: Boolean,
-    val enabled: Boolean = false,
-    val configured: Boolean = false,
-    val defaultModel: String = "",
-    /** null = unknown (could not be checked), true/false = real answer from the provider's model list or a successful completion. */
-    val modelAvailable: Boolean? = null,
-    val message: String = "",
-    val errorKind: AiErrorKind? = null,
-)
-
-/**
- * Online provider abstraction. The custom backend and direct OpenAI-compatible service
- * have DIFFERENT endpoint/response contracts. Local mode never calls either one.
- */
-interface AIProvider {
-    val name: String
-    suspend fun chat(messages: List<AiMessage>, model: String?, maxTokens: Int?): AiResult
-    suspend fun status(): AiProviderStatus
-}
-
 /** A message in the visible chat. */
 enum class ChatRole { USER, ASSISTANT, RESULT, ERROR }
 
@@ -77,9 +55,9 @@ data class Conversation(
     val updatedAt: Long,
     val messages: List<ChatEntry>,
     val mode: AiMode = AiMode.LOCAL,
-    /** Legacy histories without a scope are view-only, never silently reused with a new key. */
+    /** Legacy (online-provider) histories carry a scope and are shown read-only; they are never sent to a model. */
     val accountScope: String = "",
-    /** Earlier visible messages belong to a different connection/key and are never sent implicitly. */
+    /** Earlier visible messages belong to a different assistant/connection and are never sent implicitly. */
     val contextStart: Int = 0,
 )
 

@@ -41,10 +41,14 @@ import com.khodroyar.app.workreport.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Reports sub-screen. Daily counts are primary; no metric/review gate or DB writer. */
+/**
+ * Reports sub-screen. Daily counts are primary; no metric/review gate or DB writer.
+ * 7.2.0: fully offline. Page text is entered/pasted per page (from any OCR app) and parsed on the phone; for automatic
+ * reading of a photographed report [onOpenOfflineReader] opens the smart offline report reader.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun WorkReportScreen(vm: WorkReportViewModel = viewModel()) {
+fun WorkReportScreen(vm: WorkReportViewModel = viewModel(), onOpenOfflineReader: (() -> Unit)? = null) {
     val progress by vm.progress.collectAsState()
     var preview by remember { mutableStateOf<ReportPage?>(null) }
     var showPages by remember { mutableStateOf(false) }
@@ -56,7 +60,6 @@ fun WorkReportScreen(vm: WorkReportViewModel = viewModel()) {
     var confirmReset by remember { mutableStateOf(false) }
     var pageAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var showComparison by remember { mutableStateOf(false) }
-    var onlineConsent by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) vm.importDocuments(uris)
     }
@@ -101,7 +104,7 @@ fun WorkReportScreen(vm: WorkReportViewModel = viewModel()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("اسکنر سند روی گوشی", style = MaterialTheme.typography.labelLarge)
-                Text("برش خودکار، صاف‌کردن و تنظیم دستی گوشه‌ها پیش از ارسال؛ بدون اینترنت و اختیاری.",
+                Text("برش خودکار، صاف‌کردن و تنظیم دستی گوشه‌ها؛ بدون اینترنت و اختیاری.",
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Switch(vm.scannerEnabled, vm::updateScannerEnabled, enabled = !vm.busy, modifier = Modifier.testTag("report-scanner-toggle"))
@@ -118,30 +121,29 @@ fun WorkReportScreen(vm: WorkReportViewModel = viewModel()) {
                 Text(message, Modifier.weight(1f), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 IconButton(onClick = vm::clearError) { Icon(Icons.Outlined.Close, "بستن خطا") }
             }
-            // FastOCR found no text on one page: offer the scan of exactly that page (nothing is sent).
-            vm.noTextPage?.takeIf { it.canScan }?.let { target ->
-                OutlinedButton(onClick = vm::scanNoTextPage, enabled = !vm.busy && vm.scan == null,
-                    modifier = Modifier.padding(horizontal = 12.dp).heightIn(min = 48.dp).testTag("report-no-text-scan")) {
-                    Icon(Icons.Outlined.DocumentScanner, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
-                    Text("اسکن همین صفحه (صفحهٔ ${target.pageNumber})")
-                }
-            }
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("work-report-list"), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (vm.pages.isEmpty()) item {
-                EmptyState("گزارش شرکت", "عکس یا PDF را انتخاب کنید؛ خواندن آنلاین فقط با تأیید شماست.", Icons.Outlined.DocumentScanner)
+                EmptyState("گزارش شرکت", "عکس یا PDF را انتخاب کنید و متن هر صفحه را وارد کنید؛ همه‌چیز روی همین گوشی می‌ماند.", Icons.Outlined.DocumentScanner)
             }
             if (vm.pages.isNotEmpty()) item {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = { showPages = true }, modifier = Modifier.testTag("report-source-pages")) { Text("${vm.pages.size} صفحه") }
                     Spacer(Modifier.weight(1f))
-                    Button(onClick = { onlineConsent = true }, enabled = !vm.busy && vm.pages.size in 1..10,
-                        modifier = Modifier.testTag("report-online-assist")) {
-                        Icon(Icons.Outlined.CloudUpload, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
-                        Text(if (vm.recognized.isEmpty()) "خواندن آنلاین" else "ارسال دوباره")
+                    Button(onClick = { showTextImport = true }, enabled = !vm.busy,
+                        modifier = Modifier.testTag("report-offline-text")) {
+                        Icon(Icons.Outlined.TextSnippet, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
+                        Text(if (vm.recognized.isEmpty()) "وارد کردن متن صفحه" else "متن صفحهٔ دیگر")
                     }
                 }
-                if (vm.pages.size > 10) Text("حداکثر ۱۰ صفحه در هر ارسال", style = MaterialTheme.typography.bodySmall)
+                Text("خواندن کاملاً آفلاین: متن هر صفحه را تایپ یا از هر برنامهٔ OCR جای‌گذاری کنید تا روی گوشی تحلیل شود. " +
+                    "برای خواندن خودکار عکس جدول، «گزارش‌خوان هوشمند آفلاین» را به‌کار ببرید.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("report-offline-note"))
+                if (onOpenOfflineReader != null) TextButton(onClick = onOpenOfflineReader, enabled = !vm.busy,
+                    modifier = Modifier.testTag("report-open-offline-reader")) {
+                    Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("باز کردن گزارش‌خوان هوشمند آفلاین")
+                }
             }
             // The range can be supplied even when extraction found no company
             // rows. App-only dates must not disappear behind an early return.
@@ -217,7 +219,6 @@ fun WorkReportScreen(vm: WorkReportViewModel = viewModel()) {
         confirmLabel = "پاک کردن", destructive = true, onConfirm = { confirmReset = false; vm.reset() }, onDismiss = { confirmReset = false })
     pageAction?.let { action -> ConfirmDialog("تحلیل تازه؟", "ردیف‌ها و اصلاح‌های پیش‌نویس بازنشانی می‌شوند؛ سوابق برنامه تغییر نمی‌کنند.",
         confirmLabel = "ادامه", onConfirm = { pageAction = null; action() }, onDismiss = { pageAction = null }) }
-    if (onlineConsent) FastOcrAssistDialog(vm) { onlineConsent = false }
     if (showComparison) {
         val partial = vm.sparseComparison
         if (partial != null) SparseHoursComparisonDialog(partial, onLink = { company, app -> vm.link(company, app); showComparison = false }) { showComparison = false }
@@ -450,12 +451,12 @@ private fun ReportTextImportDialog(vm: WorkReportViewModel, close: () -> Unit) {
     val page = vm.pages.getOrNull(selected)
     var text by remember(page?.id) { mutableStateOf(vm.recognized.firstOrNull { it.id == page?.id }?.text.orEmpty()) }
     FullReportDialog(close, "متن صفحهٔ گزارش") {
-        Text("متن همین صفحه؛ بدون ارسال. اصلاح‌های پیش‌نویس بازنشانی می‌شوند.",
+        Text("متن همین صفحه را تایپ یا از هر برنامهٔ OCR جای‌گذاری کنید؛ تحلیل روی گوشی است و چیزی ارسال نمی‌شود. اصلاح‌های پیش‌نویس بازنشانی می‌شوند.",
             Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
         LazyRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(vm.pages.size) { index -> FilterChip(selected = selected == index, onClick = { selected = index }, label = { Text("صفحهٔ ${index + 1}") }) }
         }
-        OutlinedTextField(text, { if (it.length <= FastOcrReportReader.MAX_DRAFT_TEXT) text = it },
+        OutlinedTextField(text, { if (it.length <= CompanyReportText.MAX_PAGE_TEXT) text = it },
             label = { Text("متن همین صفحه") }, modifier = Modifier.weight(1f).fillMaxWidth().padding(12.dp).testTag("report-text-input"),
             textStyle = LocalTextStyle.current.copy(textDirection = TextDirection.Content))
         Button(onClick = { page?.let { vm.importText(it.id, text) }; close() }, enabled = page != null && text.isNotBlank() && !vm.busy,
@@ -474,57 +475,6 @@ private fun appServiceText(service: AppWorkService): String =
         (if (service.startTime.isNotBlank() || service.endTime.isNotBlank()) " · ${service.startTime.ifBlank { "—" }} تا ${service.endTime.ifBlank { "—" }}" else "") +
         " · شناسه ${service.id.take(8)}" + (if (service.requestNumber.isNotBlank()) " · درخواست ${service.requestNumber}" else "")
 
-/** Each upload is separately consented; no local recognition engine. */
-@Composable
-private fun FastOcrAssistDialog(vm: WorkReportViewModel, close: () -> Unit) {
-    var keyDraft by remember { mutableStateOf("") }
-    val policy by com.khodroyar.app.core.net.NetworkPolicy.state.collectAsState()
-    val ocrBlock = policy.blockReason(com.khodroyar.app.core.net.NetService.FASTOCR)
-    FullReportDialog(close, "خواندن آنلاین صفحه‌ها با FastOCR") {
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp).testTag("report-online-consent-list"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("خواندن تصویر فقط آنلاین است؛ بدون تأیید صریح این پنجره هیچ سندی ارسال نمی‌شود.", style = MaterialTheme.typography.bodySmall)
-            Text("در صورت تأیید، تصویرِ ${vm.pages.size} صفحه (هرکدام حداکثر ${FastOcrClient.MAX_IMAGE_BYTES / 1_000_000} مگابایت؛ عکس به‌صورت تصویر و PDF به‌صورت PDF) در هر بار تأیید به api.fastocr.org ارسال می‌شود. اصل سند و متن پاسخ فقط در پیش‌نویس خصوصی همین گوشی می‌ماند؛ سیاست نگهداری سرویس مستقل است. این سرویس متعلق به برنامه نیست؛ فقط با کلید خودِ شما و به حساب خودِ شماست.", style = MaterialTheme.typography.bodySmall)
-            if (vm.fastOcrKeySaved) {
-                Text("کلید API شما از قبل رمزنگاری‌شده ذخیره است؛ برای امنیت دوباره نمایش داده نمی‌شود. حذف یا عوض کردنش از دکمهٔ زیر ممکن است.", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
-                TextButton(onClick = { keyDraft = ""; vm.clearFastOcrKey() }) { Text("حذف کلید ذخیره‌شده") }
-            } else {
-                Text("کلید API خود را از حساب FastOCR (شروع با fok_live_) بسازید و این‌جا وارد کنید؛ فقط یک‌بار لازم است:", style = MaterialTheme.typography.bodySmall)
-                OutlinedTextField(keyDraft, { keyDraft = it.trim() }, label = { Text("کلید API شما (fok_live_…)") }, singleLine = true,
-                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth().testTag("report-fastocr-key"),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
-                    textStyle = LocalTextStyle.current.copy(textDirection = TextDirection.Ltr))
-                Text("کلید فقط روی همین گوشی و رمزنگاری‌شده نگه داشته می‌شود و در هیچ گزارش/صادراتی درج نمی‌شود.", style = MaterialTheme.typography.labelSmall)
-            }
-            Text("گیرندهٔ تصاویر: api.fastocr.org", modifier = Modifier.testTag("report-fastocr-host"), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
-            // Name exactly what will leave the phone: the user's own files, page by page.
-            Text("فایل‌هایی که ارسال می‌شوند:", style = MaterialTheme.typography.labelLarge)
-            Column(Modifier.testTag("report-fastocr-files")) {
-                vm.pages.groupBy { it.name }.forEach { (name, pages) ->
-                    Text("• $name" + if (pages.size > 1) " (${pages.size} صفحه)" else "", style = MaterialTheme.typography.bodySmall)
-                }
-            }
-            Text("روی سرویس فقط با نام خنثی page-N.jpg/png یا page-N.pdf ثبت می‌شوند؛ هیچ کپی اضافه‌ای روی گوشی ساخته یا متن استخراج‌شده ثبت (log) نمی‌شود.", style = MaterialTheme.typography.labelSmall)
-            ocrBlock?.let {
-                Text(it.messageFa + " (تنظیمات › اتصالات اینترنت و حریم خصوصی)", modifier = Modifier.testTag("report-fastocr-blocked"),
-                    color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-            }
-            Text("نتیجه فقط پیش‌نویس گزارش را جایگزین می‌کند؛ اصلاح‌های قبلی آن بازنشانی می‌شوند و سوابق برنامه تغییر نمی‌کنند. مقدار خالی صفر نمی‌شود.", style = MaterialTheme.typography.bodySmall)
-            Text("سند ممکن است نام و مبالغ محرمانه داشته باشد؛ مدت نگهداری و حذف نزد سرویس تابع سیاست FastOCR است؛ فقط در صورت موافقت با آن ارسال کنید.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-        }
-        Column(Modifier.fillMaxWidth().padding(12.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val keyReady = vm.fastOcrKeySaved || keyDraft.startsWith("fok_")
-                Button(onClick = {
-                    val ok = if (vm.fastOcrKeySaved) true else vm.saveFastOcrKey(keyDraft)
-                    if (ok) { vm.recognizeFastOcr(); close() }
-                }, enabled = keyReady && vm.pages.isNotEmpty() && !vm.busy && ocrBlock == null,
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("report-online-send")) { Text("ارسال به api.fastocr.org و پیش‌پر کردن") }
-                OutlinedButton(onClick = close, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("report-online-cancel")) { Text("انصراف؛ هیچ چیز ارسال نشود") }
-            }
-        }
-    }
-}
 
 /** Full-period daily control for truly absent/unknown hours, not a second matcher. */
 @Composable

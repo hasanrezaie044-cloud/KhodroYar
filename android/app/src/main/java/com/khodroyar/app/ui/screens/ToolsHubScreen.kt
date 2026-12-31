@@ -1,6 +1,7 @@
 package com.khodroyar.app.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -44,8 +45,9 @@ import com.khodroyar.app.ui.theme.LocalDarkTheme
 /**
  * 6.0.0 tools hub (board 12, the «ابزارها» tab): six module tiles with a live one-line summary and
  * a status pill where something is due, the assistant card, then calendar and backup.
- * Settings and search live in the tab header. The company work report stays a child of Reports,
- * so it is deliberately not listed here.
+ * Settings and search live in the tab header. The company work report stays a child of Reports.
+ * 7.2.0: the company comparison is hidden unless the owner turns it on with five rapid taps on the small version line
+ * at the very bottom (see [com.khodroyar.app.workreport.CompanyReportVisibility]); while on, it is listed here too.
  */
 @Composable
 fun ToolsHubScreen(
@@ -61,7 +63,11 @@ fun ToolsHubScreen(
     settings: AppSettings = AppSettings(),
     attention: List<AttentionItem> = emptyList(),
     onBackup: () -> Unit = onSettings,
+    onCompanyReport: () -> Unit = {},
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val companyVisible by remember { com.khodroyar.app.workreport.CompanyReportVisibility.flow(context) }.collectAsState()
+    val detector = remember { com.khodroyar.app.workreport.FiveTapDetector() }
     val en = LocalLanguage.current == "en"
     val today = remember { Jalali.today() }
     val monthPrefix = remember(today) { "${today.year}/${today.month.toString().padStart(2, '0')}" }
@@ -106,6 +112,8 @@ fun ToolsHubScreen(
         HubRow(Icons.Outlined.DocumentScanner, if (en) ToolDestination.VISION_REPORT.englishTitle else ToolDestination.VISION_REPORT.title,
             if (en) ToolDestination.VISION_REPORT.englishSubtitle else ToolDestination.VISION_REPORT.subtitle,
             { onPick(ToolDestination.VISION_REPORT) }, "hub-vision-report")
+        if (companyVisible) HubRow(Icons.Outlined.FactCheck, tr("مقایسهٔ کارکرد شرکت", "Company service counts"),
+            tr("تاریخ و تعداد سرویس · آفلاین", "Dates and service counts · offline"), onCompanyReport, "hub-company-report")
         HubRow(Icons.Outlined.CloudDone, tr("پشتیبان‌گیری", "Backup"),
             "Documents/KhodroYar" + "  |  " + when {
                 settings.autoBackupLastDate.isNotBlank() -> settings.autoBackupLastDate
@@ -113,6 +121,18 @@ fun ToolsHubScreen(
                 else -> tr("هنوز ساخته نشده", "not yet")
             }, onBackup, "hub-backup")
         Spacer(Modifier.height(12.dp))
+        // Discreet 5-tap spot: a plain version line, no ripple/role, nothing hints at a hidden feature.
+        Text("خودرویار ${com.khodroyar.app.BuildConfig.VERSION_NAME}",
+            modifier = Modifier.fillMaxWidth().testTag("hub-version")
+                .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) {
+                    if (detector.tap()) {
+                        val on = com.khodroyar.app.workreport.CompanyReportVisibility.toggle(context)
+                        android.widget.Toast.makeText(context, if (on) "مقایسهٔ کارکرد شرکت فعال شد (گزارش‌ها و ابزارها)" else "مقایسهٔ کارکرد شرکت پنهان شد",
+                            android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }.padding(vertical = 6.dp),
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }
 }
 

@@ -397,10 +397,11 @@ class OrbitUiSmokeTest {
     }
 
     @Test fun versionOneAcceptanceCannotBypassUpdatedPolicyEvenWithLockOff() = assertPreviousPolicy(1)
-    @Test fun versionTwoAcceptanceCannotBypassOpenRouterPolicyEvenWithLockOff() = assertPreviousPolicy(2)
+    @Test fun versionTwoAcceptanceCannotBypassTheCurrentPolicyEvenWithLockOff() = assertPreviousPolicy(2)
 
     @Test fun versionThreeAcceptanceCannotBypassAutomaticModelPolicy() = assertPreviousPolicy(3)
     @Test fun versionFourAcceptanceCannotBypassMultiProviderCostAndDataPolicy() = assertPreviousPolicy(4)
+    @Test fun versionEightAcceptanceCannotBypassTheOfflineAssistantPolicyNine() = assertPreviousPolicy(8)
 
     /** Exact value of a text field (placeholder text excluded). */
     private fun editableText(value: String) =

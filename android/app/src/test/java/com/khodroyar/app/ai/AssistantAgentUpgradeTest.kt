@@ -9,7 +9,7 @@ import java.math.BigDecimal
 
 /** Cloud-agent upgrade: verifiable plan, on-device memory, image-aware and replay-safe model pool. */
 class AssistantAgentUpgradeTest {
-    private val f = OpenRouterFixture
+    private val f = AgentFixture
     private class Script(vararg steps: FunctionResult) : FunctionCallingProvider {
         val replies = ArrayDeque(steps.toList()); val transcripts = mutableListOf<List<FunctionMessage>>()
         override suspend fun complete(messages: List<FunctionMessage>, onText: (String) -> Unit): FunctionResult {
@@ -83,42 +83,5 @@ class AssistantAgentUpgradeTest {
             assertTrue(store.forget(car.id)); assertNull(store.find(car.id)); assertEquals(1, store.count())
             assertTrue(store.clear()); assertEquals(0, store.count())
         } finally { dir.deleteRecursively() }
-    }
-
-    // ----- model pool -----
-    private val now = 1_800_000_000_000L
-    private val text = AIModelKey("future-provider", "test/text")
-    private val vision = AIModelKey("future-provider", "test/vision")
-    private fun model(key: AIModelKey, image: Boolean) = AIModel(key, key.id, "Future", "test", AIModelPricing(BigDecimal.ZERO, BigDecimal.ZERO, true),
-        AIModelCapability(true, 65536, imageInput = image), AIModelAuthorization.AUTHORIZED, now, "fp")
-    private class Store : AIModelEvaluationStore {
-        override fun load(scope: String) = emptyList<AIModelEvaluation>()
-        override fun save(scope: String, result: AIModelEvaluation) = Unit
-        override fun reserve(scope: String, now: Long, automatic: Boolean) = true
-    }
-    private inner class Adapter(val handler: (AIModelKey) -> FunctionResult) : AIModelAdapter {
-        override val providerId = "future-provider"
-        val requests = mutableListOf<AIModelKey>()
-        override fun invalidate() = Unit
-        override suspend fun discover(force: Boolean) = AIModelDiscovery.Found(listOf(model(text, false), model(vision, true)), now)
-        override suspend fun availability(model: AIModel, force: Boolean) = AIModelAvailability(true, now, listOf("Synthetic"), 99.0)
-        override suspend fun infer(model: AIModelKey, request: AIModelRequest, onText: (String) -> Unit): FunctionResult { requests += model; return handler(model) }
-    }
-    private fun managed(adapter: Adapter) = ManagedAIProvider(adapter, { AISelectionSettings(true, true, "acct", allowModelFallback = true) }, Store(),
-        SafePersianModelEvaluator { now }, { now })
-    private val fail = FunctionResult.Failed(AiResult.Failure(AiErrorKind.SERVER, "synthetic"))
-
-    @Test fun imageTurnsOnlyEverReachVisionCapableModels() = runBlocking {
-        val adapter = Adapter { key -> FunctionResult.Reply(FunctionMessage("assistant", "دیدم"), key.id) }
-        val image = AIImage("image/jpeg", "AAAA")
-        val result = managed(adapter).complete(listOf(FunctionMessage("user", "این فاکتور چیست؟", images = listOf(image), turnId = "t1")))
-        assertTrue(result is FunctionResult.Reply); assertEquals(listOf(vision), adapter.requests)
-    }
-
-    @Test fun imageFallbackSkipsTextOnlyModelsAndNeverSendsTheImageToThem() = runBlocking {
-        val adapter = Adapter { key -> if (key == vision) fail else error("text-only model must not receive an image") }
-        val image = AIImage("image/jpeg", "AAAA")
-        assertTrue(managed(adapter).complete(listOf(FunctionMessage("user", "رسید", images = listOf(image), turnId = "t2"))) is FunctionResult.Failed)
-        assertEquals(listOf(vision), adapter.requests)
     }
 }

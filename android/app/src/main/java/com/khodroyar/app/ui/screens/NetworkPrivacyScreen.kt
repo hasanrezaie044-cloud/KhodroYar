@@ -17,11 +17,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.khodroyar.app.ai.AiMode
-import com.khodroyar.app.ai.AiSettingsStore
-import com.khodroyar.app.ai.FastOcrApiKeyStore
-import com.khodroyar.app.ai.OpenRouterApiKeyStore
-import com.khodroyar.app.ai.ProviderApiKeyStore
 import com.khodroyar.app.core.net.NetEvent
 import com.khodroyar.app.core.net.NetService
 import com.khodroyar.app.core.net.NetworkPolicy
@@ -35,10 +30,6 @@ import java.util.Locale
 /** Whether the user has set the service up (key saved / feature on). Read locally; never sent anywhere. */
 private fun configured(context: Context, service: NetService, settings: AppSettings): Boolean = runCatching {
     when (service) {
-        NetService.GROQ -> !ProviderApiKeyStore(context, AiMode.GROQ).read().isNullOrBlank()
-        NetService.OPENROUTER -> !OpenRouterApiKeyStore(context).read().isNullOrBlank()
-        NetService.OPENROUTER_MODEL_REFRESH -> AiSettingsStore(context).load().let { it.enabled && it.mode == AiMode.OPENROUTER && it.consented }
-        NetService.FASTOCR -> FastOcrApiKeyStore(context).key() != null
         NetService.NESHAN -> settings.neshanApiKey.isNotBlank()
         NetService.NESHAN_BACKGROUND -> settings.neshanApiKey.isNotBlank()
         NetService.VISION_MODEL -> com.khodroyar.app.vision.VisionModelStore(context).allReady()
@@ -108,10 +99,6 @@ private fun NetworkPrivacyHeader() {
 private fun NetService.icon(): Pair<ImageVector, Tone> = when (this) {
     NetService.NESHAN -> Icons.Outlined.Traffic to Tone.POSITIVE
     NetService.NESHAN_BACKGROUND -> Icons.Outlined.NotificationsActive to Tone.POSITIVE
-    NetService.GROQ -> Icons.Outlined.AutoAwesome to Tone.PRIMARY
-    NetService.OPENROUTER -> Icons.Outlined.Hub to Tone.SECONDARY
-    NetService.OPENROUTER_MODEL_REFRESH -> Icons.Outlined.Sync to Tone.SECONDARY
-    NetService.FASTOCR -> Icons.Outlined.DocumentScanner to Tone.WARNING
     NetService.VISION_MODEL -> Icons.Outlined.Download to Tone.PRIMARY
     NetService.UVDOC_MODEL -> Icons.Outlined.Download to Tone.SECONDARY
 }
@@ -183,7 +170,7 @@ private fun BazaarRow() {
         details = if (!expanded) null else ({
             Text("بررسی خودکار نسخهٔ جدید هنگام ورود، از طریق ارتباط داخلی اندروید با برنامهٔ بازار؛ «بررسی به‌روزرسانی» دستی همیشه کار می‌کند.",
                 style = MaterialTheme.typography.bodySmall)
-            Text("پیوندهای neshan.org، cafebazaar.ir، console.groq.com و openrouter.ai فقط با لمس شما در مرورگر باز می‌شوند.",
+            Text("پیوندهای neshan.org و cafebazaar.ir فقط با لمس شما در مرورگر باز می‌شوند.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }),
     )

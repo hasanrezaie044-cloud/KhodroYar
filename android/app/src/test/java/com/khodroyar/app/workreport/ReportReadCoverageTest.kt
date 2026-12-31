@@ -6,7 +6,7 @@ import org.junit.Test
 class ReportReadCoverageTest {
     private val pages = listOf(ReportPage("a", "a.pdf", "A", 0), ReportPage("b", "b.pdf", "B", 0))
     private fun read(id: String, incomplete: Boolean = false, text: String = "synthetic") =
-        OcrPage(id, 1, emptyList(), text, source = ReportTextSource.FASTOCR, incomplete = incomplete)
+        OcrPage(id, 1, emptyList(), text, source = ReportTextSource.USER_TEXT, incomplete = incomplete)
 
     @Test fun onlineTextNeedsNoOfflineWordGeometryForComparison() {
         assertTrue(ReportReadCoverage.complete(pages, listOf(read("a"), read("b"))))
@@ -31,7 +31,7 @@ class ReportReadCoverageTest {
         assertTrue(ReportReadCoverage.complete(listOf(pages[0]), listOf(old)))
     }
     @Test fun gapWarnsWithoutFillingAnyDatesOrRowsFromAppCounts() {
-        val rows = FastOcrReportText.parsePage("a", 1, "7 1405/05/10 شهر الف شهر ب 40 .\n10 1405/05/12 شهر ب شهر الف 95 .")
+        val rows = CompanyReportText.parsePage("a", 1, "7 1405/05/10 شهر الف شهر ب 40 .\n10 1405/05/12 شهر ب شهر الف 95 .")
         val messages = ReportReadCoverage.warnings(pages, listOf(read("a")), rows)
         assertEquals(2, rows.size)
         assertTrue(messages.any { it.contains("8، 9") })
@@ -46,7 +46,7 @@ class ReportReadCoverageTest {
     }
     @Test fun pageRowSafetyLimitIsDisclosedInsteadOfClaimingCompleteExtraction() {
         val page = pages.first()
-        val rows = List(FastOcrReportText.MAX_ROWS_PER_PAGE) { ReportRow("r$it", page.id, 1, it, "synthetic", date = "1405/07/05", count = "1", kind = ReportRowKind.SERVICE) }
+        val rows = List(CompanyReportText.MAX_ROWS_PER_PAGE) { ReportRow("r$it", page.id, 1, it, "synthetic", date = "1405/07/05", count = "1", kind = ReportRowKind.SERVICE) }
         assertTrue(ReportReadCoverage.warnings(listOf(page), listOf(read(page.id)), rows).any { it.contains("سقف ردیف") })
     }
 

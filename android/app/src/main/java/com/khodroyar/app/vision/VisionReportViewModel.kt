@@ -93,6 +93,9 @@ class VisionReportViewModel(app: Application) : AndroidViewModel(app) {
             diag.meta("userQuarterTurns", quarterTurns)
             fun fail(text: String) { message = text; diag.fail(text) }
             try {
+                // 7.2.0: reader priority — the offline assistant stops and frees its copy of the model before reading
+                // starts, and cannot load again until readerDone() below. The reading itself is unchanged.
+                com.khodroyar.app.ai.local.LocalModelHost.yieldToReader()
                 val prepared = withContext(Dispatchers.Default) { pipeline.prepare(uri, quarterTurns, diag) { p -> progress = p } }
                 notes = prepared.notes
                 signature = prepared.grid.takeIf { it.ruled }?.columnSignature()
@@ -144,6 +147,7 @@ class VisionReportViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 fail("خواندن انجام نشد (${e.javaClass.simpleName}: ${e.message.orEmpty().take(200)}).")
             } finally {
+                com.khodroyar.app.ai.local.LocalModelHost.readerDone()
                 diag.listener = null
                 progress = null
             }

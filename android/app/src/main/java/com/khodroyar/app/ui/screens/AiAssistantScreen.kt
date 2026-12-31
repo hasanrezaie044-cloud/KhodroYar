@@ -42,14 +42,15 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.khodroyar.app.core.net.NetService
-import com.khodroyar.app.core.net.NetworkPolicy
 import com.khodroyar.app.ai.*
 import com.khodroyar.app.ui.components.ConfirmDialog
 import com.khodroyar.app.ui.components.LocalToast
 import kotlinx.coroutines.delay
 
-/** The visual changes are deliberately local to chat and its options panel, not the app shell. */
+/**
+ * The visual changes are deliberately local to chat and its options panel, not the app shell.
+ * 7.2.0: two on-device assistants (offline Qwen / internal); no provider, key, consent, model catalogue or upload.
+ */
 @Composable
 fun AiAssistantScreen(vm: AiAssistantViewModel = viewModel(), onNavigate: (AgentSection) -> Unit = {}, onBack: () -> Unit = {}, initialSheet: String? = null) {
     val context = LocalContext.current
@@ -58,45 +59,29 @@ fun AiAssistantScreen(vm: AiAssistantViewModel = viewModel(), onNavigate: (Agent
     val keyboard = LocalSoftwareKeyboardController.current
     val settings = vm.settings
     var showSettings by remember { mutableStateOf(initialSheet == "settings") }
-    var confirmImageSend by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
-    var showModels by remember { mutableStateOf(false) }
-    var showAttachments by remember { mutableStateOf(false) }
+    var showModes by remember { mutableStateOf(false) }
     var showHistory by remember { mutableStateOf(false) }
     var showTasks by remember { mutableStateOf(initialSheet == "tasks") }
     var showMemory by remember { mutableStateOf(false) }
     var confirmNew by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
     var deleteConversation by remember { mutableStateOf<Conversation?>(null) }
-    var cameraCapture by rememberSaveable { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
 
-    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let { vm.attachImage(it) } }
-    val file = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { vm.attachImage(it) } }
-    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
-        cameraCapture?.let { saved ->
-            val uri = Uri.parse(saved)
-            if (success) vm.attachImage(uri, fromCamera = true) else vm.imageStore.discardCamera(uri)
-        }
-        cameraCapture = null
-    }
-    // 7.0.8: CAMERA is declared now (report scanner), so the system camera needs the permission first.
-    val cameraGate = com.khodroyar.app.ui.components.rememberCameraGate { toast.show("بدون اجازهٔ دوربین عکس گرفته نمی‌شود") }
     val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { text ->
             vm.editDraft(listOf(vm.draftText, text).filter { it.isNotBlank() }.joinToString(" "))
         }
     }
     LaunchedEffect(vm.navigation) { vm.navigation?.let { vm.consumeNavigation(); onNavigate(it) } }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(AIModelHealthMonitor.FOREGROUND_REFRESH_MS)
-            if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) vm.refreshModels(explicit = false)
-        }
+    // Back from the reader (model downloaded / reading finished): re-check the local model state. No network.
+    DisposableEffect(lifecycle) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_RESUME) vm.refreshStatus() }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(showSettings) { if (showSettings) vm.refreshModels(explicit = false) }
-    LaunchedEffect(vm.modelState.notice) { vm.modelState.notice?.let { toast.show(it); vm.dismissModelNotice() } }
     val extraRows = (if (vm.streamingText.isNotBlank()) 1 else 0) + (if (vm.pending != null) 1 else 0) + (if (vm.busy) 1 else 0) + (if (vm.canContinue) 1 else 0)
     LaunchedEffect(vm.messages.size, extraRows, vm.streamingText.length / 120) {
         val total = vm.messages.size + extraRows
@@ -106,25 +91,30 @@ fun AiAssistantScreen(vm: AiAssistantViewModel = viewModel(), onNavigate: (Agent
         (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("khodroyar-ai", text))
         toast.show("متن کپی شد")
     }
-    fun settingsFromPanel() { showModels = false; showMenu = false; showSettings = true }
+    fun settingsFromPanel() { showModes = false; showMenu = false; showSettings = true }
+    val openReader = { showModes = false; onNavigate(AgentSection.VISION_READER) }
 
     Column(Modifier.fillMaxSize().imePadding().testTag("ai-agent-screen")) {
-        CompactAssistantBar(vm, onBack, onModels = { showModels = true; vm.refreshModels(explicit = false) }, onOptions = { showMenu = true })
+        CompactAssistantBar(vm, onBack, onModels = { vm.refreshStatus(); showModes = true }, onOptions = { showMenu = true })
         if (settings.mode == AiMode.LOCAL) AgentDraftBar(vm.localContext, onCancel = { if (vm.pending != null) vm.cancelPending() else vm.send("لغو") })
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
                 !settings.enabled && vm.pending == null -> DisabledCard(onEnable = { vm.saveSettings(settings.copy(enabled = true)) })
-                vm.messages.isEmpty() && !vm.busy && vm.pending == null -> ChatWelcome(vm.connection, { showSettings = true }, vm::send)
+                vm.messages.isEmpty() && !vm.busy && vm.pending == null -> ChatWelcome(settings.mode, vm.qwenAvailability, openReader,
+                    onLocal = { vm.selectMode(AiMode.LOCAL) }, onExample = vm::send)
                 else -> LazyColumn(state = listState, modifier = Modifier.fillMaxSize().testTag("ai-chat-list"),
                     contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     items(vm.messages, key = { it.id }) { entry ->
-                        Bubble(entry, vm.imageStore, onImage = vm::reuseImage, onCopy = ::copyText)
+                        Bubble(entry, vm.imageStore, onImage = {}, onCopy = ::copyText)
                     }
                     vm.pending?.let { p -> item(key = "pending") { ConfirmCard(p, vm::confirmPending, vm::cancelPending) } }
                     if (vm.streamingText.isNotBlank()) item(key = "stream") {
                         Bubble(ChatEntry("stream", ChatRole.ASSISTANT, vm.streamingText, 0L), vm.imageStore, {}, {})
                     }
-                    if (vm.busy) item(key = "busy") { TypingBubble(!vm.executingAction, vm::stop) }
+                    if (vm.busy) item(key = "busy") {
+                        TypingBubble(!vm.executingAction, vm::stop,
+                            loading = settings.mode == AiMode.QWEN && vm.modelPhase == com.khodroyar.app.ai.local.LocalModelHost.Phase.LOADING)
+                    }
                     if (vm.canContinue) item(key = "continue") {
                         OutlinedButton(onClick = vm::continueTurn, enabled = !vm.networkBusy, modifier = Modifier.testTag("ai-continue")) {
                             Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("ادامهٔ بررسی")
@@ -134,32 +124,26 @@ fun AiAssistantScreen(vm: AiAssistantViewModel = viewModel(), onNavigate: (Agent
             }
         }
         vm.failure?.let { f ->
-            ChatFailureNotice(settings.mode, f, !vm.networkBusy, vm::retry,
-                onModel = { showModels = true; vm.refreshModels(explicit = false) }, onDismiss = vm::dismissFailure)
+            ChatFailureNotice(settings.mode, f, !vm.networkBusy, vm::retry, onLocal = vm::useLocalMode,
+                onReader = openReader, onDismiss = vm::dismissFailure)
         }
         if (settings.mode == AiMode.LOCAL) AgentSuggestions(vm.localContext.suggestions,
             enabled = settings.enabled && !vm.busy && !vm.savingSettings, onPick = vm::send)
-        if (settings.enabled && settings.mode != AiMode.LOCAL) OutboundIndicator(settings.mode)
+        if (settings.enabled && settings.mode == AiMode.QWEN) OfflineIndicator(vm.qwenAvailability, vm.qwenUnsupportedReason)
         ChatComposer(value = vm.draftText, onChange = vm::editDraft,
             image = vm.draftImage?.let(vm.imageStore::file), imageLoading = vm.imageLoading,
             enabled = settings.enabled && !vm.networkBusy && (vm.pending == null || settings.mode == AiMode.LOCAL), busy = vm.busy,
             placeholder = if (vm.pending != null && settings.mode != AiMode.LOCAL) "ابتدا تأیید یا لغو کنید" else "پیام شما…",
-            onAdd = { showAttachments = true }, onRemoveImage = vm::removeDraftImage,
-            onSend = {
-                focusManager.clearFocus(); keyboard?.hide()
-                // A photo/document leaves the phone only after its own confirmation.
-                if (settings.mode != AiMode.LOCAL && vm.draftImage != null && !vm.imageWouldBeRejected) confirmImageSend = true else vm.sendDraft()
-            },
+            onAdd = {}, onRemoveImage = vm::removeDraftImage, allowAttach = vm.acceptsImages,
+            onSend = { focusManager.clearFocus(); keyboard?.hide(); vm.sendDraft() },
             onVoice = {
                 try { voice.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                     .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fa-IR").putExtra(RecognizerIntent.EXTRA_PROMPT, "پیام شما")) }
                 catch (_: Exception) { toast.show("تایپ صوتی در دسترس نیست") }
             })
     }
-    if (showModels) ChatModelSheet(settings.mode, vm.modelState, vm.modelState.active?.id ?: settings.modelFor(),
-        busy = vm.networkBusy || vm.pending != null, onProvider = { vm.selectChatProvider(it) },
-        onPick = { id -> vm.selectChatModel(settings.mode, id) { showModels = false } }, onRefresh = { vm.refreshModels() },
-        onSettings = ::settingsFromPanel, onDismiss = { showModels = false })
+    if (showModes) ChatModeSheet(settings.mode, vm.qwenAvailability, vm.qwenUnsupportedReason, busy = vm.networkBusy || vm.pending != null,
+        onMode = { vm.selectMode(it); showModes = false }, onOpenReader = openReader, onSettings = ::settingsFromPanel, onDismiss = { showModes = false })
     if (showMenu) ChatOptionsSheet(taskCount = vm.automations.size, enabled = !vm.executingAction,
         onNew = { showMenu = false; if (vm.messages.isEmpty()) vm.newChat() else confirmNew = true },
         onHistory = { showMenu = false; vm.loadHistory(); showHistory = true },
@@ -170,43 +154,13 @@ fun AiAssistantScreen(vm: AiAssistantViewModel = viewModel(), onNavigate: (Agent
         onSave = vm::saveMemory, onDelete = { vm.deleteMemory(it.id) }, onCancelTask = { vm.cancelTask(it.id) },
         onDeleteTask = { vm.deleteTask(it.id) }, onDismissMessage = vm::dismissMemoryMessage,
         onDismiss = { showMemory = false; vm.dismissMemoryMessage() })
-    if (showAttachments) ChatAttachmentSheet(
-        onCamera = {
-            showAttachments = false
-            cameraGate {
-                try { val uri = vm.imageStore.cameraUri(); cameraCapture = uri.toString(); camera.launch(uri) }
-                catch (_: Exception) { cameraCapture?.let { vm.imageStore.discardCamera(Uri.parse(it)) }; cameraCapture = null; toast.show("دوربین در دسترس نیست") }
-            }
-        }, onGallery = {
-            showAttachments = false
-            try { gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
-            catch (_: Exception) { toast.show("گالری باز نشد") }
-        }, onFile = {
-            showAttachments = false
-            try { file.launch(arrayOf("image/jpeg", "image/png", "image/webp")) }
-            catch (_: Exception) { toast.show("انتخاب فایل باز نشد") }
-        }, onDismiss = { showAttachments = false })
     if (showTasks) AutomationManagerSheet(vm.automations, vm.automationStorageError,
         onToggle = { showTasks = false; vm.setAutomation(it.id, !it.enabled) }, onEdit = { showTasks = false; vm.editAutomation(it.id) },
         onRemove = { showTasks = false; vm.removeAutomation(it.id) },
         onCreate = { showTasks = false; if (settings.mode != AiMode.LOCAL) vm.useLocalMode(); vm.send("روزای کاری هزینه قهوه‌مو ثبت کن") }, onDismiss = { showTasks = false })
-    if (vm.needsConsent) ConsentDialog(settings, vm::acceptConsent, vm::declineConsent)
-    if (confirmImageSend) {
-        val provider = AIProviderRegistry.get(settings.mode)
-        AlertDialog(onDismissRequest = { confirmImageSend = false }, modifier = Modifier.testTag("ai-image-send-confirm"),
-            title = { Text("ارسال تصویر به ${provider.title}؟") },
-            text = { Text("تصویر پیوست‌شده (بدون اطلاعات مکان و EXIF) همراه پیام به ${provider.title} (${outboundDomain(settings.mode)}) ارسال می‌شود. تصویر ممکن است نام، مبلغ یا اطلاعات شخصی داشته باشد؛ فقط در صورت اطمینان ادامه دهید.") },
-            confirmButton = { Button(onClick = { confirmImageSend = false; vm.sendDraft() }, modifier = Modifier.testTag("ai-image-send-ok")) { Text("ارسال") } },
-            dismissButton = { TextButton(onClick = { confirmImageSend = false }) { Text("انصراف") } })
-    }
-    if (showSettings && !vm.needsConsent) AIProviderSettingsDialog(current = settings, message = vm.testMessage,
-        hasKey = vm.hasOpenRouterKey, models = vm.modelState, onRefresh = { vm.refreshModels() }, saving = vm.networkBusy,
-        error = vm.settingsError, diagnostics = vm.diagnostics, ledger = vm.usageLedger,
-        onClearHistory = { showSettings = false; confirmClear = true },
-        onEvaluate = { new, key, forget -> vm.configure(new, key, forget) { vm.testModels() } },
-        onTest = { new, key, forget -> vm.configure(new, key, forget) { vm.testConnection() } },
-        onSave = { new, key, forget -> vm.configure(new, key, forget) { vm.clearTestMessage(); vm.clearSettingsError(); showSettings = false } },
-        onDismiss = { vm.clearTestMessage(); vm.clearSettingsError(); showSettings = false })
+    if (showSettings) AssistantSettingsDialog(settings, vm.qwenAvailability, vm.qwenUnsupportedReason,
+        onSave = { vm.saveSettings(it); showSettings = false }, onClearHistory = { showSettings = false; confirmClear = true },
+        onOpenReader = { showSettings = false; openReader() }, onDismiss = { showSettings = false })
     if (showHistory) HistoryDialog(vm.history, onOpen = { vm.openConversation(it); showHistory = false },
         onDelete = { deleteConversation = it }, onDismiss = { showHistory = false })
     deleteConversation?.let { c -> ConfirmDialog(title = "حذف گفتگو", message = "این گفتگو و تصویرهای بدون استفادهٔ آن از این دستگاه حذف شوند؟ سوابق برنامه تغییری نمی‌کند.",
@@ -219,7 +173,6 @@ fun AiAssistantScreen(vm: AiAssistantViewModel = viewModel(), onNavigate: (Agent
 
 @Composable
 private fun CompactAssistantBar(vm: AiAssistantViewModel, onBack: () -> Unit, onModels: () -> Unit, onOptions: () -> Unit) {
-    val model = vm.modelState.models.firstOrNull { it.model.key.id == (vm.modelState.active?.id ?: vm.settings.modelFor()) }?.model
     val local = vm.settings.mode == AiMode.LOCAL
     Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.testTag("ai-chat-toolbar")) {
         Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -229,11 +182,10 @@ private fun CompactAssistantBar(vm: AiAssistantViewModel, onBack: () -> Unit, on
                 Surface(onClick = onModels, enabled = !vm.networkBusy && !vm.executingAction, shape = CircleShape, color = Color.Transparent,
                     modifier = Modifier.testTag("ai-chat-model-picker")) {
                     Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        ChatBrandIcon(if (local) "local" else model?.let { ChatModelPresentation.brand(it).first } ?: AIProviderRegistry.get(vm.settings.mode).id, Modifier.size(16.dp))
-                        Text(if (local) "دستیار آفلاین" else model?.name?.substringAfter(": ") ?: "انتخاب مدل", modifier = Modifier.weight(1f, fill = false),
-                            maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium.copy(textDirection = TextDirection.Content),
+                        ChatBrandIcon(if (local) "local" else "qwen", Modifier.size(16.dp))
+                        Text(if (local) "دستیار داخلی" else "هوش آفلاین Qwen", modifier = Modifier.weight(1f, fill = false),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (model != null) Text(ChatModelPresentation.capacity(model.capability.contextLength), style = MaterialTheme.typography.labelSmall)
                         Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(16.dp))
                     }
                 }
@@ -244,7 +196,7 @@ private fun CompactAssistantBar(vm: AiAssistantViewModel, onBack: () -> Unit, on
 }
 
 @Composable
-private fun ChatWelcome(state: ConnectionState, onSettings: () -> Unit, onExample: (String) -> Unit) {
+private fun ChatWelcome(mode: AiMode, qwen: QwenAvailability, onReader: () -> Unit, onLocal: () -> Unit, onExample: (String) -> Unit) {
     Column(Modifier.fillMaxSize().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Surface(shape = RoundedCornerShape(26.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
             Icon(Icons.Outlined.AutoAwesome, null, Modifier.padding(20.dp).size(32.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
@@ -252,10 +204,17 @@ private fun ChatWelcome(state: ConnectionState, onSettings: () -> Unit, onExampl
         Spacer(Modifier.height(24.dp))
         Text("چی برات انجام بدم؟", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
         Spacer(Modifier.height(24.dp))
-        listOf("گزارش این ماه", "وضعیت خودرو", "راهنما").forEach { title ->
+        (if (mode == AiMode.QWEN) listOf("مصرف سوختم این ماه چطور بود؟", "سرویس بعدی خودرو کی است؟", "هزینه‌های غیرعادی را پیدا کن")
+            else listOf("گزارش این ماه", "وضعیت خودرو", "راهنما")).forEach { title ->
             SuggestionChip(onClick = { onExample(title) }, label = { Text(title) })
         }
-        if (state == ConnectionState.NOT_CONFIGURED || state == ConnectionState.NEEDS_CONSENT) TextButton(onSettings) { Text("تنظیم اتصال") }
+        if (mode == AiMode.QWEN && qwen == QwenAvailability.NOT_DOWNLOADED) {
+            Spacer(Modifier.height(12.dp))
+            Text("مدل هوش آفلاین همان فایل گزارش‌خوان هوشمند است و هنوز دانلود نشده.", textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            TextButton(onReader, Modifier.testTag("ai-welcome-reader")) { Text("دانلود از گزارش‌خوان") }
+            TextButton(onLocal, Modifier.testTag("ai-welcome-local")) { Text("فعلاً دستیار داخلی") }
+        }
     }
 }
 
@@ -294,66 +253,86 @@ private fun Bubble(entry: ChatEntry, imageStore: ChatImageStore, onImage: (ChatI
 }
 
 @Composable
-private fun TypingBubble(canStop: Boolean, onStop: () -> Unit) {
+private fun TypingBubble(canStop: Boolean, onStop: () -> Unit, loading: Boolean = false) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-        Text(if (canStop) "در حال پاسخ…" else "در حال انجام عملیات…", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(if (loading) "بارگذاری هوش آفلاین روی گوشی… (چند ثانیه)" else if (canStop) "در حال پاسخ…" else "در حال انجام عملیات…", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (canStop) TextButton(onStop) { Text("توقف") }
     }
 }
 
-private fun outboundDomain(mode: AiMode): String = when (mode) {
-    AiMode.GROQ -> NetService.GROQ.domain
-    else -> NetService.OPENROUTER.domain
-}
-
-/** Always-visible statement of who receives the next message, or why nothing can be sent. */
+/** Always-visible statement that nothing leaves the phone, or why the offline model cannot answer right now. */
 @Composable
-private fun OutboundIndicator(mode: AiMode) {
-    val policy by NetworkPolicy.state.collectAsState()
-    val service = if (mode == AiMode.GROQ) NetService.GROQ else NetService.OPENROUTER
-    val block = policy.blockReason(service)
+private fun OfflineIndicator(state: QwenAvailability, reason: String) {
+    val ok = state == QwenAvailability.READY
     Text(
-        block?.let { it.messageFa + " (تنظیمات › اتصالات اینترنت و حریم خصوصی)" }
-            ?: "پیام بعدی به ${AIProviderRegistry.get(mode).title} · ${service.domain} ارسال می‌شود؛ شماره تلفن، ایمیل و شمارهٔ کارت در نتایج ابزارها پنهان می‌شود.",
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 2.dp).testTag("ai-outbound-indicator"),
+        if (ok) "هوش آفلاین · روی همین گوشی؛ پیام و سوابق به اینترنت نمی‌روند." else "هوش آفلاین: " + qwenStatusText(state, reason),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 2.dp).testTag("ai-offline-indicator"),
         style = MaterialTheme.typography.labelSmall,
-        color = if (block != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+        color = if (ok) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
     )
 }
 
 @Composable
-private fun ChatFailureNotice(mode: AiMode, failure: AiResult.Failure, enabled: Boolean, onRetry: () -> Unit, onModel: () -> Unit, onDismiss: () -> Unit) {
-    val title = AIProviderRegistry.get(mode).title
-    val message = when (failure.kind) {
-        AiErrorKind.RATE_LIMITED -> "$title: سهمیه یا ظرفیت سرویس فعلاً کافی نیست؛ صبر کنید یا مدل دیگری انتخاب کنید."
-        AiErrorKind.CREDIT_EXHAUSTED -> "$title: اعتبار حساب کافی نیست؛ مدل را دستی انتخاب کنید."
-        AiErrorKind.UNAUTHORIZED -> "$title: کلید یا مجوز حساب پذیرفته نشد."
-        AiErrorKind.GUARDRAIL_REJECTED -> "$title: دسترسی حساب یا منطقه مجاز نیست."
-        else -> "$title: ${failure.message}"
-    }
+private fun ChatFailureNotice(mode: AiMode, failure: AiResult.Failure, enabled: Boolean, onRetry: () -> Unit, onLocal: () -> Unit,
+    onReader: () -> Unit, onDismiss: () -> Unit) {
+    val title = if (mode == AiMode.LOCAL) "دستیار داخلی" else "هوش آفلاین"
     Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = Modifier.padding(horizontal = 16.dp).testTag("ai-provider-notice")) {
         Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(message, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            if (enabled && failure.kind !in ProviderFailurePolicy.NEVER_RETRY && failure.kind !in setOf(AiErrorKind.NOT_CONFIGURED, AiErrorKind.NOT_FOUND, AiErrorKind.MODEL_INVALID))
+            Text("$title: ${failure.message}", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, maxLines = 4, overflow = TextOverflow.Ellipsis)
+            if (enabled && failure.kind !in ProviderFailurePolicy.NEVER_RETRY && failure.kind !in setOf(AiErrorKind.NOT_CONFIGURED, AiErrorKind.MODEL_INVALID))
                 IconButton(onRetry, Modifier.size(40.dp)) { Icon(Icons.Outlined.Refresh, "تلاش دوباره", Modifier.size(20.dp)) }
-            IconButton(onModel, enabled = enabled, modifier = Modifier.size(40.dp)) { Icon(Icons.Outlined.Tune, "انتخاب مدل", Modifier.size(20.dp)) }
+            if (mode == AiMode.QWEN && failure.kind == AiErrorKind.NOT_CONFIGURED)
+                IconButton(onReader, enabled = enabled, modifier = Modifier.size(40.dp).testTag("ai-failure-reader")) { Icon(Icons.Outlined.DocumentScanner, "گزارش‌خوان هوشمند", Modifier.size(20.dp)) }
+            if (mode == AiMode.QWEN)
+                IconButton(onLocal, enabled = enabled, modifier = Modifier.size(40.dp).testTag("ai-failure-local")) { Icon(Icons.Outlined.OfflineBolt, "پاسخ با دستیار داخلی", Modifier.size(20.dp)) }
             IconButton(onDismiss, Modifier.size(36.dp)) { Icon(Icons.Outlined.Close, "بستن پیام", Modifier.size(17.dp)) }
         }
     }
 }
 
+/** Device-local assistant preferences (replaces the online connection/key/model dialog). */
 @Composable
-private fun ConsentDialog(settings: AiSettings, onAccept: () -> Unit, onDecline: () -> Unit) {
-    val provider = AIProviderRegistry.get(settings.mode)
-    AlertDialog(onDismissRequest = onDecline, title = { Text("اجازهٔ ارسال به ${provider.title}") },
-        text = { Text("پیام و زمینهٔ همین گفتگو، تصویر انتخابی شما و نتیجهٔ لازم ابزارهای فعال به همین اتصال ارسال می‌شوند. کل دیتابیس یا فایل نامرتبط ارسال نمی‌شود. تاریخچه روی دستگاه است؛ کلید با Android Keystore رمزنگاری می‌شود.\n\n" +
-            provider.conditions + "\n" + provider.iran + "\n\nآزمون مدل فقط با تأیید جداگانه است؛ در سلام، گفتگو یا پس‌زمینه اجرا نمی‌شود. برنامه محدودیت مصرف، خرید یا ارتقای حساب ندارد؛ هزینه و سهمیهٔ واقعی تابع حساب سرویس است. اتصال یا مدل پولی خودکار جایگزین نمی‌شود.\n\n" +
-            "هر ثبت، ویرایش یا حذف اطلاعات برنامه تأیید جداگانه می‌خواهد. پس از تغییر اتصال یا کلید، تاریخچهٔ اتصال دیگر خودکار ارسال نمی‌شود.",
-            modifier = Modifier.verticalScroll(rememberScrollState()).testTag("openrouter-consent")) },
-        confirmButton = { Button(onAccept) { Text("موافقم و ادامه") } }, dismissButton = { TextButton(onDecline) { Text("انصراف") } })
+private fun AssistantSettingsDialog(current: AiSettings, qwen: QwenAvailability, qwenReason: String, onSave: (AiSettings) -> Unit,
+    onClearHistory: () -> Unit, onOpenReader: () -> Unit, onDismiss: () -> Unit) {
+    var enabled by remember { mutableStateOf(current.enabled) }
+    var mode by remember { mutableStateOf(current.mode) }
+    var tools by remember { mutableStateOf(current.usage.toolsEnabled) }
+    var history by remember { mutableStateOf(current.usage.saveHistory) }
+    AlertDialog(onDismissRequest = onDismiss, modifier = Modifier.testTag("ai-settings-dialog"),
+        title = { Text("تنظیمات دستیار") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SettingSwitch("دستیار فعال باشد", enabled, "ai-setting-enabled") { enabled = it }
+                Text("نوع دستیار", style = MaterialTheme.typography.titleSmall)
+                listOf(AiMode.QWEN to "هوش آفلاین Qwen (گفتگوی آزاد)", AiMode.LOCAL to "دستیار داخلی (دستورهای کوتاه، بدون مدل)").forEach { (m, label) ->
+                    Row(Modifier.fillMaxWidth().testTag("ai-setting-mode-${m.name}"), verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = mode == m, onClick = { mode = m }); Text(label, Modifier.weight(1f))
+                    }
+                }
+                Text("وضعیت مدل: " + qwenStatusText(qwen, qwenReason), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (qwen == QwenAvailability.NOT_DOWNLOADED) TextButton(onOpenReader) { Text("رفتن به گزارش‌خوان برای دانلود مدل") }
+                SettingSwitch("اجازهٔ خواندن و پیشنهاد ثبت از سوابق (ابزارها)", tools, "ai-setting-tools") { tools = it }
+                SettingSwitch("ذخیرهٔ تاریخچهٔ گفتگو روی گوشی", history, "ai-setting-history") { history = it }
+                Text("هر ثبت، ویرایش یا حذف فقط با دکمهٔ تأیید انجام می‌شود. مدل هوش آفلاین همان فایل گزارش‌خوان است؛ هنگام کار گزارش‌خوان، دستیار صبر می‌کند و پس از دو دقیقه بی‌کاری حافظه آزاد می‌شود.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton(onClearHistory) { Text("پاک کردن تاریخچه و حافظهٔ دستیار", color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = { Button(onClick = { onSave(current.copy(enabled = enabled, mode = mode, usage = current.usage.copy(toolsEnabled = tools, saveHistory = history))) },
+            modifier = Modifier.testTag("ai-settings-save")) { Text("ذخیره") } },
+        dismissButton = { TextButton(onDismiss) { Text("انصراف") } })
 }
+
+@Composable
+private fun SettingSwitch(label: String, checked: Boolean, tag: String, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Switch(checked = checked, onCheckedChange = onChange, modifier = Modifier.testTag(tag))
+    }
+}
+
 @Composable
 private fun ConfirmCard(p: PendingAction, onConfirm: () -> Unit, onCancel: () -> Unit) {
     val danger = p.destructive

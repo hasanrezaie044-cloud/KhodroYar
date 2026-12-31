@@ -30,6 +30,7 @@ class AppAgentTools(context: Context, private val repo: AppRepository) : AgentTo
     private val records = SafeRecordTools(repo)
     private val domain = DomainAgentTools(app, repo)
     private val serviceRecords = ServiceRecordTools(repo)
+    private val insights = InsightAgentTools(repo)
     private val store = AutomationStore.get(app)
     private val extraNames = (AutomationToolSpecs.tools + DailyToolSpecs.tools).map { it.name }.toSet()
 
@@ -42,6 +43,7 @@ class AppAgentTools(context: Context, private val repo: AppRepository) : AgentTo
     }
 
     override suspend fun prepare(call: ValidatedCall): ValidatedCall {
+        if (call.spec.name in InsightToolSpecs.names) return call
         if (call.spec.name in AssistantToolSpecs.names) return assistant.prepare(call)
         if (call.spec.name in DomainToolSpecs.names) return domain.prepare(call)
         if (call.spec.name in ServiceCommandSpecs.names) return serviceRecords.prepare(call)
@@ -102,6 +104,7 @@ class AppAgentTools(context: Context, private val repo: AppRepository) : AgentTo
     }
 
     override fun describe(call: ValidatedCall): String = when (call.spec.name) {
+        in InsightToolSpecs.names -> insights.describe(call)
         in AssistantToolSpecs.names -> assistant.describe(call)
         in DomainToolSpecs.names -> domain.describe(call)
         in ServiceCommandSpecs.names -> serviceRecords.describe(call)
@@ -120,10 +123,12 @@ class AppAgentTools(context: Context, private val repo: AppRepository) : AgentTo
         else -> records.describe(call)
     }
 
-    override suspend fun describeTarget(call: ValidatedCall): String? = if (call.spec.name in AssistantToolSpecs.names) assistant.describeTarget(call) else if (call.spec.name in DomainToolSpecs.names) domain.describeTarget(call) else if (call.spec.name in ServiceCommandSpecs.names) serviceRecords.describeTarget(call) else if (call.spec.name == "remove_automation_rule")
+    override suspend fun describeTarget(call: ValidatedCall): String? = if (call.spec.name in InsightToolSpecs.names) null else if (call.spec.name in AssistantToolSpecs.names) assistant.describeTarget(call) else if (call.spec.name in DomainToolSpecs.names) domain.describeTarget(call) else if (call.spec.name in ServiceCommandSpecs.names) serviceRecords.describeTarget(call) else if (call.spec.name == "remove_automation_rule")
         store.rules.value.singleOrNull { it.id == call.str("id") }?.let { ruleSummary(it) } else records.describeTarget(call)
 
     override suspend fun execute(call: ValidatedCall): ToolOutcome {
+        if (call.spec.name in InsightToolSpecs.names) return insights.execute(call)
+        if (call.spec.name == "compare_company_report" && !com.khodroyar.app.workreport.CompanyReportVisibility.isVisible(app)) return ToolOutcome(false, HIDDEN_COMPANY)
         if (call.spec.name in AssistantToolSpecs.names) return assistant.execute(call)
         if (call.spec.name in DomainToolSpecs.names) return domain.execute(call)
         if (call.spec.name in ServiceCommandSpecs.names) return serviceRecords.execute(call)
@@ -181,7 +186,11 @@ class AppAgentTools(context: Context, private val repo: AppRepository) : AgentTo
                 else rows.joinToString("\n\n") { rule -> "${rule.title}: ${rule.health(now, holidays).label}\nآخرین ثبت تأییدشده: ${rule.lastDate.ifBlank { "ندارد" }}\nآخرین نتیجه: ${rule.lastMessage}" } +
                     "\nزمان‌بندی اندروید تقریبی است؛ منتظر بودن به‌معنای خطای قطعی نیست. روزهای ازدست‌رفته خودکار جبران نمی‌شوند.")
         }
-        "open_app_section" -> AgentSection.fromWire(c.str("section"))?.let { ToolOutcome(true, "بازکردن بخش ${it.label}", it) }
+        "open_app_section" -> AgentSection.fromWire(c.str("section"))?.let {
+            // 7.2.0: the hidden company comparison is not reachable from the assistant while it is turned off.
+            if (it == AgentSection.WORK_REPORT && !com.khodroyar.app.workreport.CompanyReportVisibility.isVisible(app)) ToolOutcome(false, HIDDEN_COMPANY)
+            else ToolOutcome(true, "بازکردن بخش ${it.label}", it)
+        }
             ?: ToolOutcome(false, "بخش مجاز پیدا نشد.")
         "list_automations" -> ToolOutcome(!store.storageError, if (store.storageError) "فایل قوانین قابل خواندن نیست؛ هیچ قانون مخفیانه فعال نمی‌شود."
             else if (store.rules.value.isEmpty()) "هنوز کار خودکاری ندارید. مثلاً بگویید: روزای کاری هزینه قهوه‌مو ثبت کن."
@@ -301,6 +310,7 @@ class AppAgentTools(context: Context, private val repo: AppRepository) : AgentTo
     private fun userCheck(condition: Boolean, message: String) { if (!condition) throw AgentUserException(message) }
 
     companion object {
+        private const val HIDDEN_COMPANY = "بخش «مقایسهٔ کارکرد شرکت» در این گوشی غیرفعال است؛ چیزی خوانده یا تغییر نکرد."
         fun ruleSummary(r: AutomationRule): String = buildString {
             append(r.title)
             if (r.kind == RuleKind.EXPENSE) append(" · ").append(Analytics.formatNumber(r.amount)).append(" تومان در هر نوبت")

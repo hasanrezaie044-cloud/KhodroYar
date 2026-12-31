@@ -97,6 +97,7 @@ object VisionModelManager {
         val running = job
         scope.launch {
             running?.cancelAndJoin()   // never delete under a still-writing download
+            com.khodroyar.app.ai.local.LocalModelHost.release()   // 7.2.0: the assistant never keeps a deleted file mapped
             VisionModelStore(app).delete()
             job = null
             _state.value = State.NotDownloaded(VisionModelManifest.totalBytes, VisionModelStore(app).freeBytes(), 0)

@@ -8,6 +8,11 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.khodroyar.app.data.repo.AppRepository
+import com.khodroyar.app.ai.local.AgentNative
+import com.khodroyar.app.ai.local.HostQwenRuntime
+import com.khodroyar.app.ai.local.LocalModelHost
+import com.khodroyar.app.ai.local.LocalQwenProvider
+import com.khodroyar.app.ai.local.QwenRuntime
 import com.khodroyar.app.automation.AutomationRule
 import com.khodroyar.app.automation.AutomationStore
 import com.khodroyar.app.notifications.AgentAutomationScheduler
@@ -25,35 +30,29 @@ import kotlin.coroutines.coroutineContext
 
 enum class ConnectionState { LOCAL, READY, UNKNOWN, CHECKING, ONLINE, OFFLINE, NOT_CONFIGURED, NEEDS_CONSENT, DISABLED, ERROR }
 
+/** 7.2.0: availability of the offline Qwen intelligence (the reader's model file, the native engine, the reader's priority). */
+enum class QwenAvailability { READY, NOT_DOWNLOADED, UNSUPPORTED, READER_BUSY }
+
+/**
+ * 7.2.0 — two on-device assistants, chosen by the owner:
+ *  - [AiMode.QWEN]: [PersianToolAgent] + [LocalQwenProvider] (Qwen3-VL-2B text model, shared with the smart offline
+ *    reader through [LocalModelHost]); every write still needs the confirmation card and is read back by the tool;
+ *  - [AiMode.LOCAL]: the internal rule-based assistant ([LocalAssistant]); no model, always available.
+ * Nothing in this view model opens a network connection; the online providers, keys, consent and model catalogue
+ * of 4.x–7.1.x were removed.
+ */
 class AiAssistantViewModel @JvmOverloads constructor(
-    app: Application, http: AiHttpTransport = OpenRouterHttp(), toolRunner: AgentToolRunner? = null,
+    app: Application, toolRunner: AgentToolRunner? = null, qwenRuntime: QwenRuntime? = null,
 ) : AndroidViewModel(app) {
     private val settingsStore = AiSettingsStore(app)
     private val conversations = ConversationRepository(app)
     private val automationStore = AutomationStore.get(app)
     private val tools = toolRunner ?: AppAgentTools(app, AppRepository(app))
-    private val usageStore = AndroidAIUsageStore(app)
-    private val requestRuntime = AIRequestRuntime(http, { settingsStore.load().usage }, { settingsStore.load().modelAccountScope }, usageStore)
-    private fun keyStore(mode: AiMode = settingsStore.load().mode) = ProviderApiKeyStore(getApplication(), mode)
-    private val openRouter = OpenRouterClient(settingsStore::load, OpenRouterApiKeyStore(app), http, runtime = requestRuntime)
-    // Exactly two network providers, each only when explicitly selected; LOCAL never reaches an adapter.
-    private val selectedAdapter = SelectedAIModelAdapter({ settingsStore.load().mode }, mapOf(
-        AiMode.OPENROUTER to OpenRouterModelAdapter(openRouter),
-        AiMode.GROQ to DirectModelAdapter(AiMode.GROQ, settingsStore::load, ProviderApiKeyStore(app, AiMode.GROQ), requestRuntime),
-    ))
-
-    init {
-        RetiredAiCredentials.purge(app) { ids -> ProviderApiKeyStore(app, AiMode.GROQ).removeRetired(ids) }
-    }
-    private val managedModels = ManagedAIProvider(selectedAdapter, {
-        settingsStore.load().let { s -> AISelectionSettings(s.enabled && s.mode != AiMode.LOCAL, s.consented,
-            s.modelAccountScope, s.modelSelectionMode, AIModelKey(AIProviderRegistry.get(s.mode).id, s.modelFor()),
-            s.allowModelFallback && s.mode == AiMode.OPENROUTER, s.effectiveUsage()) }
-    }, AndroidModelEvaluationStore(app))
+    private val qwen = LocalQwenProvider(qwenRuntime ?: HostQwenRuntime(app), toolsEnabled = { settingsStore.load().usage.toolsEnabled })
     private val memory = AssistantAgentTools.memoryFor(app)
     private val taskStore = AssistantAgentTools.tasksFor(app)
-    private val agent = PersianToolAgent(managedModels, tools, { settingsStore.load().effectiveUsage() }, { memory.count() },
-        taskStore, { conversationId })
+    private val agent = PersianToolAgent(qwen, tools, { settingsStore.load().effectiveUsage() }, { memory.count() },
+        taskStore, { conversationId }, autoContinueBatches = 4)
     private val local = LocalAssistant(tools, dialogue = LocalDialogueEngine(rules = { automationStore.rules.value },
         // 6.8.0: a fuel type pinned on the fuel form (hold 5 s) is the assistant's default too.
         defaultFuelType = { com.khodroyar.app.data.prefs.SettingsStore.get(app).current.defaultFuelType }))
@@ -80,28 +79,20 @@ class AiAssistantViewModel @JvmOverloads constructor(
         private set
     var connection by mutableStateOf(ConnectionState.UNKNOWN)
         private set
-    var serverModel by mutableStateOf("")
-        private set
     var history by mutableStateOf<List<Conversation>>(emptyList())
-        private set
-    var needsConsent by mutableStateOf(false)
-        private set
-    var testMessage by mutableStateOf<String?>(null)
-        private set
-    var hasOpenRouterKey by mutableStateOf(false)
         private set
     var savingSettings by mutableStateOf(false)
         private set
-    var settingsError by mutableStateOf<String?>(null)
+    /** Offline Qwen state shown in the chat header / status line (refreshed on open, mode change and after errors). */
+    var qwenAvailability by mutableStateOf(QwenAvailability.NOT_DOWNLOADED)
+        private set
+    var qwenUnsupportedReason by mutableStateOf("")
+        private set
+    /** IDLE / LOADING / READY / WORKING of the shared engine (loading the 1.1 GB model takes a few seconds). */
+    var modelPhase by mutableStateOf(LocalModelHost.Phase.IDLE)
         private set
 
-    var modelState by mutableStateOf(AIModelState())
-        private set
-    var diagnostics by mutableStateOf<List<AIRequestDiagnostic>>(emptyList())
-        private set
-    var usageLedger by mutableStateOf(usageStore.read())
-        private set
-    val networkBusy: Boolean get() = busy || imageLoading || savingSettings || testJob?.isActive == true || statusJob?.isActive == true || modelState.checking
+    val networkBusy: Boolean get() = busy || imageLoading || savingSettings
     var draftText by mutableStateOf("")
         private set
     fun editDraft(value: String) { draftText = value }
@@ -117,47 +108,32 @@ class AiAssistantViewModel @JvmOverloads constructor(
 
     private var conversationId = UUID.randomUUID().toString()
     private var createdAt = System.currentTimeMillis()
-    private var queuedText: String? = null
-    private var queuedTest = false
-    private var queuedManualTest = false
     private var contextStart = 0
     /** Serializes image creation/ownership, saves and pruning: no newly imported image can be pruned in flight. */
     private val storageLock = Mutex()
     private var job: Job? = null
     private var historySave: Job? = null
     private var historySaveConversationId: String? = null
-    private var statusJob: Job? = null
-    private var testJob: Job? = null
     private var generation = 0
-    private var keyRevision = 0
-    /** Ephemeral only, like the HTTPS key; never saveable state/history/diagnostics. Covers prefixless provider tokens. */
-    private var selectedSecret: String? = null
-    private fun safeText(value: String): String = AiTextSafety.redact(selectedSecret?.let { value.replace(it, "[کلید حذف شد]") } ?: value)
+    private fun safeText(value: String): String = AiTextSafety.redact(value)
     private var pendingFromAgent = false
 
-    val activeModel: String get() = if (settings.mode == AiMode.LOCAL) "داخلی · بدون مدل/شبکه" else modelState.active?.let { "${AIProviderRegistry.get(settings.mode).title} · ${it.id}" } ?: "مدل را در تنظیمات انتخاب کنید"
+    val activeModel: String get() = if (settings.mode == AiMode.LOCAL) "دستیار داخلی · بدون مدل" else "هوش آفلاین Qwen · روی همین گوشی"
 
+    /** Both assistants read text only; old chat images stay viewable in history. */
+    val acceptsImages: Boolean get() = false
     val imageStore = ChatImageStore(app)
     var draftImage by mutableStateOf<ChatImageRef?>(null)
         private set
     var imageLoading by mutableStateOf(false)
         private set
     fun attachImage(uri: android.net.Uri, fromCamera: Boolean = false) {
-        if (busy || savingSettings || imageLoading || executingAction) { if (fromCamera) imageStore.discardCamera(uri); return }
-        imageLoading = true
-        viewModelScope.launch {
-            try { storageLock.withLock { draftImage = imageStore.prepare(uri) }; pruneImages() }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) { failure = AiResult.Failure(AiErrorKind.BAD_REQUEST, "تصویر باز نشد؛ JPG، PNG یا WebP انتخاب کنید.") }
-            finally { if (fromCamera) imageStore.discardCamera(uri); imageLoading = false }
-        }
+        // No assistant mode accepts images any more; never keep a copy of a newly taken photo.
+        if (fromCamera) imageStore.discardCamera(uri)
+        failure = AiResult.Failure(AiErrorKind.MODEL_INVALID, "دستیار آفلاین فقط متن می‌خواند؛ برای خواندن عکس یا گزارش از «گزارش‌خوان هوشمند آفلاین» در ابزارها استفاده کنید.")
     }
     fun removeDraftImage() { draftImage = null; pruneImages() }
-    fun reuseImage(ref: ChatImageRef) {
-        if (networkBusy) return
-        if (imageStore.file(ref).isFile) draftImage = ref
-        else failure = AiResult.Failure(AiErrorKind.BAD_REQUEST, "تصویر محلی موجود نیست؛ دوباره پیوست کنید.")
-    }
+    fun reuseImage(ref: ChatImageRef) { if (imageStore.file(ref).isFile) attachImage(android.net.Uri.EMPTY) }
     private fun pruneImages() {
         viewModelScope.launch {
             storageLock.withLock {
@@ -167,189 +143,54 @@ class AiAssistantViewModel @JvmOverloads constructor(
             }
         }
     }
-    fun selectChatProvider(mode: AiMode, afterSave: () -> Unit = {}) {
-        if (pending != null) return
-        val image = draftImage
-        configure(settings.copy(mode = mode, modelSelectionMode = AISelectionMode.MANUAL), "", false) {
-            draftImage = image; afterSave(); if (settings.consented) refreshModels()
-        }
-    }
-    fun selectChatModel(mode: AiMode, id: String, afterSave: () -> Unit = {}) {
-        if (pending != null || modelState.models.none { it.model.key.id == id && it.selectableAt(System.currentTimeMillis()) }) return
-        val image = draftImage
-        configure(settings.withModel(mode, id).copy(mode = mode, modelSelectionMode = AISelectionMode.MANUAL), "", false) {
-            draftImage = image; afterSave()
-        }
-    }
 
     init {
         viewModelScope.launch { automationStore.rules.collect { automations = it } }
-        viewModelScope.launch { managedModels.state.collect { modelState = it; serverModel = it.active?.id.orEmpty() } }
-        viewModelScope.launch { requestRuntime.diagnostics.collect { diagnostics = it; usageLedger = usageStore.read() } }
+        viewModelScope.launch { LocalModelHost.phase.collect { modelPhase = it } }
         viewModelScope.launch {
-            val revision = keyRevision
-            val storedKey = withContext(Dispatchers.IO) {
-                runCatching { keyStore().read()?.let { AIProviderRegistry.normalizeKey(settingsStore.load().mode, it) } }.getOrNull()
-            }
-            if (revision == keyRevision) { selectedSecret = storedKey; hasOpenRouterKey = storedKey != null }
-            val last = conversations.load().filter { it.mode == settings.mode && it.accountScope == settings.modelAccountScope }.maxByOrNull { it.updatedAt }
+            val last = conversations.load().filter { it.mode == settings.mode && it.accountScope.isEmpty() }.maxByOrNull { it.updatedAt }
             if (settings.usage.saveHistory && last != null && messages.isEmpty() && !busy) openConversation(last)
-            refreshStatus(); AIModelCatalogScheduler.sync(app)
+            refreshStatus()
         }
     }
 
-    /** No network probes on screen open; the first send/test always needs explicit account/data consent. */
+    /** Local checks only (file present, native engine, reader busy); never a network probe and never a model load. */
     fun refreshStatus() {
-        statusJob?.cancel()
+        val app = getApplication<Application>()
+        when (val support = AgentNative.support()) {
+            is AgentNative.Support.Unsupported -> { qwenAvailability = QwenAvailability.UNSUPPORTED; qwenUnsupportedReason = support.reason }
+            AgentNative.Support.Ready -> qwenAvailability = when {
+                !LocalModelHost.modelReady(app) -> QwenAvailability.NOT_DOWNLOADED
+                LocalModelHost.readerBusy -> QwenAvailability.READER_BUSY
+                else -> QwenAvailability.READY
+            }
+        }
         connection = when {
             !settings.enabled -> ConnectionState.DISABLED
             settings.mode == AiMode.LOCAL -> ConnectionState.LOCAL
-            !hasOpenRouterKey || AIProviderRegistry.barrier(settings, System.currentTimeMillis()) != null -> ConnectionState.NOT_CONFIGURED
-            !settings.consented -> ConnectionState.NEEDS_CONSENT
-            else -> ConnectionState.READY
+            qwenAvailability == QwenAvailability.READY -> ConnectionState.READY
+            else -> ConnectionState.NOT_CONFIGURED
         }
     }
-    private fun applyStatus(s: AiProviderStatus) {
-        serverModel = s.defaultModel
-        connection = when {
-            s.errorKind == AiErrorKind.NOT_CONFIGURED -> ConnectionState.NOT_CONFIGURED
-            s.errorKind in setOf(AiErrorKind.OFFLINE, AiErrorKind.TIMEOUT) -> ConnectionState.OFFLINE
-            s.errorKind != null -> ConnectionState.ERROR
-            !s.reachable -> ConnectionState.OFFLINE
-            !s.enabled || !s.configured -> ConnectionState.ERROR
-            else -> ConnectionState.ONLINE
-        }
-    }
-    /** Connection test is metadata-only: zero model/evaluation POSTs. */
-    fun testConnection() {
-        if (networkBusy) return
-        if (settings.mode == AiMode.LOCAL) { testMessage = "حالت داخلی بدون شبکه است."; refreshStatus(); return }
-        if (!settings.enabled || !hasOpenRouterKey) { testMessage = "دستیار و کلید همین ارائه‌دهنده را در تنظیمات فعال کنید."; return }
-        if (!settings.consented) { queuedText = null; queuedManualTest = false; queuedTest = true; needsConsent = true; return }
-        testMessage = "بررسی کلید و فهرست رسمی؛ بدون تولید متن یا ارزیابی…"
-        connection = ConnectionState.CHECKING
-        testJob = viewModelScope.launch {
-            try {
-                managedModels.refresh()
-                val ready = managedModels.state.value.models.any { it.approved }
-                connection = if (ready) ConnectionState.ONLINE else ConnectionState.ERROR
-                testMessage = if (ready) "کلید/فهرست رسمی پاسخ داد؛ ۰ درخواست تولید متن و ۰ آزمون مدل. این بررسی کیفیت یا inference زنده را اثبات نمی‌کند."
-                    else managedModels.state.value.message ?: "مدل/مجوز/طرح رایگان تأیید نشد؛ fallback انجام نمی‌شود."
-            } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { connection = ConnectionState.ERROR; testMessage = "بررسی اتصال کامل نشد؛ خطای خام/کلید نمایش داده نمی‌شود." }
-        }
-    }
-    /** Called only after the settings' separate usage-warning confirmation. One model, <=4 dummy POSTs. */
-    fun testModels() {
-        if (networkBusy || settings.mode == AiMode.LOCAL) return
-        if (settings.modelSelectionMode == AISelectionMode.MANUAL && settings.modelFor().isBlank()) { testMessage = "ابتدا یک مدل مشخص را پس از بررسی فراداده انتخاب و ذخیره کنید."; return }
-        if (!settings.enabled || !hasOpenRouterKey) { testMessage = "ابتدا کلید و مدل همین اتصال را ذخیره کنید."; return }
-        if (!settings.consented) { queuedText = null; queuedTest = false; queuedManualTest = true; needsConsent = true; return }
-        connection = ConnectionState.CHECKING
-        testMessage = "آزمون اختیاری یک مدل؛ حداکثر۴ درخواست ساختگی، خروجی هر درخواست حداکثر۳۸۴توکن؛ بدون ابزار/رکورد واقعی…"
-        testJob = viewModelScope.launch {
-            try {
-                managedModels.refresh(runTests = true)
-                val result = managedModels.state.value
-                val checked = result.models.firstOrNull { it.model.key == result.active }?.evaluation
-                connection = if (result.active != null) ConnectionState.ONLINE else ConnectionState.ERROR
-                testMessage = checked?.let { "نتیجهٔ آزمون اختیاری: ${if (it.passed) "قبول" else "قبول نشد"}؛ ${it.explanation}" }
-                    ?: result.message ?: "آزمون کامل نشد؛ جزئیات مصرف و خطا را بررسی کنید."
-            } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { connection = ConnectionState.ERROR; testMessage = "آزمون کامل نشد؛ تکرار خودکار نداریم." }
-        }
-    }
-    fun refreshModels(explicit: Boolean = true) {
-        if (!explicit && !usageStore.read().permitsBackgroundMetadata(settings.modelAccountScope)) return
-        if (networkBusy || settings.mode == AiMode.LOCAL || !settings.consented || !hasOpenRouterKey) return
-        statusJob?.cancel()
-        statusJob = viewModelScope.launch {
-            try { managedModels.refresh() }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) { testMessage = "فهرست تازه نشد؛ مدل/قیمتِ تأییدنشده استفاده نمی‌شود." }
-        }
-    }
-    fun dismissModelNotice() = managedModels.dismissNotice()
-    fun clearTestMessage() { testMessage = null }
-    fun clearSettingsError() { settingsError = null }
 
-    /** Key material never enters ordinary settings, history, SavedStateHandle or backups. */
-    fun configure(new: AiSettings, apiKey: String, forgetKey: Boolean, afterSave: () -> Unit) {
-        if (networkBusy || executingAction) return
-        settingsError = null
-        if (new.mode != AiMode.LOCAL && new.mode !in AIProviderRegistry.providers.map { it.mode }) return
-        val typed = apiKey.trim()
-        if (typed.isNotEmpty() && AIProviderRegistry.normalizeKey(new.mode, typed) == null) {
-            settingsError = "قالب کلید این ارائه‌دهنده معتبر نیست؛ فقط در همین تنظیمات امن وارد کنید."; return
-        }
-        val changed = typed.isNotEmpty() || forgetKey
-        keyRevision++
-        statusJob?.cancel(); testJob?.cancel(); stop()
-        if (changed) {
-            settingsStore.save(settings.copy(consented = false)); settings = settingsStore.load()
-        }
-        savingSettings = true
-        viewModelScope.launch {
-            try {
-                val stored = withContext(Dispatchers.IO) {
-                    if (changed) settingsStore.revokeOpenRouterConsent()
-                    if (typed.isNotEmpty()) keyStore(new.mode).save(typed) else if (forgetKey) keyStore(new.mode).clear()
-                    keyStore(new.mode).read()?.let { AIProviderRegistry.normalizeKey(new.mode, it) }
-                }
-                selectedSecret = stored; hasOpenRouterKey = stored != null
-                val target = if (changed) new.copy(modelAccountScope = UUID.randomUUID().toString()) else new
-                saveSettings(target, forceNewConsent = changed)
-                savingSettings = false
-                afterSave()
-            } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { settingsError = "ذخیره/خواندن امن کلید انجام نشد. هیچ متن ساده یا ذخیرهٔ جایگزین نداریم؛ دوباره تلاش کنید." }
-            finally { savingSettings = false }
-        }
-    }
-    fun saveSettings(new: AiSettings, forceNewConsent: Boolean = false) {
+    fun saveSettings(new: AiSettings) {
         if (executingAction) return
-        if (new.mode != AiMode.LOCAL && new.mode !in AIProviderRegistry.providers.map { it.mode }) return
-        val newAccount = new.mode != settings.mode || forceNewConsent
-        val changed = newAccount || new.modelFor() != settings.modelFor() || new.modelSelectionMode != settings.modelSelectionMode || new.usage != settings.usage
+        val modeChanged = new.mode != settings.mode
         if (!new.usage.saveHistory) historySave?.cancel()
-        if (newAccount || changed || !new.enabled) { stop(); pending = null; local.dialogue.reset(); localContext = local.dialogue.context }
-        // Keep the local transcript and both drafts. Only context permission is reset, not the conversation.
-        if (newAccount) contextStart = messages.size
-        testJob?.cancel(); statusJob?.cancel()
-        settingsStore.save(new.copy(consented = !newAccount && new.consented, modelAccountScope = if (newAccount && !forceNewConsent) UUID.randomUUID().toString() else new.modelAccountScope))
-        settings = settingsStore.load(); managedModels.invalidate(); AIModelCatalogScheduler.sync(getApplication())
-        if (newAccount) persist()
-        needsConsent = false; queuedText = null; queuedTest = false; queuedManualTest = false; testMessage = null; failure = null
+        if (modeChanged || new.usage != settings.usage || !new.enabled) { stop(); pending = null; local.dialogue.reset(); localContext = local.dialogue.context }
+        // Keep the visible transcript; the other assistant does not silently receive the earlier turns.
+        if (modeChanged) contextStart = messages.size
+        settingsStore.save(new)
+        settings = settingsStore.load()
+        if (modeChanged) { persist(); if (settings.mode == AiMode.LOCAL) viewModelScope.launch { LocalModelHost.release() } }
+        failure = null
         refreshStatus()
     }
-    /** Explicit opt-in to the new provider; no network/fallback is triggered by this action. */
-    fun chooseOpenRouter() { if (!busy && !savingSettings) saveSettings(settings.copy(mode = AiMode.OPENROUTER)) }
 
-    fun acceptConsent() {
-        val text = queuedText
-        val test = queuedTest
-        val manual = queuedManualTest
-        settingsStore.save(settings.copy(consented = true))
-        settings = settingsStore.load(); AIModelCatalogScheduler.sync(getApplication())
-        needsConsent = false
-        queuedText = null
-        queuedTest = false
-        queuedManualTest = false
-        if (test) testConnection() else if (manual) testModels() else { refreshStatus(); if (text != null) {
-            val saved = draftText; val owned = saved.trim() == text
-            if (owned) draftText = ""
-            if (!submit(text) && owned && draftText.isEmpty()) draftText = saved
-        } }
-    }
+    /** Switches between the offline Qwen intelligence and the internal assistant (both on the device). */
+    fun selectMode(mode: AiMode) { if (!busy && pending == null && mode != settings.mode) saveSettings(settings.copy(mode = mode)) }
 
-    fun declineConsent() {
-        needsConsent = false
-        queuedText = null
-        queuedTest = false
-        queuedManualTest = false
-    }
-
-    /** Explicit user choice after an online error. The failed request is retried locally only. */
+    /** Explicit user choice after an error: the failed request is answered by the internal assistant instead. */
     fun useLocalMode() {
         if (busy) return
         val text = if (failure != null) messages.lastOrNull()?.takeIf { it.role == ChatRole.USER }?.text else null
@@ -371,9 +212,9 @@ class AiAssistantViewModel @JvmOverloads constructor(
     private fun submit(raw: String): Boolean {
         val text = raw.trim()
         if ((text.isEmpty() && draftImage == null) || networkBusy || !settings.enabled) return false
-        if (draftImage != null && settings.mode == AiMode.LOCAL) { failure = AiResult.Failure(AiErrorKind.MODEL_INVALID, "برای تصویر یک مدل آنلاین تصویری انتخاب کنید."); return false }
-        if (OpenRouterFreePolicy.containsCredential(text) || selectedSecret?.let { it in text } == true) {
-            failure = AiResult.Failure(AiErrorKind.BAD_REQUEST, "این متن شبیه کلید API است؛ در تاریخچه ذخیره یا ارسال نشد. کلید را فقط در تنظیمات امن وارد کنید.")
+        if (draftImage != null) { draftImage = null; attachImage(android.net.Uri.EMPTY); return false }
+        if (AiTextSafety.containsCredential(text)) {
+            failure = AiResult.Failure(AiErrorKind.BAD_REQUEST, "این متن شبیه رمز یا کلید است؛ برای امنیت در تاریخچه ذخیره نشد.")
             return false
         }
         if (pending != null) {
@@ -399,15 +240,6 @@ class AiAssistantViewModel @JvmOverloads constructor(
             runAgent()
             return true
         }
-        if (imageWouldBeRejected) {
-            failure = AiResult.Failure(AiErrorKind.MODEL_INVALID, "این مدل تصویر نمی‌پذیرد؛ مدل تصویری انتخاب کنید."); return false
-        }
-        if (settings.mode != AiMode.LOCAL && !settings.consented) {
-            queuedTest = false; queuedManualTest = false
-            queuedText = text
-            needsConsent = true
-            return false
-        }
         failure = null
         messages.add(ChatEntry(UUID.randomUUID().toString(), ChatRole.USER, text, System.currentTimeMillis(), draftImage))
         draftImage = null
@@ -418,14 +250,12 @@ class AiAssistantViewModel @JvmOverloads constructor(
 
     fun retry() {
         if (networkBusy || pending != null || !settings.enabled || failure?.kind in ProviderFailurePolicy.NEVER_RETRY) return
-        if (settings.mode != AiMode.LOCAL && !settings.consented) return
         if (settings.mode == AiMode.LOCAL && messages.lastOrNull()?.role != ChatRole.USER) return
         failure = null
         runAgent(retrying = settings.mode != AiMode.LOCAL && agent.canResume)
     }
-    /** True when sending would refuse the attached image locally (the model takes no images), so nothing leaves the phone. */
-    val imageWouldBeRejected: Boolean
-        get() = draftImage != null && modelState.models.firstOrNull { it.model.key.id == (modelState.active?.id ?: settings.modelFor()) }?.model?.capability?.imageInput == false
+    /** Kept for the composer: no assistant mode accepts images. */
+    val imageWouldBeRejected: Boolean get() = draftImage != null
     private fun textCallback(run: Int): (String) -> Unit = { text ->
         viewModelScope.launch { if (run == generation && busy) streamingText = safeText(text) }
     }
@@ -447,14 +277,8 @@ class AiAssistantViewModel @JvmOverloads constructor(
                 // A failed provider send is still visible in chat; keep its editable draft as well.
                 messages.lastOrNull { it.role == ChatRole.USER }?.let { last ->
                     if (draftText.isBlank()) draftText = last.text
-                    if (draftImage == null) draftImage = last.image
                 }
-                connection = when (step.error.kind) {
-                    AiErrorKind.OFFLINE, AiErrorKind.TIMEOUT -> ConnectionState.OFFLINE
-                    AiErrorKind.NOT_CONFIGURED -> ConnectionState.NOT_CONFIGURED
-                    AiErrorKind.DISABLED -> ConnectionState.DISABLED
-                    else -> ConnectionState.ERROR
-                }
+                refreshStatus()
             }
         }
     }
@@ -465,15 +289,12 @@ class AiAssistantViewModel @JvmOverloads constructor(
             try {
                 val step = if (mode == AiMode.LOCAL) local.run(snapshot.last().text)
                     else if (retrying) agent.retry(textCallback(run), ::toolResult)
-                    else agent.start(snapshot, textCallback(run), ::toolResult,
-                        snapshot.lastOrNull { it.role == ChatRole.USER }?.image?.let { listOf(imageStore.wire(it)) }.orEmpty())
+                    else agent.start(snapshot, textCallback(run), ::toolResult)
                 coroutineContext.ensureActive()
                 if (run != generation) return@launch
                 if (mode == AiMode.LOCAL) localContext = local.dialogue.context
-                if (mode != AiMode.LOCAL && step !is AgentStep.Failure) connection = ConnectionState.ONLINE
                 applyStep(step)
             } catch (e: CancellationException) { throw e }
-            catch (_: ChatImageUnavailable) { if (run == generation) applyStep(AgentStep.Failure(AiResult.Failure(AiErrorKind.BAD_REQUEST, "تصویر محلی موجود نیست؛ دوباره پیوست کنید."))) }
             catch (_: Exception) { if (run == generation) applyStep(AgentStep.Failure(AiResult.Failure(AiErrorKind.UNKNOWN, "دریافت پاسخ کامل نشد؛ عملیات تأییدنشده اجرا نمی‌شود."))) }
             finally { if (run == generation) { busy = false; streamingText = "" } }
         }
@@ -530,7 +351,7 @@ class AiAssistantViewModel @JvmOverloads constructor(
     private fun persist() {
         if (messages.isEmpty() || !settings.usage.saveHistory) return
         val title = messages.firstOrNull { it.role == ChatRole.USER }?.text?.take(40)?.ifBlank { "تصویر" } ?: "گفتگو"
-        val convo = Conversation(conversationId, title, createdAt, System.currentTimeMillis(), messages.toList(), settings.mode, settings.modelAccountScope, contextStart)
+        val convo = Conversation(conversationId, title, createdAt, System.currentTimeMillis(), messages.toList(), settings.mode, "", contextStart)
         historySaveConversationId = convo.id
         historySave = viewModelScope.launch { storageLock.withLock { if (settings.usage.saveHistory) conversations.save(convo) } }
     }
@@ -543,7 +364,6 @@ class AiAssistantViewModel @JvmOverloads constructor(
         navigation = null
         pending = null
         failure = null
-        declineConsent()
         messages.clear(); contextStart = 0
         agent.clearPlan()
         conversationId = UUID.randomUUID().toString()
@@ -590,10 +410,9 @@ class AiAssistantViewModel @JvmOverloads constructor(
         messages.addAll(c.messages.map { it.copy(text = safeText(it.text)) })
         conversationId = c.id; createdAt = c.createdAt
         contextStart = c.contextStart.coerceIn(0, messages.size)
-        if (c.mode != settings.mode || c.accountScope != settings.modelAccountScope) {
+        if (c.mode != settings.mode || c.accountScope.isNotEmpty()) {
+            // History of the other assistant or of a removed online provider stays visible but is never sent to the model.
             contextStart = messages.size
-            settingsStore.save(settings.copy(consented = false)); settings = settingsStore.load(); refreshStatus()
-            // Foreign history remains visible but is not automatically sent to a new connection/key.
         }
     }
 

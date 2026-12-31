@@ -1,8 +1,6 @@
 package com.khodroyar.app.data.backup
 
 import android.content.Context
-import com.khodroyar.app.ai.AIProviderRegistry
-import com.khodroyar.app.ai.AISelectionMode
 import com.khodroyar.app.ai.AgentTask
 import com.khodroyar.app.ai.AgentTaskCodec
 import com.khodroyar.app.ai.AiMode
@@ -13,8 +11,6 @@ import com.khodroyar.app.ai.AssistantMemoryStore
 import com.khodroyar.app.ai.Conversation
 import com.khodroyar.app.ai.ConversationRepository
 import com.khodroyar.app.ai.MemoryFact
-import com.khodroyar.app.ai.OpenRouterApiKeyStore
-import com.khodroyar.app.ai.ProviderApiKeyStore
 import com.khodroyar.app.automation.AutomationCodec
 import com.khodroyar.app.automation.AutomationRule
 import com.khodroyar.app.automation.AutomationStore
@@ -23,8 +19,8 @@ import org.json.JSONObject
 /**
  * The assistant part of a full backup: conversations (v2, 5.9.0: with their verified chat images,
  * see [ChatImageBackup]), long-term memory, the agent task
- * log, automation rules and non-secret AI preferences. API keys, consent and account scope are never
- * written. Everything is parsed and validated before the restore touches any existing data.
+ * log, automation rules and non-secret AI preferences (enabled, mode, tools, history). 7.2.0: there are no API keys
+ * any more; fields of the removed online providers in older backups are ignored. Everything is parsed and validated before the restore touches any existing data.
  */
 object AssistantBackup {
     const val KEY = "assistant"
@@ -46,9 +42,7 @@ object AssistantBackup {
         val app = context.applicationContext
         val settings = AiSettingsStore(app).load()
         val ai = JSONObject().put("enabled", settings.enabled).put("mode", settings.mode.name)
-            .put("openRouterModel", settings.openRouterModel).put("modelSelectionMode", settings.modelSelectionMode.name)
-            .put("allowModelFallback", settings.allowModelFallback)
-            .put("groqModel", settings.modelFor(AiMode.GROQ))
+            .put("toolsEnabled", settings.usage.toolsEnabled).put("saveHistory", settings.usage.saveHistory)
         val rules = runCatching { AutomationStore.get(app).rules.value }.getOrDefault(emptyList())
         val conversations = ConversationRepository(app)
         val imageStore = com.khodroyar.app.ai.ChatImageStore(app)
@@ -135,28 +129,19 @@ object AssistantBackup {
     private fun restoreAiSettings(context: Context, ai: JSONObject) {
         val store = AiSettingsStore(context)
         val current = store.load()
+        // Older backups may name a removed online provider: it reads back as the internal assistant (never a network).
         val mode = AiMode.fromStored(ai.optString("mode", ""), absent = current.mode)
-        var next = current.copy(
+        store.save(current.copy(
             enabled = ai.optBoolean("enabled", current.enabled), mode = mode,
-            // Consent is per device and per key: a restored connection must be accepted again.
-            consented = false,
-            openRouterModel = ai.optString("openRouterModel").takeIf { it.isNotBlank() && it.length <= 200 } ?: current.openRouterModel,
-            modelSelectionMode = AISelectionMode.entries.firstOrNull { it.name == ai.optString("modelSelectionMode") } ?: current.modelSelectionMode,
-            allowModelFallback = ai.optBoolean("allowModelFallback", current.allowModelFallback),
-        )
-        ai.optString("groqModel").takeIf { it.isNotBlank() && it.length <= 200 }?.let { next = next.withModel(AiMode.GROQ, it) }
-        store.save(next)
+            usage = current.usage.copy(toolsEnabled = ai.optBoolean("toolsEnabled", current.usage.toolsEnabled),
+                saveHistory = ai.optBoolean("saveHistory", current.usage.saveHistory)),
+        ))
     }
 
-    /** Honest post-restore line: keys are never in a backup; says whether the selected connection needs one again. */
+    /** Honest post-restore line. 7.2.0: both assistants are offline; nothing needs a key. */
     fun keyStatusMessage(context: Context): String {
-        val app = context.applicationContext
-        val mode = AiSettingsStore(app).load().mode
-        val base = "کلیدهای API هرگز در پشتیبان نیستند."
-        if (mode == AiMode.LOCAL) return "$base دستیار آفلاین به کلید نیاز ندارد."
-        val present = runCatching { if (mode == AiMode.OPENROUTER) OpenRouterApiKeyStore(app).read() else ProviderApiKeyStore(app, mode).read() }.getOrNull() != null
-        val name = AIProviderRegistry.get(mode).title
-        return if (present) "$base کلید $name روی همین دستگاه از قبل موجود است و تغییری نکرد؛ فقط رضایت اتصال دوباره پرسیده می‌شود."
-        else "$base برای استفاده از $name، کلید را دوباره در تنظیمات دستیار وارد کنید."
+        val mode = AiSettingsStore(context.applicationContext).load().mode
+        return if (mode == AiMode.QWEN) "دستیار آفلاین است و کلیدی لازم ندارد؛ مدل Qwen همان فایل گزارش‌خوان است و در پشتیبان نیست (در صورت نبودن، یک بار از گزارش‌خوان دانلود شود)."
+        else "دستیار آفلاین است و کلیدی لازم ندارد."
     }
 }

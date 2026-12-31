@@ -43,17 +43,11 @@ class NativeJsonTest {
         assertEquals(0, (json.get("zero") as java.math.BigDecimal).signum())
     }
     @Test fun payloadLengthAndCredentialRedactionAreBoundedAtTheWireBoundary() {
+        val key = "sk-or-v1-" + "a".repeat(64)
         assertTrue(runCatching { NativeJson.objectValue("{\"x\":\"" + "a".repeat(100) + "\"}", 20) }.isFailure)
-        val redacted = OpenRouterFreePolicy.redactCredentials("عنوان ${OpenRouterFixture.key} پایان")
-        assertFalse(redacted.contains(OpenRouterFixture.key)); assertTrue(redacted.contains("کلید پنهان شد"))
+        val redacted = AiTextSafety.redact("عنوان $key پایان")
+        assertFalse(redacted.contains(key)); assertTrue(redacted.contains("کلید پنهان شد"))
         assertTrue(FunctionToolSchemas.validate(FunctionCall("credential", "add_expense",
-            """{"amount":100,"title":"${OpenRouterFixture.key}"}""")) is ValidationResult.Invalid)
-    }
-    @Test fun transportRejectsAnyOtherHostRedirectTargetMethodOrPathBeforeNetwork() {
-        for (request in listOf(AiHttpRequest("http://openrouter.ai/api/v1/chat/completions", "POST", emptyMap(), "{}"),
-            AiHttpRequest("https://elsewhere.invalid", "POST", emptyMap(), "{}"), AiHttpRequest(OpenRouterFreePolicy.CHAT_URL + "/extra", "POST", emptyMap(), "{}"),
-            AiHttpRequest(OpenRouterFreePolicy.MODELS_URL, "DELETE", emptyMap()), AiHttpRequest(OpenRouterFreePolicy.CHAT_URL, "GET", emptyMap()))) {
-            assertTrue(runCatching { OpenRouterHttp().execute(request) }.isFailure)
-        }
+            """{"amount":100,"title":"$key"}""")) is ValidationResult.Invalid)
     }
 }

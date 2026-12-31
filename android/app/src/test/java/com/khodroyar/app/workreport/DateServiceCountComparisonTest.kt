@@ -107,7 +107,7 @@ class DateServiceCountComparisonTest {
         val text = "1 1405/05/11 کارتکس نیمه اول 300 .\n" +
             "6 1405/05/10 شهر الف شهر ب 40 .\n7 1405/05/10 شهر ب شهر الف 80 .\n" +
             "8 1405/05/11 شهر الف شهر ب 40 .\n9 1405/05/11 شهر ب شهر الف 80 ."
-        val rows = FastOcrReportText.parsePage("p", 1, text)
+        val rows = CompanyReportText.parsePage("p", 1, text)
         val compared = DateServiceCountComparison.compare(rows, List(3) { "1405/05/10" } + List(3) { "1405/05/11" }, start, end)
         assertEquals(5, rows.size)
         assertEquals(1, rows.count { it.kind == ReportRowKind.GROUPED })

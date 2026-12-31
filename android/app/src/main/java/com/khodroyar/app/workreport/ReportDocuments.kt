@@ -107,65 +107,6 @@ class ReportDocuments(private val context: Context) {
         return Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, Matrix().apply { postRotate(page.rotation * 90f) }, true)
             .also { if (it !== raw) raw.recycle() }
     }
-    /** Preserve a single-page PDF byte-for-byte (including its text and image
-     * resolution). Rasterise only rotated/multipage sources, at up to 6 MP. */
-    fun pdfForUpload(page: ReportPage): ByteArray {
-        val file = source(page)
-        if (page.pdfPage == 0 && page.rotation == 0) {
-            val single = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
-                PdfRenderer(fd).use { it.pageCount == 1 }
-            }
-            if (single) {
-                require(file.length() in 1..FastOcrClient.MAX_IMAGE_BYTES.toLong()) { "حجم PDF باید حداکثر ۲۰ مگابایت باشد." }
-                return file.readBytes()
-            }
-        }
-        val bitmap = render(page, 6_000_000, 3600)
-        val bytes = try { ReportPagePdf.encode(bitmap) } finally { bitmap.recycle() }
-        require(bytes.size <= FastOcrClient.MAX_IMAGE_BYTES) { "صفحهٔ باکیفیت برای ارسال بزرگ است؛ PDF یا برش نزدیک‌تر از جدول انتخاب کنید." }
-        return bytes
-    }
-
-    /**
-     * The exact payload for FastOCR. PDF sources: unchanged [pdfForUpload]. Image sources:
-     * the original JPEG/PNG/WebP bytes when nothing must be baked in, otherwise the
-     * oriented full-resolution bitmap (≤ 12 MP) as a high-quality JPEG. Images are never
-     * wrapped into a 72-dpi PDF page any more (root cause of the camera-photo failure analysis).
-     */
-    fun uploadFor(page: ReportPage): ReportUpload {
-        val file = source(page)
-        if (page.pdfPage >= 0) {
-            val bytes = pdfForUpload(page)
-            val original = page.pdfPage == 0 && page.rotation == 0 && bytes.size.toLong() == file.length()
-            return ReportUpload(bytes, "pdf", "application/pdf", 0, 0,
-                if (original) ReportUpload.Kind.ORIGINAL_PDF else ReportUpload.Kind.RASTER_PDF)
-        }
-        val head = file.inputStream().use { input -> ByteArray(16).let { b -> b.copyOf(maxOf(0, input.read(b))) } }
-        val format = ReportUploadPlan.sniff(head)
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(file.path, bounds)
-        require(bounds.outWidth > 0 && bounds.outHeight > 0) { "تصویر قابل خواندن نیست." }
-        val orientation = runCatching { ExifInterface(file).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) }.getOrDefault(1)
-        if (ReportUploadPlan.sendOriginal(format, file.length(), bounds.outWidth, bounds.outHeight, orientation, page.rotation)) {
-            val f = requireNotNull(format)
-            return ReportUpload(file.readBytes(), f.extension, f.mime, bounds.outWidth, bounds.outHeight, ReportUpload.Kind.ORIGINAL_IMAGE)
-        }
-        // Memory safety: a low-heap device falls back to the old 6 MP raster, still sent as an image.
-        val bitmap = try { render(page, ReportUploadPlan.MAX_ENCODE_PIXELS, ReportUploadPlan.MAX_ENCODE_EDGE) }
-            catch (_: OutOfMemoryError) { render(page, 6_000_000, 3600) }
-        try {
-            for (quality in ReportUploadPlan.JPEG_QUALITIES) {
-                val out = java.io.ByteArrayOutputStream()
-                check(bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)) { "تبدیل تصویر برای ارسال انجام نشد." }
-                if (out.size() <= FastOcrClient.MAX_IMAGE_BYTES) {
-                    return ReportUpload(out.toByteArray(), ReportImageFormat.JPEG.extension, ReportImageFormat.JPEG.mime,
-                        bitmap.width, bitmap.height, ReportUpload.Kind.ENCODED_IMAGE)
-                }
-            }
-        } finally { bitmap.recycle() }
-        throw IllegalArgumentException("تصویر برای ارسال بیش از ۲۰ مگابایت است؛ برش نزدیک‌تر از جدول انتخاب کنید.")
-    }
-
     /**
      * Source bitmap for the on-device scanner: up to 12 MP / 4096 px so the warp keeps the
      * camera's detail, falling back to the regular 6 MP render on a low-memory device.
@@ -175,7 +116,7 @@ class ReportDocuments(private val context: Context) {
 
     /** Stores a scanned page as a new private file; the original file is left untouched. */
     fun saveScan(jpeg: ByteArray): String {
-        require(jpeg.size in 1..FastOcrClient.MAX_IMAGE_BYTES)
+        require(jpeg.size in 1..MAX_PAGE_BYTES)
         val used = directory.listFiles().orEmpty().filter { it.extension in setOf("pdf", "img") }.sumOf { it.length() }
         require(used + jpeg.size <= 250_000_000L) {
             "حجم سندهای این مقایسه از ۲۵۰ مگابایت بیشتر می‌شود؛ صفحه‌های اضافه را حذف یا گزارش را تقسیم کنید."
@@ -195,7 +136,11 @@ class ReportDocuments(private val context: Context) {
         val keep = pages.map { it.file }.toSet()
         directory.listFiles().orEmpty().filter { it.extension in setOf("pdf", "img") && it.name !in keep }.forEach { it.delete() }
     }
-    companion object { const val MAX_PAGES = 100 }
+    companion object {
+        const val MAX_PAGES = 100
+        /** Largest single scanned page kept on disk (20 MB). */
+        const val MAX_PAGE_BYTES = 20 * 1024 * 1024
+    }
 }
 
 /** Atomic, bounded recovery of the review draft, not a new Room database or cloud sync. */

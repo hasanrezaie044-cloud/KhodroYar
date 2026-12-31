@@ -1540,7 +1540,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.settingsIndex(
                     Icons.Outlined.Shield, Tone.POSITIVE, ExpressiveShapes.Cookie6, badge = "ایمن", tag = "settings-network-privacy"),
                 SettingsEntry("security", "امنیت", if (lockEnabled) "قفل با PIN و اثر انگشت" else "قفل ورود خاموش",
                     Icons.Outlined.Lock, Tone.ERROR, ExpressiveShapes.Cookie4),
-                SettingsEntry("ai", "هوش مصنوعی", "Groq / OpenRouter${sep}مدل و کلید",
+                SettingsEntry("ai", "هوش مصنوعی", "آفلاین روی گوشی${sep}Qwen و دستیار داخلی",
                     Icons.Outlined.AutoAwesome, Tone.PRIMARY, ExpressiveShapes.Clover),
                 SettingsEntry("tasks", "کارهای خودکار",
                     listOfNotNull("ثبت روزانه".takeIf { settings.autoServiceEnabled }, "پشتیبان".takeIf { settings.autoBackupEnabled }, "اعلان ترافیک")

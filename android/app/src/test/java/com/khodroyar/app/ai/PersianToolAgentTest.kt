@@ -7,7 +7,7 @@ import org.junit.Test
 
 /** Scripted native LLM responses test the app, not a keyword parser and not live model quality. */
 class PersianToolAgentTest {
-    private val f = OpenRouterFixture
+    private val f = AgentFixture
     private class Script(vararg steps: FunctionResult) : FunctionCallingProvider {
         val replies = ArrayDeque(steps.toList())
         val transcripts = mutableListOf<List<FunctionMessage>>()

@@ -94,6 +94,20 @@ class PublicationFixtures(unittest.TestCase):
         self.assertIn('حریم خصوصی/سلب مسئولیت نسخهٔ ۸', notes)
         self.assertNotIn('نسخهٔ ۷،', notes)
 
+    def test_720_notes_disclose_offline_qwen_provider_and_fastocr_removal_and_policy_nine(self):
+        self.proof.update(version_code=720, version_name='7.2.0')
+        self.save()
+        output = self.root / 'prepared-720'
+        with patch.object(publication, 'audit_actual_apk'):
+            publication.prepare(self.apk, self.path, output, HEAD)
+        notes = (output / 'test-summary.md').read_text()
+        for term in ('هوش آفلاین Qwen', 'بدون دانلود دوم', 'OpenRouter و Groq', 'FastOCR کاملاً حذف شد', 'گزارش‌خوان هوشمند آفلاین بدون تغییر',
+                     'پنج ضربهٔ سریع', 'سیاست حریم خصوصی۹', 'حریم خصوصی/سلب مسئولیت نسخهٔ ۹', 'هیچ سرویس OCR آنلاین وجود ندارد'):
+            self.assertIn(term, notes)
+        for retired in ('رضایت/انصراف FastOCR', 'آزمون زندهٔ FastOCR', 'خواندن تصویر فقط با FastOCR', 'دقیقاً سه سامانه'):
+            self.assertNotIn(retired, notes)
+        self.assertTrue((output / 'KhodroYar-7.2.0-release-signed.apk').is_file())
+
     def test_changed_apk_bytes_are_rejected(self):
         self.apk.write_bytes(b'different fixture bytes')
         with self.assertRaises(ValueError): self.verify()

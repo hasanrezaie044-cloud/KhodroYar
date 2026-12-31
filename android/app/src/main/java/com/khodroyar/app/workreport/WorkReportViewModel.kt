@@ -27,9 +27,13 @@ import com.khodroyar.app.scanner.ScannerBitmaps
 import com.khodroyar.app.scanner.core.DocumentDetector
 import com.khodroyar.app.scanner.core.Gray
 
-class WorkReportViewModel @JvmOverloads constructor(
-    app: Application, private val reader: FastOcrReportReader = FastOcrReportReader(),
-) : AndroidViewModel(app) {
+/**
+ * «مقایسهٔ کارکرد شرکت». 7.2.0: fully offline — the online OCR service (FastOCR) was removed. Page text comes from the
+ * user (typed/pasted or exported by any OCR app, per page) and is parsed on the device; for automatic reading of a
+ * photographed report the smart offline report reader is used. The feature itself is hidden unless the owner enables
+ * it (see [CompanyReportVisibility]).
+ */
+class WorkReportViewModel(app: Application) : AndroidViewModel(app) {
     val documents = ReportDocuments(app)
     private val draft = WorkReportDraft(documents.directory)
     private val repository = AppRepository(app)
@@ -58,9 +62,6 @@ class WorkReportViewModel @JvmOverloads constructor(
     var dateComparisonError by mutableStateOf<String?>(null); private set
     /** Transparent, user-entered daily count corrections; never service rows. */
     var companyCounts by mutableStateOf<Map<String, Int>>(emptyMap()); private set
-    private val fastOcrKeys = com.khodroyar.app.ai.FastOcrApiKeyStore(app)
-    /** Whether the user once stored their own FastOCR key (encrypted at rest). */
-    var fastOcrKeySaved by mutableStateOf(false); private set
 
     // ---- optional on-device document scanner (off by default) ---------------------------
     private val scannerPrefs = app.getSharedPreferences("khodroyar_work_report", android.content.Context.MODE_PRIVATE)
@@ -75,11 +76,8 @@ class WorkReportViewModel @JvmOverloads constructor(
     private var scanVariant: DocumentScanner.Variant? = null
     /** Bumped on every scan/revert so the pages dialog re-reads scan markers. */
     var scanRevision by mutableStateOf(0); private set
-    /** FastOCR found no text on a page: the page it named, for the one-tap scan recovery. */
-    var noTextPage by mutableStateOf<ReportNoText?>(null); private set
 
     init {
-        fastOcrKeySaved = fastOcrKeys.key() != null
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) { draft.load() }?.let { saved ->
@@ -100,19 +98,7 @@ class WorkReportViewModel @JvmOverloads constructor(
             }
         }
     }
-    fun clearError() { error = null; noTextPage = null }
-
-    /**
-     * Explicit recovery for a no_text_detected page: open the on-device scanner on exactly that
-     * page, whether or not automatic scanning is turned on. Nothing is sent; the user confirms
-     * the crop and then chooses to read online again.
-     */
-    fun scanNoTextPage() {
-        val target = noTextPage ?: return
-        if (busy || scan != null || !target.canScan || pages.none { it.id == target.pageId }) return
-        error = null; noTextPage = null
-        queueScans(listOf(target.pageId))
-    }
+    fun clearError() { error = null }
     fun showError(message: String) { error = message }
     private fun snapshot() = WorkReportDraft.Draft(pages, recognized, rows, start, end, links, periodNote, companyCounts)
     private fun persist() {
@@ -179,7 +165,6 @@ class WorkReportViewModel @JvmOverloads constructor(
             pages = withContext(Dispatchers.IO) { documents.import(uris, pages) }
         } finally { afterImport() }
         recognized = emptyList(); rows = emptyList(); links = emptyList(); companyCounts = emptyMap(); periodNote = ""; invalidate(); persist()
-        noTextPage = null
         // Photos go through the scanner only when the user turned it on; PDFs are usually
         // already scans and can be scanned per page from the pages list.
         if (scannerEnabled) queueScans(pages.filter { it.id !in before && it.pdfPage < 0 }.map { it.id })
@@ -306,7 +291,7 @@ class WorkReportViewModel @JvmOverloads constructor(
             try {
                 val original = pages.firstOrNull { it.id == state.pageId } ?: throw IllegalStateException("صفحه حذف شده است.")
                 val file = withContext(Dispatchers.IO) {
-                    val jpeg = ScannerBitmaps.jpeg(variant.image, FastOcrClient.MAX_IMAGE_BYTES)
+                    val jpeg = ScannerBitmaps.jpeg(variant.image, ReportDocuments.MAX_PAGE_BYTES)
                     documents.saveScan(jpeg).also { scans.record(it, original) }
                 }
                 val scanned = ReportPage(java.util.UUID.randomUUID().toString(), file, ("اسکن · " + original.name).take(100))
@@ -354,7 +339,6 @@ class WorkReportViewModel @JvmOverloads constructor(
     private fun changePages(value: List<ReportPage>) {
         if (busy) return
         pages = value; recognized = emptyList(); rows = emptyList(); links = emptyList(); companyCounts = emptyMap(); periodNote = ""; invalidate(); persist()
-        if (noTextPage?.let { t -> value.none { it.id == t.pageId } } == true) noTextPage = null
         // Keep removed source files until explicit reset. This also makes interrupted
         // draft writes recoverable; no stale background prune can delete a fresh import.
     }
@@ -364,38 +348,7 @@ class WorkReportViewModel @JvmOverloads constructor(
         closeScanner()
         withContext(Dispatchers.IO) { persistLock.withLock { draft.save(empty); documents.prune(emptyList()); scans.clear() } }
         pages = emptyList(); recognized = emptyList(); rows = emptyList(); links = emptyList(); companyCounts = emptyMap(); periodNote = ""; start = ""; end = ""; invalidate()
-        noTextPage = null
     }
-    /** One-time key entry; stored encrypted. Returns true when the key was valid and saved. */
-    fun saveFastOcrKey(raw: String): Boolean {
-        if (busy) return false
-        val saved = fastOcrKeys.save(raw) ?: return false
-        fastOcrKeySaved = true
-        return saved.isNotBlank()
-    }
-    fun clearFastOcrKey() { if (!busy) { fastOcrKeys.clear(); fastOcrKeySaved = false } }
-
-    /** Online only; no local OCR pass or model installation is required. */
-    fun recognizeFastOcr() = work {
-        noTextPage = null
-        val key = fastOcrKeys.key() ?: error("ابتدا کلید API خود را وارد کنید.")
-        val context = currentCoroutineContext()
-        val result = try {
-            reader.read(documents, pages, key, progress = { progress.value = it }) { context.ensureActive() }
-        } catch (e: FastOcrReportReader.PageFailed) {
-            // Pages read before the failure were already processed (and paid for): keep their text.
-            if (e.completed.pages.isNotEmpty()) applyReadResult(e.completed.pages, e.completed.rows,
-                "فقط صفحه‌های پیش از خطا خوانده شدند؛ با اصل سند بررسی کنید.")
-            val page = pages.firstOrNull { it.id == e.pageId }
-            val advice = page?.let { ReportNoText.from(e, scans.isScan(it)) } ?: throw e
-            noTextPage = advice
-            error = advice.messageFa()
-            return@work
-        }
-        applyReadResult(result.pages, result.rows,
-            "تعدادهای خوانده‌شده؛ با اصل سند بررسی کنید.")
-    }
-
     /** Re-run just the parser against privately saved text: no network/charge. */
     fun reparseSavedText() = work {
         val saved = recognized
@@ -406,7 +359,7 @@ class WorkReportViewModel @JvmOverloads constructor(
         val extracted = withContext(Dispatchers.Default) {
             saved.flatMap { page ->
                 if (page.source == ReportTextSource.LEGACY) oldRows.filter { it.pageId == page.id }
-                else FastOcrReportText.parsePage(page.id, page.number, page.text)
+                else CompanyReportText.parsePage(page.id, page.number, page.text)
             }
         }
         applyReadResult(saved, extracted, "متن دوباره تحلیل شد؛ بدون ارسال.")
@@ -415,8 +368,8 @@ class WorkReportViewModel @JvmOverloads constructor(
     /** A user's pasted/exported OCR text is review input, not a trusted OCR claim. */
     fun importText(pageId: String, text: String) = work {
         val index = pages.indexOfFirst { it.id == pageId }
-        require(index >= 0 && text.isNotBlank() && text.length <= FastOcrReportReader.MAX_DRAFT_TEXT)
-        val extracted = withContext(Dispatchers.Default) { FastOcrReportText.parsePage(pageId, index + 1, text) }
+        require(index >= 0 && text.isNotBlank() && text.length <= CompanyReportText.MAX_PAGE_TEXT)
+        val extracted = withContext(Dispatchers.Default) { CompanyReportText.parsePage(pageId, index + 1, text) }
         val updated = recognized.filterNot { it.id == pageId } +
             OcrPage(pageId, index + 1, emptyList(), text, source = ReportTextSource.USER_TEXT)
         applyReadResult(updated.sortedBy { it.number }, rows.filterNot { it.pageId == pageId } + extracted,

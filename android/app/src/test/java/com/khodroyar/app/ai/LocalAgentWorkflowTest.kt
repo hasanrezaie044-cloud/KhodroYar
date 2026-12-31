@@ -49,7 +49,7 @@ class LocalAgentWorkflowTest {
         assertFalse(v.call.has("service_snapshot")); assertFalse(v.call.has("expected_revision")); assertFalse(v.call.has("operation_id"))
     }
     @Test fun approvalCardsNeverExposeCredentialsFromLegacyRecordTitlesOrProviderLead() = runBlocking {
-        val key = OpenRouterFixture.key
+        val key = AgentFixture.key
         val port = object : AgentToolRunner {
             override suspend fun execute(call: ValidatedCall) = error("Approval preparation cannot execute")
             override fun describe(call: ValidatedCall) = "خلاصه $key"

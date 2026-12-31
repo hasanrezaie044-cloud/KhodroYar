@@ -49,7 +49,7 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.io.ByteArrayOutputStream
 
-/** Synthetic documents + mocked HTTP only. This is NOT live FastOCR/scan-accuracy proof. */
+/** Synthetic documents only; 7.2.0 reads page text fully offline (no OCR service). NOT scan-accuracy proof. */
 @RunWith(AndroidJUnit4::class)
 class CompanyReportIntegrationTest {
     @get:Rule val compose = createComposeRule()
@@ -68,7 +68,6 @@ class CompanyReportIntegrationTest {
             withContext(Dispatchers.IO) { db.clearAllTables() }
             ReportDocuments(context).directory.deleteRecursively()
         }
-        com.khodroyar.app.ai.FastOcrApiKeyStore(context).clear()
     }
     @After fun stopTestObservers() {
         InstrumentationRegistry.getInstrumentation().runOnMainSync { viewModels.clear() }
@@ -96,67 +95,38 @@ class CompanyReportIntegrationTest {
         ReportDocuments(context).import(listOf(FileProvider.getUriForFile(context, "com.khodroyar.app.fileprovider", file)), emptyList())
     }
 
-    private class MockFastOcr(val outputs: List<String>, val partial: Boolean = false) : FastOcrClient.Transport {
-        val requests = mutableListOf<FastOcrClient.Request>()
-        val uploads = mutableListOf<ByteArray>()
-        private var index = -1
-        override fun execute(request: FastOcrClient.Request): FastOcrClient.Response {
-            check(Looper.myLooper() != Looper.getMainLooper()) { "Blocking network must stay off the UI thread" }
-            requests += request
-            fun response(body: String, status: Int = 200) = FastOcrClient.Response(status, body.toByteArray())
-            return when {
-                request.url == "${FastOcrClient.BASE}/v1/documents" -> {
-                    index++
-                    response("""{"id":"doc-$index","upload_url":"https://storage.example.test/upload-$index"}""")
-                }
-                request.method == "PUT" -> {
-                    assertNull(request.headers["Authorization"])
-                    assertEquals("application/pdf", request.headers["Content-Type"])
-                    val bytes = requireNotNull(request.body)
-                    assertEquals("%PDF-", String(bytes.copyOfRange(0, 5)))
-                    uploads += bytes
-                    response("", 200)
-                }
-                request.url.endsWith("/start") -> response("", 202)
-                request.url.contains("/output?") -> response("""{"url":"https://storage.example.test/text-$index"}""")
-                request.url.startsWith("https://storage.example.test/text-") -> {
-                    assertTrue(request.headers.isEmpty())
-                    response(outputs[index])
-                }
-                else -> response("""{"status":"${if (partial) "partial" else "completed"}","pages_processed":1,"pages_total":1,"is_truncated":$partial}""")
-            }
-        }
-    }
+    private fun pageText(page: List<List<String>>) = page.joinToString("\n") { r -> "${r[0]}${r[1]} شهر الف شهر ب ${r[2]} ${r[3]}" }
 
-    @Test fun onlineOnlyConsentParserReviewAndLiveDatabaseCountsNeverModifyAnyService() {
-        val file = pdf("online-three-page-synthetic", 3)
-        val mock = MockFastOcr(fixture.map { page -> page.joinToString("\n") { r -> "${r[0]}${r[1]} شهر الف شهر ب ${r[2]} ${r[3]}" } })
-        val vm = WorkReportViewModel(context.applicationContext as Application,
-            FastOcrReportReader(FastOcrClient(mock, sleeper = {})))
-        viewModels.put("synthetic-online-reader", vm)
+    @Test fun offlineTextImportParserReviewAndLiveDatabaseCountsNeverModifyAnyService() {
+        val file = pdf("offline-three-page-synthetic", 3)
+        val vm = WorkReportViewModel(context.applicationContext as Application)
+        viewModels.put("synthetic-offline-reader", vm)
         compose.setContent { CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-            CarManagerTheme { Surface(Modifier.fillMaxSize()) { WorkReportScreen(vm) } }
+            CarManagerTheme { Surface(Modifier.fillMaxSize()) { WorkReportScreen(vm, onOpenOfflineReader = {}) } }
         } }
         compose.waitUntil(30000) { !vm.busy }
         compose.runOnIdle { vm.importDocuments(listOf(FileProvider.getUriForFile(context, "com.khodroyar.app.fileprovider", file))) }
         compose.waitUntil(30000) { !vm.busy && vm.pages.size == 3 }
-        assertTrue(mock.requests.isEmpty())
-        compose.onNodeWithTag("report-ocr").assertDoesNotExist()
-        compose.onNodeWithTag("work-report-list").performScrollToNode(hasTestTag("report-online-assist"))
-        compose.onNodeWithTag("report-online-assist").performClick()
-        compose.onNodeWithTag("report-fastocr-host").assertTextEquals("گیرندهٔ تصاویر: api.fastocr.org")
-        compose.onNodeWithTag("report-online-cancel").performClick()
-        assertTrue("Cancel sends nothing", mock.requests.isEmpty())
-        compose.onNodeWithTag("report-online-assist").performClick()
-        compose.onNodeWithTag("report-fastocr-key").performTextInput("fok_live_synthetic_fixture_not_a_secret")
-        compose.onNodeWithTag("report-online-send").performClick()
-        compose.waitUntil(90000) { !vm.busy && vm.rows.size == 5 }
+        // FastOCR is gone: no online button, host line or key field exists any more.
+        for (tag in listOf("report-online-assist", "report-fastocr-host", "report-fastocr-key", "report-online-send", "report-ocr"))
+            compose.onAllNodesWithTag(tag).assertCountEquals(0)
+        compose.onNodeWithTag("report-offline-note").assertExists()
+        compose.onNodeWithTag("report-open-offline-reader").assertExists()
+        // Page 1 through the real dialog; pages 2 and 3 through the same ViewModel entry point.
+        compose.onNodeWithTag("report-offline-text").performClick()
+        compose.onNodeWithTag("report-text-input").performTextReplacement(pageText(fixture[0]))
+        compose.onNodeWithTag("report-text-apply").performClick()
+        compose.waitUntil(30000) { !vm.busy && vm.rows.size == 2 }
+        assertFalse(ReportReadCoverage.complete(vm.pages, vm.recognized))
+        assertTrue(vm.readWarnings.any { it.contains("هنوز خوانده نشده") })
+        compose.runOnIdle { vm.importText(vm.pages[1].id, pageText(fixture[1])) }
+        compose.waitUntil(30000) { !vm.busy && vm.rows.size == 4 }
+        compose.runOnIdle { vm.importText(vm.pages[2].id, pageText(fixture[2])) }
+        compose.waitUntil(30000) { !vm.busy && vm.rows.size == 5 }
         assertEquals(vm.error, null)
-        assertEquals(18, mock.requests.size)
-        assertEquals(3, mock.uploads.size)
-        assertTrue(vm.recognized.all { it.source == ReportTextSource.FASTOCR && it.words.isEmpty() })
+        assertTrue(vm.recognized.all { it.source == ReportTextSource.USER_TEXT && it.words.isEmpty() })
         assertTrue(ReportReadCoverage.complete(vm.pages, vm.recognized))
-        assertTrue("Synthetic mocked provider rows must keep their explicit metrics: ${vm.rows}",
+        assertTrue("Synthetic page text must keep its explicit metrics: ${vm.rows}",
             vm.rows.all { it.kind == ReportRowKind.SERVICE && it.count == "1" && it.validated() != null })
         assertEquals("1405/05/01", vm.start); assertEquals("1405/05/31", vm.end)
         assertTrue(vm.readWarnings.isEmpty())
@@ -181,15 +151,6 @@ class CompanyReportIntegrationTest {
         compose.waitUntil(30000) { vm.dateComparison.any { it.date == "1405/05/10" && it.companyCount == 2 && it.appCount == 3 } }
         assertFalse(vm.reviewConfirmed)
         assertEquals(before, runBlocking { db.services().allOnce() })
-        runBlocking { db.services().insert(service("synthetic-first-day", listOf("", vm.start, "40", "1"))) }
-        compose.waitUntil(30000) { vm.dateComparison.any { it.date == "1405/05/01" && it.companyCount == 0 && it.appCount == 1 } }
-        compose.onNodeWithTag("work-report-list").performScrollToNode(hasTestTag("report-date-compare-1405/05/01"))
-        compose.onNodeWithTag("report-count-company-1405/05/01").assertTextEquals("0")
-        compose.runOnIdle { vm.range("1405/05/02", vm.end) }
-        compose.waitUntil(30000) { vm.dateComparison.isNotEmpty() && vm.dateComparison.none { it.date == "1405/05/01" } }
-        runBlocking { db.services().deleteById("synthetic-first-day") }
-        compose.runOnIdle { vm.range("1405/05/01", vm.end) }
-        compose.waitUntil(30000) { vm.dateComparison.isNotEmpty() && vm.dateComparison.none { it.date == "1405/05/01" } }
         compose.runOnIdle { vm.setReview(true); vm.compare() }
         compose.waitUntil(30000) { !vm.busy }
         val result = requireNotNull(vm.comparison) { vm.error.orEmpty() }
@@ -198,13 +159,13 @@ class CompanyReportIntegrationTest {
         assertEquals(before, runBlocking { db.services().allOnce() })
         compose.runOnIdle { vm.reparseSavedText() }
         compose.waitUntil(30000) { !vm.busy && vm.comparison == null }
-        assertEquals("Reparse is local, not another billable upload", 18, mock.requests.size)
+        assertEquals(5, vm.rows.size)
         assertFalse(vm.reviewConfirmed)
-        val evidence = JSONObject().put("environment", "Synthetic report; mocked FastOCR transport; NOT live recognition")
-            .put("passed", true).put("rows", 5).put("pdf_uploads", 3).put("requests", 18)
-            .put("consent_cancel_sent_nothing", true).put("local_reparse_sent_nothing", true)
+        val evidence = JSONObject().put("environment", "Synthetic report; offline page text, no OCR service; NOT recognition accuracy")
+            .put("passed", true).put("rows", 5).put("pages", 3).put("network_requests", 0)
+            .put("online_controls_absent", true).put("local_reparse", true)
             .put("days", JSONArray(listOf("1405/05/10", "1405/05/11"))).put("unchanged_app_services", before.size)
-        publishSyntheticEvidence(context, "KhodroYar-UI-Smoke", "online-report.json", "application/json", evidence.toString().toByteArray())
+        publishSyntheticEvidence(context, "KhodroYar-UI-Smoke", "offline-report.json", "application/json", evidence.toString().toByteArray())
         file.delete()
     }
 
@@ -269,109 +230,42 @@ class CompanyReportIntegrationTest {
     }
 
     @Test fun partialReportStillOffersAdvisoryCountsWithoutPretendingCoverageIsComplete() {
-        val file = pdf("partial-count-synthetic", 1)
+        val file = pdf("partial-count-synthetic", 2)
         try {
-            val vm = WorkReportViewModel(context.applicationContext as Application,
-                FastOcrReportReader(FastOcrClient(MockFastOcr(listOf("7 1405/07/05 شهر الف شهر ب . ."), partial = true), sleeper = {})))
+            val vm = WorkReportViewModel(context.applicationContext as Application)
             viewModels.put("partial-count", vm)
             compose.setContent { CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 CarManagerTheme { Surface(Modifier.fillMaxSize()) { WorkReportScreen(vm) } }
             } }
             compose.waitUntil(30000) { !vm.busy }
             compose.runOnIdle { vm.importDocuments(listOf(FileProvider.getUriForFile(context, "com.khodroyar.app.fileprovider", file))) }
-            compose.waitUntil(30000) { !vm.busy && vm.pages.size == 1 }
-            compose.runOnIdle { assertTrue(vm.saveFastOcrKey("fok_live_synthetic_fixture_only")); vm.recognizeFastOcr() }
+            compose.waitUntil(30000) { !vm.busy && vm.pages.size == 2 }
+            compose.runOnIdle { vm.importText(vm.pages.first().id, "7 1405/07/05 شهر الف شهر ب . .") }
             compose.waitUntil(30000) { !vm.busy && vm.dateComparison.isNotEmpty() }
-            assertTrue(vm.recognized.single().incomplete)
+            assertFalse(ReportReadCoverage.complete(vm.pages, vm.recognized))
             assertEquals(1, vm.dateComparison.single().companyCount)
             assertFalse(vm.reviewConfirmed)
-            assertTrue(vm.readWarnings.any { it.contains("ناقص") })
+            assertTrue(vm.readWarnings.any { it.contains("صفحهٔ 2") })
         } finally { file.delete() }
     }
 
-    @Test fun singlePagePdfIsSentByteForByteAndRotationCreatesOnlyOneBoundedPage() {
-        val file = pdf("single-page-preservation-synthetic", 1)
-        try {
-            val documents = ReportDocuments(context)
-            val page = import(file).single()
-            assertArrayEquals(file.readBytes(), documents.pdfForUpload(page))
-            val rotated = documents.pdfForUpload(page.copy(rotation = 1))
-            assertFalse(rotated.contentEquals(file.readBytes()))
-            val check = File(context.cacheDir, "rotated-upload-synthetic.pdf")
-            try {
-                check.writeBytes(rotated)
-                ParcelFileDescriptor.open(check, ParcelFileDescriptor.MODE_READ_ONLY).use { fd -> PdfRenderer(fd).use { renderer ->
-                    assertEquals(1, renderer.pageCount)
-                    renderer.openPage(0).use { p ->
-                        assertTrue(p.width > p.height); assertTrue(p.width.toLong() * p.height <= 6_000_000)
-                        // ~3561×1645 px raster declared at 220 dpi (≈1165×538 pt), not 72 dpi (px == pt).
-                        assertTrue("page declares a real print resolution", p.width in 1000..1300)
-                    }
-                } }
-            } finally { check.delete() }
-        } finally { file.delete() }
-    }
-
-    /** Image sources go to FastOCR as images (never a 72-dpi PDF page): untouched when possible,
-     *  otherwise oriented at native resolution. Synthetic page only; no private document. */
-    @Test fun imagePagesUploadAsOriginalOrOrientedJpegNeverAsPdf() {
-        val bitmap = Bitmap.createBitmap(1200, 2600, Bitmap.Config.ARGB_8888)
-        bitmap.eraseColor(Color.WHITE)
-        android.graphics.Canvas(bitmap).drawText("SYNTHETIC 1405/07/01 80", 60f, 200f, Paint().apply { color = Color.BLACK; textSize = 48f })
-        val plain = File(context.cacheDir, "exports/image-upload-synthetic.jpg").also { it.parentFile!!.mkdirs() }
-        val rotated = File(context.cacheDir, "exports/image-upload-exif6-synthetic.jpg")
-        try {
-            plain.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.JPEG, 92, it)) }
-            plain.copyTo(rotated, overwrite = true)
-            androidx.exifinterface.media.ExifInterface(rotated).apply {
-                setAttribute(androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION, "6"); saveAttributes()
-            }
-            val documents = ReportDocuments(context)
-            val page = import(plain).single()
-            val original = documents.uploadFor(page)
-            assertEquals(ReportUpload.Kind.ORIGINAL_IMAGE, original.kind)
-            assertEquals("image/jpeg", original.mime)
-            assertEquals("page-1.jpg", original.filename(1))
-            assertArrayEquals(plain.readBytes(), original.bytes)
-            val turned = documents.uploadFor(page.copy(rotation = 1))
-            assertEquals(ReportUpload.Kind.ENCODED_IMAGE, turned.kind)
-            assertEquals(2600, turned.width); assertEquals(1200, turned.height)
-            assertFalse(String(turned.bytes.copyOfRange(0, 4), Charsets.ISO_8859_1).startsWith("%PDF"))
-            val exif = documents.uploadFor(import(rotated).single())
-            assertEquals(ReportUpload.Kind.ENCODED_IMAGE, exif.kind)
-            assertEquals("EXIF orientation is baked into the pixels at native size", 2600 to 1200, exif.width to exif.height)
-            assertTrue(exif.bytes.size <= FastOcrClient.MAX_IMAGE_BYTES)
-        } finally { bitmap.recycle(); plain.delete(); rotated.delete() }
-    }
-
-    @Test fun incompleteProviderResponseAndProvenanceSurviveDraftRecoveryAndCannotPassCoverage() {
-        val file = pdf("partial-synthetic", 1)
+    @Test fun userTextProvenanceSurvivesDraftRecoveryAndAMissingPageCannotPassCoverage() {
+        val file = pdf("provenance-synthetic", 2)
         try {
             val documents = ReportDocuments(context); val pages = import(file)
-            val reader = FastOcrReportReader(FastOcrClient(MockFastOcr(listOf("7 1405/05/10 شهر الف شهر ب 40 ."), partial = true), sleeper = {}))
-            val read = runBlocking { reader.read(documents, pages, "fok_live_synthetic_fixture_only") }
-            assertEquals("", read.rows.single().hours)
-            assertTrue(read.pages.single().incomplete)
-            WorkReportDraft(documents.directory).save(WorkReportDraft.Draft(pages, read.pages, read.rows, "1405/05/01", "1405/05/31"))
+            val text = "7 1405/05/10 شهر الف شهر ب 40 ."
+            val rows = CompanyReportText.parsePage(pages.first().id, 1, text)
+            assertEquals("", rows.single().hours)
+            val read = listOf(OcrPage(pages.first().id, 1, emptyList(), text, source = ReportTextSource.USER_TEXT))
+            WorkReportDraft(documents.directory).save(WorkReportDraft.Draft(pages, read, rows, "1405/05/01", "1405/05/31"))
             val loaded = requireNotNull(WorkReportDraft(documents.directory).load())
-            assertEquals(ReportTextSource.FASTOCR, loaded.recognized.single().source)
-            assertTrue(loaded.recognized.single().incomplete)
+            assertEquals(ReportTextSource.USER_TEXT, loaded.recognized.single().source)
+            assertEquals(text, loaded.recognized.single().text)
             assertFalse(ReportReadCoverage.complete(loaded.pages, loaded.recognized))
-            assertTrue(ReportReadCoverage.warnings(loaded.pages, loaded.recognized, loaded.rows).single().contains("ناقص"))
+            assertTrue(ReportReadCoverage.warnings(loaded.pages, loaded.recognized, loaded.rows).single().contains("هنوز خوانده نشده"))
         } finally { file.delete() }
     }
 
-    @Test fun cancellationBeforeUploadDoesNotCallTheTransportOrInstallAnyModel() {
-        val file = pdf("cancel-synthetic", 1)
-        try {
-            val mock = MockFastOcr(listOf("unused"))
-            val reader = FastOcrReportReader(FastOcrClient(mock, sleeper = {}))
-            assertTrue(runCatching { runBlocking { reader.read(ReportDocuments(context), import(file), "fok_live_synthetic_fixture_only",
-                checkCancelled = { throw CancellationException("synthetic cancellation") }) } }.exceptionOrNull() is CancellationException)
-            assertTrue(mock.requests.isEmpty())
-            assertFalse(File(context.noBackupFilesDir, "offline-ocr").exists())
-        } finally { file.delete() }
-    }
     @Test fun manualGroupReviewRestoresItsSnapshotButCannotApproveStaleServiceValues() {
         val documents = ReportDocuments(context)
         val page = ReportPage("synthetic", "00000000-0000-0000-0000-000000000000.img", "synthetic")

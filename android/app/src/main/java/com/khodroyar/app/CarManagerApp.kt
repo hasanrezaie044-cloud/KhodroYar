@@ -44,6 +44,9 @@ class CarManagerApp : Application(), Configuration.Provider {
             runCatching { deleteSharedPreferences("khodroyar_map_runtime") }
             // Stale share/export staging copies (backups, reports, camera) never linger in cache.
             runCatching { com.khodroyar.app.data.backup.BackupFiles.cleanStaleExports(this@CarManagerApp) }
+            // 7.2.0: online AI providers and the online OCR were removed; delete their stored keys, catalogue/usage state,
+            // scheduled catalogue job and online-OCR company-report drafts exactly once. Records are not touched.
+            runCatching { com.khodroyar.app.ai.RetiredAiCredentials.purge(this@CarManagerApp) }
         }
         Notifications.ensureChannels(this)
         runCatching { ReminderScheduler.sync(this) }

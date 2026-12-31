@@ -111,89 +111,49 @@ jobs:
           assert data == expected, 'Native traffic compatibility assertions did not all pass'
           print('::notice title=Legacy Neshan six-route UI integration (NOT live Neshan)::' + json.dumps(data))
           PY
-      - name: Publish native OpenRouter safety evidence (mocked HTTPS/SSE, no account key)
+      - name: Publish offline assistant evidence (scripted Qwen runtime, NOT the real model)
         if: always()
         run: |
           python3 - <<'PY'
           import json, os
           from pathlib import Path
-          path = Path(os.environ['RUNNER_TEMP']) / 'orbit-ui-screenshots' / 'openrouter-agent.json'
-          assert path.is_file() and path.stat().st_size <= 16384, 'Missing actual native OpenRouter mock evidence'
-          data = json.loads(path.read_text())
-          expected = dict(environment='Synthetic OpenRouter HTTP and SSE; NOT live model/account', passed=True,
-              native_tool_calls=True, no_request_before_consent=True, posts=2, records_after_approval=1,
-              paid_fallback=False, sse_completed=True, rtl_width_dp=320, font_scale=1.25,
-              confirm_button_clicked=True, history_deleted_records_preserved=True)
-          assert data == expected, 'Native free-agent consent/approval/continuation did not all pass'
-          print('::notice title=Native Persian agent integration (NOT live OpenRouter)::' + json.dumps(data))
-          path = path.with_name('openrouter-approvals.json')
-          assert path.is_file() and path.stat().st_size <= 16384, 'Missing actual approval-card lifecycle evidence'
-          data = json.loads(path.read_text())
-          expected = dict(environment='Synthetic OpenRouter; real Room and approval-card taps; NOT live account', passed=True,
-              posts=7, cancelled_create_unchanged=True, cancelled_delete_unchanged=True, double_tap_created_once=True,
-              unapproved_queue_discarded=True, confirmed_delete_readback=True, mileage_restored=True)
-          assert data == expected, 'Native explicit confirmation/cancellation/replay safety assertions did not all pass'
-          print('::notice title=Real agent approval-card lifecycle (mock AI)::' + json.dumps(data))
-          path = path.with_name('openrouter-model-evaluation.json')
-          assert path.is_file() and path.stat().st_size <= 16384, 'Missing model benchmark/privacy/guardrail evidence'
-          data = json.loads(path.read_text())
-          expected = dict(environment='Synthetic official catalog/guardrail and four inference cases; real local Room; NOT live OpenRouter',
-              passed=True, dummy_test_posts=4, private_record_unchanged=True, private_data_not_sent=True,
-              guardrail_removal_sent_no_post=True, no_real_tool_execution=True)
-          assert data == expected, 'Model benchmark/privacy/guardrail assertions did not all pass'
-          print('::notice title=Model evaluation and Guardrail integration (mock)::' + json.dumps(data))
-          path = path.with_name('openrouter-model-failover.json')
-          assert path.is_file() and path.stat().st_size <= 16384, 'Missing actual model failover evidence'
-          data = json.loads(path.read_text())
-          expected = dict(environment='Synthetic OpenRouter; real Compose confirmation and Room; NOT live provider', passed=True,
-              posts=3, committed_expenses=1, approved_alternative_only=True, tool_transcript_preserved=True,
-              committed_write_not_replayed=True, chat_height_over_60_percent=True, partial_stream_cleared=True)
-          assert data == expected, 'Actual native model replacement replay/approval assertions did not all pass'
-          print('::notice title=Model failover after approved real Room write (mock)::' + json.dumps(data))
-          path = path.with_name('ai-consumption-regression.json')
-          assert path.is_file() and path.stat().st_size <= 16384, 'Missing greeting/duplicate/zero-evaluation regression evidence'
-          data = json.loads(path.read_text())
-          assert data == dict(environment='Synthetic HTTP; real Compose, Keystore and durable usage; NOT live provider', passed=True,
-              normal_inference_posts=1, evaluation_posts=0, duplicate_send_blocked=True,
-              greeting_has_no_tool_schemas=True, actual_usage_from_fixture=49), 'Ordinary greeting must use exactly ONE normal inference'
-          print('::notice title=Cold greeting consumption regression (mock)::' + json.dumps(data))
-          path = path.with_name('ai-manual-test-consent.json')
-          assert path.is_file() and path.stat().st_size <= 16384, 'Missing metadata-only connection/manual evaluation cancellation evidence'
-          data = json.loads(path.read_text())
-          assert data == dict(environment='Synthetic HTTP; actual Compose buttons; NOT live provider', passed=True,
-              metadata_connection_posts=0, cancelled_evaluation_posts=0, separate_cost_confirmation_shown=True), 'Manual-test cost confirmation must remain separate'
-          print('::notice title=Metadata-only connection and cancelled evaluation (mock)::' + json.dumps(data))
-          path = path.with_name('ai-chat-image.json')
-          assert path.is_file() and path.stat().st_size <= 16384, 'Missing actual native JPEG upload/history/privacy evidence'
-          data = json.loads(path.read_text())
-          assert data == dict(environment='Synthetic JPEG and HTTP; actual Compose, private files and history; NOT live provider', passed=True,
-              image_posts=1, jpeg_decoded=True, exif_removed=True, history_lifetime_verified=True,
-              backup_restore_image_verified=True), 'Actual image wire/history lifetime/backup-restore assertions did not all pass'
-          print('::notice title=Actual image upload, private history lifetime and backup restore (mock provider)::' + json.dumps(data))
+          root = Path(os.environ['RUNNER_TEMP']) / 'orbit-ui-screenshots'
+          checks = {
+              'qwen-agent.json': dict(environment='Scripted Qwen runtime; real Compose, Room and approval card; NOT the real model',
+                  passed=True, structured_tool_call=True, records_before_approval=0, records_after_approval=1,
+                  double_tap_created_once=True, model_sessions=2, rtl_width_dp=320, font_scale=1.25),
+              'qwen-approvals.json': dict(environment='Scripted Qwen runtime; real Room and approval-card taps; NOT the real model',
+                  passed=True, cancelled_create_unchanged=True, unknown_tool_rejected=True, mileage_unchanged=True),
+              'qwen-greeting.json': dict(environment='Scripted Qwen runtime; real Compose and history; NOT the real model',
+                  passed=True, model_sessions=1, greeting_has_no_tool_schemas=True),
+          }
+          for name, expected in checks.items():
+              path = root / name
+              assert path.is_file() and path.stat().st_size <= 16384, 'Missing offline assistant evidence ' + name
+              data = json.loads(path.read_text())
+              assert data == expected, name + ' assertions did not all pass: ' + json.dumps(data)
+              print('::notice title=Offline assistant integration ' + name + ' (scripted model)::' + json.dumps(data))
           PY
       - name: Publish bounded synthetic previews for visual review
         if: always() && github.event_name == 'workflow_dispatch'
         run: |
           python3 -m venv "$RUNNER_TEMP/ui-preview-env"
           "$RUNNER_TEMP/ui-preview-env/bin/pip" --disable-pip-version-check -q install Pillow==12.0.0
-      - name: Free-agent approval preview
+      - name: Offline assistant approval preview
         if: always() && github.event_name == 'workflow_dispatch'
-        run: '"$RUNNER_TEMP/ui-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/orbit-ui-screenshots" 38-openrouter-approval-320-large-font'
-      - name: One-request greeting preview
+        run: '"$RUNNER_TEMP/ui-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/orbit-ui-screenshots" 38-qwen-approval-320-large-font'
+      - name: Offline greeting preview
         if: always() && github.event_name == 'workflow_dispatch'
-        run: '"$RUNNER_TEMP/ui-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/orbit-ui-screenshots" 41-ai-one-request-greeting-320'
+        run: '"$RUNNER_TEMP/ui-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/orbit-ui-screenshots" 41-ai-offline-greeting-320'
       - name: Modern chat options and real task count preview
         if: always() && github.event_name == 'workflow_dispatch'
         run: '"$RUNNER_TEMP/ui-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/orbit-ui-screenshots" 43-ai-options-real-task-count-320'
-      - name: Manufacturer packs preview
+      - name: Assistant mode sheet preview
         if: always() && github.event_name == 'workflow_dispatch'
-        run: '"$RUNNER_TEMP/ui-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/orbit-ui-screenshots" 44-ai-manufacturer-packs-320'
-      - name: Actual image message preview
+        run: '"$RUNNER_TEMP/ui-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/orbit-ui-screenshots" 44-ai-mode-sheet-320'
+      - name: Offline model unavailable preview
         if: always() && github.event_name == 'workflow_dispatch'
-        run: '"$RUNNER_TEMP/ui-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/orbit-ui-screenshots" 45-ai-real-image-message-320'
-      - name: Provider quota draft preservation preview
-        if: always() && github.event_name == 'workflow_dispatch'
-        run: '"$RUNNER_TEMP/ui-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/orbit-ui-screenshots" 46-ai-provider-quota-320'
+        run: '"$RUNNER_TEMP/ui-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/orbit-ui-screenshots" 46-ai-offline-unavailable-320'
       - name: Home preview
         if: always() && github.event_name == 'workflow_dispatch'
         run: '"$RUNNER_TEMP/ui-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/orbit-ui-screenshots" 01-home-light-fa'
@@ -292,11 +252,11 @@ jobs:
           "$RUNNER_TEMP/model-preview-env/bin/pip" --disable-pip-version-check -q install Pillow==12.0.0
       # Each image needs its own step: GitHub retains at most ten notice annotations per step.
       - name: Explicit approval at compact width
-        run: '"$RUNNER_TEMP/model-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/model-ui-review" 38-openrouter-approval-320-large-font'
-      - name: Full-screen chat after verified model failover
-        run: '"$RUNNER_TEMP/model-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/model-ui-review" 39-ai-fullscreen-320'
-      - name: Approved-only manual model settings
-        run: '"$RUNNER_TEMP/model-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/model-ui-review" 40-model-management-320'
+        run: '"$RUNNER_TEMP/model-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/model-ui-review" 38-qwen-approval-320-large-font'
+      - name: Offline chat after an approved write
+        run: '"$RUNNER_TEMP/model-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/model-ui-review" 39-ai-offline-chat-320'
+      - name: Offline assistant settings
+        run: '"$RUNNER_TEMP/model-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/model-ui-review" 40-assistant-settings-320'
   round4-previews:
     name: 6.0.0 round 4 screen previews
     needs: ui-smoke

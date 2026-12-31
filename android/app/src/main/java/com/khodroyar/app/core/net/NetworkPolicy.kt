@@ -31,22 +31,8 @@ enum class NetService(
     val triggerFa: String,
     val parent: NetService? = null,
 ) {
-    GROQ("groq", "Groq · دستیار هوشمند", "api.groq.com",
-        "پاسخ دستیار هوشمند با کلید خودِ شما",
-        "متن همین گفتگو، تصویر انتخابی و نتیجهٔ لازم ابزارها (شماره تلفن/ایمیل/کارت پنهان می‌شود)",
-        "فقط وقتی پیامی می‌فرستید یا اتصال را آزمایش می‌کنید"),
-    OPENROUTER("openrouter", "OpenRouter · دستیار هوشمند", "openrouter.ai",
-        "پاسخ دستیار هوشمند و فهرست مدل‌ها با کلید خودِ شما",
-        "متن همین گفتگو، تصویر انتخابی و نتیجهٔ لازم ابزارها؛ برای فهرست مدل‌ها هیچ دادهٔ شخصی",
-        "فقط وقتی پیامی می‌فرستید، مدل را آزمایش یا فهرست را تازه می‌کنید"),
-    OPENROUTER_MODEL_REFRESH("openrouter_models_bg", "به‌روزرسانی خودکار فهرست مدل‌ها", "openrouter.ai",
-        "تازه‌کردن فهرست مدل‌های رایگان در پس‌زمینه (هر ۶ ساعت)",
-        "فقط کلید API در سربرگ؛ هیچ گفتگو یا دادهٔ برنامه",
-        "پس‌زمینه، فقط اگر OpenRouter فعال و تأییدشده باشد", parent = OPENROUTER),
-    FASTOCR("fastocr", "FastOCR · خواندن گزارش کار", "api.fastocr.org",
-        "تبدیل تصویر صفحه‌های گزارش شرکت به متن",
-        "فقط صفحه‌هایی که خودتان انتخاب و تأیید می‌کنید (با نام خنثی page-N.pdf)",
-        "فقط با دکمهٔ «ارسال» در پنجرهٔ تأیید"),
+    // 7.2.0: the online AI providers (Groq, OpenRouter + its background model-list refresh) and the online OCR (FastOCR)
+    // were removed; their hosts are no longer reachable at all. Stored "enabled_*" flags or history rows are ignored.
     NESHAN("neshan", "نشان · وضعیت ترافیک", "api.neshan.org",
         "وضعیت ترافیک مسیرهای فهرست شما در تب ترافیک",
         "فقط مختصات ثابت ابتدا و انتهای مسیرهای فهرست شما؛ بدون GPS و موقعیت شما",
@@ -72,11 +58,8 @@ enum class NetService(
 
     companion object {
         fun byId(id: String): NetService? = entries.firstOrNull { it.id == id }
-        /** Foreground service owning a host. Presigned storage hosts are only reachable as an explicit FastOCR step. */
+        /** Foreground service owning a host. Model-download redirect hosts are only reachable as an explicit download step. */
         fun forHost(host: String): NetService? = when (host.lowercase()) {
-            "api.groq.com" -> GROQ
-            "openrouter.ai" -> OPENROUTER
-            "api.fastocr.org" -> FASTOCR
             "api.neshan.org" -> NESHAN
             "huggingface.co" -> VISION_MODEL
             "github.com" -> UVDOC_MODEL
@@ -160,7 +143,7 @@ private class PrefsNetPolicyStore(context: Context) : NetPolicyStore {
 
 /**
  * The single gate for every outbound HTTP connection. The three production transports
- * (Neshan, OpenRouter/Groq, FastOCR) obtain their [HttpURLConnection] only from [open];
+ * (Neshan, model downloads) obtain their [HttpURLConnection] only from [open];
  * a source test forbids `openConnection` anywhere else.
  *
  * - Privacy Mode blocks everything and actively disconnects in-flight requests.
@@ -239,8 +222,6 @@ object NetworkPolicy {
         if (uri.userInfo != null) throw NetworkBlockedException(explicit, BlockReason.HOST_NOT_ALLOWED)
         val byHost = NetService.forHost(host)
         val base = when {
-            // FastOCR hands out presigned storage URLs on other hosts; reachable only from the FastOCR client.
-            explicit == NetService.FASTOCR -> NetService.FASTOCR
             // The model download is redirected from huggingface.co to its storage/CDN hosts (*.hf.co); the
             // files are verified by SHA-256, and no other host is accepted.
             explicit == NetService.VISION_MODEL && com.khodroyar.app.vision.VisionModelManifest.trustedHost(host) -> NetService.VISION_MODEL

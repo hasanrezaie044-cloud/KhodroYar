@@ -216,6 +216,6 @@ assert runtime['passed'] is True
 proof['signed_runtime'] = runtime
 proof_path.write_text(json.dumps(proof, indent=2) + '\n')
 PY
-  echo "::notice title=Signed release runtime verification::Non-debuggable originally signed R8 APK: actual SAF, FastOCR consent/cancel, synthetic text review/counts and Bazaar IPC/deep link with a simulated store passed. NO live OCR/real Bazaar claim; exact APK hash preserved."
+  echo "::notice title=Signed release runtime verification::Non-debuggable originally signed R8 APK: actual SAF, five-tap company-comparison toggle, offline synthetic text review/counts (no OCR service exists) and Bazaar IPC/deep link with a simulated store passed. NO live OCR/real Bazaar claim; exact APK hash preserved."
 fi
 exit "$RESULT"

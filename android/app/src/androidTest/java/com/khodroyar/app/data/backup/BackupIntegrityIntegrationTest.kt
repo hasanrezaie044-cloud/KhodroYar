@@ -16,7 +16,6 @@ import com.khodroyar.app.ai.ChatEntry
 import com.khodroyar.app.ai.ChatRole
 import com.khodroyar.app.ai.Conversation
 import com.khodroyar.app.ai.ConversationRepository
-import com.khodroyar.app.ai.ProviderApiKeyStore
 import com.khodroyar.app.automation.AutomationRule
 import com.khodroyar.app.automation.AutomationStore
 import com.khodroyar.app.automation.RepeatFrequency
@@ -227,14 +226,13 @@ class BackupIntegrityIntegrationTest {
     }
 
     @Test fun assistantDataInstallmentsAndRecordAttachmentsRoundTripWithoutApiKeys() = runBlocking {
+        // 7.2.0: no assistant key exists any more; a stray legacy secret in a chat message must still never reach a backup.
         val groqKey = "gsk_" + "k".repeat(48)
         val openRouterKey = "sk-or-v1-" + "b".repeat(64)
-        ProviderApiKeyStore(context, AiMode.GROQ).save(groqKey)
-        ProviderApiKeyStore(context, AiMode.OPENROUTER).save(openRouterKey)
         try {
             clearAssistantData()
             ConversationRepository(context).save(Conversation("conv-backup", "گفتگوی آزمایشی", 1L, 2L,
-                listOf(ChatEntry("m1", ChatRole.USER, "هزینهٔ امروز چقدر بود؟", 1L), ChatEntry("m2", ChatRole.ASSISTANT, "۲۵۰ هزار تومان", 2L)), AiMode.GROQ))
+                listOf(ChatEntry("m1", ChatRole.USER, "هزینهٔ امروز چقدر بود؟", 1L), ChatEntry("m2", ChatRole.ASSISTANT, "۲۵۰ هزار تومان $groqKey $openRouterKey", 2L)), AiMode.QWEN))
             val fact = requireNotNull(AssistantAgentTools.memoryFor(context).remember("خودروی من سورن است", "vehicle"))
             val task = AgentTask("task-backup-1", "conv-backup", "ثبت هزینه", listOf(AgentScratchpad.Step("ثبت", AgentScratchpad.Status.DONE, "add_expense")),
                 listOf(AgentOperation("op-backup-1", "add_expense", true, "ثبت شد", 3L)), AgentTaskStatus.COMPLETED, 1L, 3L)
@@ -269,9 +267,8 @@ class BackupIntegrityIntegrationTest {
             val attachment = db.attachments().allOnce().single()
             assertArrayEquals(bytes, File(attachment.filePath).readBytes())
             createdFiles += File(attachment.filePath)
-            // Device keys are neither exported nor overwritten, and the owner is told so.
-            assertEquals(groqKey, ProviderApiKeyStore(context, AiMode.GROQ).read())
-            assertTrue(AssistantBackup.keyStatusMessage(context).contains("هرگز در پشتیبان نیستند"))
+            // There are no assistant keys; the owner is told so honestly.
+            assertTrue(AssistantBackup.keyStatusMessage(context).contains("کلیدی لازم ندارد"))
 
             // Restoring the same backup again replaces, never duplicates.
             assertTrue(repository.restoreBackup(backup).isSuccess)
@@ -280,7 +277,6 @@ class BackupIntegrityIntegrationTest {
             assertEquals(12, db.loanInstallments().allOnce().size)
         } finally {
             clearAssistantData()
-            ProviderApiKeyStore(context, AiMode.GROQ).clear(); ProviderApiKeyStore(context, AiMode.OPENROUTER).clear()
         }
     }
 

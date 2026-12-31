@@ -152,7 +152,8 @@ internal fun AgentSectionsSheet(onPick: (AgentSection) -> Unit, onDismiss: () ->
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.85f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("یک دستیار، متصل به بخش‌های خودرویار", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             Text("بازکردن همهٔ بخش‌های زیر مجاز است؛ ثبت و تغییر فقط برای عملیات پشتیبانی‌شده و با تأیید انجام می‌شود. دسترسی آزاد به گوشی یا اپ‌های دیگر وجود ندارد.", style = MaterialTheme.typography.bodyMedium)
-            AgentSection.entries.forEach { section ->
+            val companyVisible = com.khodroyar.app.workreport.CompanyReportVisibility.isVisible(androidx.compose.ui.platform.LocalContext.current)
+            AgentSection.entries.filter { it != AgentSection.WORK_REPORT || companyVisible }.forEach { section ->
                 OutlinedButton(onClick = { onPick(section) }, modifier = Modifier.fillMaxWidth()) { Text("بازکردن ${section.label}") }
             }
             Spacer(Modifier.height(24.dp))
