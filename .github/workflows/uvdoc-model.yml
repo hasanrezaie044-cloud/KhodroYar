@@ -1,0 +1,55 @@
+name: UVDoc model asset
+
+# 7.1.0: publishes the scanner's on-demand «صاف‌کن هوشمند» model (weights only, MIT, ≈16 MB) as the asset of the
+# non-latest release `uvdoc-model-v1`. The file is rebuilt reproducibly from the pinned official UVDoc checkpoint
+# (tools/uvdoc/export_uvdoc.py checks both SHA-256s) and verified again after upload. Idempotent.
+on:
+  push:
+    branches: [main, arena/c66aaad2-khodroyar-v4-1-0-jdk25-phase1]
+    paths: ['tools/uvdoc/**', '.github/workflows/uvdoc-model.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: uvdoc-model
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: uvdoc-model-v1
+      ASSET: uvdoc-fp16-v1.kyuv
+      SHA256: b5bbb21c3c670a84f29c3e0f94bd62fb86eb267455dab5baec12c972d983af10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build the model file
+        run: |
+          python -m pip install --quiet 'numpy>=1.26,<3'
+          python tools/uvdoc/export_uvdoc.py "$RUNNER_TEMP/$ASSET"
+      - name: Create release / upload asset
+        run: |
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "UVDoc model v1 (scanner smart dewarp, fp16)" \
+              --notes-file tools/uvdoc/RELEASE-NOTES.md --latest=false --target "$GITHUB_SHA"
+          fi
+          if gh release view "$TAG" --json assets -q '.assets[].name' | grep -qx "$ASSET"; then
+            echo "asset already present"
+          else
+            gh release upload "$TAG" "$RUNNER_TEMP/$ASSET"
+          fi
+      - name: Verify the public download
+        run: |
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${ASSET}"
+          curl -fsSL --retry 5 --retry-delay 5 -o "$RUNNER_TEMP/check.kyuv" "$url"
+          echo "$SHA256  $RUNNER_TEMP/check.kyuv" | sha256sum -c -
+          stat -c %s "$RUNNER_TEMP/check.kyuv"
+          # Which hosts the redirect chain uses (the app only accepts these).
+          curl -sSI -L "$url" | grep -i '^location:' | sed -E 's#(https://[^/]+).*#\1#'
