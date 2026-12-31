@@ -54,29 +54,34 @@ object TableScan {
      * `luma − 2.5 × chroma` (chroma = max(R,G,B) − min(R,G,B)), sampled down so the long edge is [longEdge].
      * [argb] is row-major `0xAARRGGBB`, [w]×[h].
      */
-    fun paperMap(argb: IntArray, w: Int, h: Int, longEdge: Int = PAPER_EDGE): Gray {
+    fun paperMap(argb: IntArray, w: Int, h: Int, longEdge: Int = PAPER_EDGE): Gray =
+        paperMap(w, h, longEdge) { y, buf -> System.arraycopy(argb, y * w, buf, 0, w) }
+
+    /**
+     * Streaming form of [paperMap]: [row] fills one source row (`0xAARRGGBB`) at a time, so a 12-MP bitmap is never
+     * copied whole. Each output pixel is the mean over its source footprint (a point sample would alias the rules).
+     */
+    fun paperMap(w: Int, h: Int, longEdge: Int = PAPER_EDGE, row: (y: Int, buf: IntArray) -> Unit): Gray {
         val k = min(1.0, longEdge.toDouble() / max(w, h))
         val ow = max(1, (w * k).roundToInt()); val oh = max(1, (h * k).roundToInt())
         val out = ByteArray(ow * oh)
-        // Box-average every output pixel over its source footprint: a point sample would alias the printed rules.
-        for (oy in 0 until oh) {
-            val y0 = (oy / k).toInt().coerceIn(0, h - 1); val y1 = (((oy + 1) / k).toInt()).coerceIn(y0 + 1, h)
-            for (ox in 0 until ow) {
-                val x0 = (ox / k).toInt().coerceIn(0, w - 1); val x1 = (((ox + 1) / k).toInt()).coerceIn(x0 + 1, w)
-                var sum = 0L; var n = 0
-                var yy = y0
-                while (yy < y1) {
-                    val row = yy * w
-                    var xx = x0
-                    while (xx < x1) {
-                        sum += pixelPaper(argb[row + xx]); n++
-                        xx += 1
-                    }
-                    yy += 1
-                }
-                out[oy * ow + ox] = (sum / max(1, n)).toInt().coerceIn(0, 255).toByte()
+        val sums = LongArray(ow); val counts = IntArray(ow)
+        val col = IntArray(w) { x -> min(ow - 1, (x * k).toInt()) }
+        val buf = IntArray(w)
+        var oy = 0
+        fun flush() {
+            for (x in 0 until ow) {
+                out[oy * ow + x] = (if (counts[x] > 0) sums[x] / counts[x] else 0L).toInt().coerceIn(0, 255).toByte()
+                sums[x] = 0L; counts[x] = 0
             }
         }
+        for (y in 0 until h) {
+            val ty = min(oh - 1, (y * k).toInt())
+            if (ty != oy) { flush(); oy = ty }
+            row(y, buf)
+            for (x in 0 until w) { val c = col[x]; sums[c] += pixelPaper(buf[x]).toLong(); counts[c]++ }
+        }
+        flush()
         return Gray(ow, oh, out)
     }
 
@@ -206,23 +211,24 @@ object TableScan {
     // ------------------------------------------------------------------ the whole cut
 
     /**
-     * Paper → frame → one warp of [source] (the grey photo at full resolution). [pm] is [paperMap] of the same photo
-     * at any scale. Returns null only when not even the sheet was found (the caller keeps the photo as it is).
+     * [paper] (source pixels; null = the whole photo) → the table frame → ONE warp of [source] (the grey photo at
+     * full resolution) to the frame, with a white margin. Without a frame, the paper itself is the crop; without
+     * either, null.
      */
-    fun cut(source: Gray, pm: Gray, longEdge: Int = OUTPUT_LONG_EDGE): Result? {
+    fun cut(source: Gray, paper: DocumentDetector.Quad?, longEdge: Int = OUTPUT_LONG_EDGE): Result? {
         val notes = ArrayList<String>()
-        val pq = findPaper(pm) ?: return null
-        val s = source.w.toFloat() / pm.w
-        val paper = pq.scaled(s)
+        val sheet = paper ?: DocumentDetector.Quad(floatArrayOf(0f, source.w.toFloat(), source.w.toFloat(), 0f),
+            floatArrayOf(0f, 0f, source.h.toFloat(), source.h.toFloat()))
         // Flatten with the paper quad at the frame-search scale; its homography maps the frame back to the photo.
-        val aspect = Perspective.measureAspect(paper, source.w, source.h).ratio
-        val pw0 = (dist(paper, 0, 1) + dist(paper, 3, 2)) / 2; val ph0 = (dist(paper, 0, 3) + dist(paper, 1, 2)) / 2
-        val portrait = ph0 >= pw0
-        val flatW: Int; val flatH: Int
-        if (portrait) { flatH = (FRAME_WIDTH / aspect).roundToInt(); flatW = FRAME_WIDTH } else { flatW = FRAME_WIDTH; flatH = (FRAME_WIDTH * aspect).roundToInt() }
-        val hPaper = homography(paper, flatW.toDouble(), flatH.toDouble()) ?: return null
+        val aspect = if (paper != null) Perspective.measureAspect(sheet, source.w, source.h).ratio
+        else min(source.w, source.h).toDouble() / max(source.w, source.h)
+        val pw0 = (dist(sheet, 0, 1) + dist(sheet, 3, 2)) / 2; val ph0 = (dist(sheet, 0, 3) + dist(sheet, 1, 2)) / 2
+        val flatW = FRAME_WIDTH
+        val flatH = (if (ph0 >= pw0) FRAME_WIDTH / aspect else FRAME_WIDTH * aspect).roundToInt()
+        val hPaper = homography(sheet, flatW.toDouble(), flatH.toDouble()) ?: return null
         val flat = warp(source, hPaper, flatW, flatH)
         val frameFlat = findFrame(flat)
+        if (frameFlat == null && paper == null) return null
         val target: DocumentDetector.Quad
         val outW: Int; val outH: Int
         if (frameFlat != null) {
@@ -236,25 +242,111 @@ object TableScan {
             target = frameSrc
             notes += "جدول از کنار قاب بیرونی‌اش بریده شد"
         } else {
-            val srcLong = max(pw0, ph0).toDouble()
-            val long = min(longEdge.toDouble(), srcLong).coerceAtLeast(800.0)
+            val long = min(longEdge.toDouble(), max(pw0, ph0).toDouble()).coerceAtLeast(800.0)
             val kk = long / max(flatW, flatH)
             outW = (flatW * kk).roundToInt(); outH = (flatH * kk).roundToInt()
-            target = paper
+            target = sheet
             notes += "قاب جدول پیدا نشد؛ برگه از لبهٔ کاغذ بریده شد"
         }
+        return Result(warpTo(source, target, outW, outH), paper, if (frameFlat != null) target else null, notes)
+    }
+
+    /** [source] warped to [q] (TL TR BR BL) as an [outW]×[outH] page plus a white margin of [MARGIN_FRACTION]. */
+    fun warpTo(source: Gray, q: DocumentDetector.Quad, outW: Int, outH: Int): Gray {
         val margin = (max(outW, outH) * MARGIN_FRACTION).roundToInt().coerceAtLeast(4)
-        val hOut = homography(target, outW.toDouble(), outH.toDouble()) ?: return null
-        // Shift so the target lands inset by the margin: output (x, y) samples the target-frame point (x−m, y−m).
-        val page = warp(source, hOut, outW + 2 * margin, outH + 2 * margin, offset = margin.toDouble())
-        return Result(page, paper, if (frameFlat != null) target else null, notes)
+        val hOut = homography(q, outW.toDouble(), outH.toDouble()) ?: return source
+        // Output (x, y) samples the target-frame point (x − m, y − m), so the quad lands inset by the margin.
+        return warp(source, hOut, outW + 2 * margin, outH + 2 * margin, offset = margin.toDouble())
+    }
+
+    /** [source] warped to corners the user placed: size from the mean side lengths, capped at [longEdge]. */
+    fun cutTo(source: Gray, q: DocumentDetector.Quad, longEdge: Int = OUTPUT_LONG_EDGE): Gray {
+        val fw = (dist(q, 0, 1) + dist(q, 3, 2)) / 2.0; val fh = (dist(q, 0, 3) + dist(q, 1, 2)) / 2.0
+        val kk = min(1.0, longEdge / max(fw, fh))
+        return warpTo(source, q, (fw * kk).roundToInt().coerceAtLeast(64), (fh * kk).roundToInt().coerceAtLeast(64))
+    }
+
+    // ------------------------------------------------------------------ methods
+
+    /** How a picture is turned into the page the reader gets (the scanner's «روش اسکن» menu). */
+    enum class Method { AUTO, READY, PHOTO }
+
+    /**
+     * The scanner's answer. [page] null = keep the picture exactly as it is (an existing scan). [paper]/[frame] are in
+     * source pixels, for the corner-adjust screen.
+     */
+    data class Outcome(
+        val page: Gray?,
+        val method: Method,
+        val paper: DocumentDetector.Quad?,
+        val frame: DocumentDetector.Quad?,
+        val flattened: Flattened?,
+        val notes: List<String>,
+        val elapsedMs: Long,
+    )
+
+    /**
+     * A finished scan (CamScanner, a flatbed, a PDF page) rather than a photo: near-binary, the paper already white.
+     * Measured: the owner's four scans have a median ≥ 252 and ≤ 9 % of pixels in 61–199; the phone photo of the same
+     * page has a median of 200 and 44 % mid-greys.
+     */
+    fun scanLike(g: Gray): Boolean {
+        val hist = IntArray(256)
+        val stride = max(1, (g.w.toLong() * g.h / 400_000L).toInt())
+        var n = 0
+        var i = 0
+        while (i < g.data.size) { hist[g.data[i].toInt() and 0xFF]++; n++; i += stride }
+        var acc = 0; var median = 255
+        for (v in 0 until 256) { acc += hist[v]; if (acc >= n / 2) { median = v; break } }
+        var mid = 0
+        for (v in 61..199) mid += hist[v]
+        return median >= SCAN_MEDIAN && mid <= n * SCAN_MID_FRACTION
+    }
+
+    /**
+     * [source] = the grey picture at full resolution, [pm] = its [paperMap]. AUTO keeps a finished scan as it is and
+     * treats everything else as a photo; PHOTO = sheet → frame → flatten → clean; READY = unchanged.
+     */
+    fun process(source: Gray, pm: Gray?, method: Method): Outcome {
+        val t0 = System.currentTimeMillis()
+        val effective = if (method == Method.AUTO) (if (scanLike(source)) Method.READY else Method.PHOTO) else method
+        if (effective == Method.READY) {
+            val note = if (method == Method.AUTO) "تصویر از قبل اسکن تمیز است؛ بدون تغییر خوانده می‌شود" else "بدون تغییر (اسکن آماده)"
+            return Outcome(null, Method.READY, null, null, null, listOf(note), System.currentTimeMillis() - t0)
+        }
+        val notes = ArrayList<String>()
+        val paperSmall = pm?.let { findPaper(it) }
+        val paper = paperSmall?.scaled(source.w.toFloat() / pm.w)
+        if (paper == null) notes += "لبهٔ برگه پیدا نشد (برگه کل کادر را گرفته یا زمینه هم‌رنگ است)"
+        val cut = cut(source, paper)
+        notes += cut?.notes.orEmpty()
+        val page = cut?.page ?: ScanPipeline.downscaleTo(source, OUTPUT_LONG_EDGE)
+        return finishPhoto(page, Method.PHOTO, paper, cut?.frame, notes, t0)
+    }
+
+    /** PHOTO with corners the user placed on the corner-adjust screen. */
+    fun processQuad(source: Gray, q: DocumentDetector.Quad): Outcome {
+        val t0 = System.currentTimeMillis()
+        return finishPhoto(cutTo(source, q), Method.PHOTO, null, q, mutableListOf("برش با گوشه‌های تنظیم‌شدهٔ شما"), t0)
+    }
+
+    private fun finishPhoto(page: Gray, method: Method, paper: DocumentDetector.Quad?, frame: DocumentDetector.Quad?,
+        notes: MutableList<String>, t0: Long): Outcome {
+        val flat = runCatching { flatten(page) }.getOrNull()
+        if (flat != null && flat.maxShift >= 2.0) notes += "خطوط جدول صاف شدند (بیشترین جابه‌جایی ${flat.maxShift.roundToInt()} پیکسل)"
+        val cleaned = clean(flat?.page ?: page)
+        notes += "پاک‌سازی: سایه و زمینه یکدست، نوشته پررنگ"
+        return Outcome(cleaned, method, paper, frame, flat, notes, System.currentTimeMillis() - t0)
     }
 
     // ------------------------------------------------------------------ 3b. flatten the ruling
 
     /** A traced printed rule: the curve `along → across` as a quadratic, and its span along the page. */
     class Rule(val c0: Double, val c1: Double, val c2: Double, val from: Double, val to: Double) {
-        fun at(t: Double): Double = c0 + c1 * t + c2 * t * t
+        /** Position across at [t] along; beyond the traced span the end value is kept (no quadratic run-away). */
+        fun at(t: Double): Double { val u = t.coerceIn(from, to); return c0 + c1 * u + c2 * u * u }
+        /** Shift relative to the position at [mid]. */
+        fun bend(t: Double, mid: Double): Double = at(t) - at(mid)
     }
 
     data class Flattened(val page: Gray, val horizontal: Int, val vertical: Int, val maxShift: Double)
@@ -372,7 +464,28 @@ object TableScan {
             val rule = Rule(q2[0], q2[1], q2[2], from, to)
             if (rules.none { abs(it.at(along / 2.0) - rule.at(along / 2.0)) < 4.0 }) rules += rule
         }
-        return rules.sortedBy { it.at(along / 2.0) }
+        return consistent(rules.sortedBy { it.at(along / 2.0) }, along)
+    }
+
+    /**
+     * Drops rules whose bend disagrees with their neighbours'. A sheet bends smoothly, so the bend profile of a rule
+     * (its shift relative to the page middle, sampled along it) must match the median profile of the ±3 rules next
+     * to it within 4 px (work scale); a trace that slid onto a word or a neighbouring rule does not.
+     */
+    private fun consistent(rules: List<Rule>, along: Int): List<Rule> {
+        if (rules.size < 4) return rules
+        val mid = along / 2.0
+        val samples = (0..10).map { along * it / 10.0 }
+        val keep = rules.filterIndexed { i, r ->
+            val nb = (maxOf(0, i - 3)..minOf(rules.size - 1, i + 3)).filter { it != i }.map { rules[it] }
+            samples.all { t ->
+                if (t < r.from || t > r.to) return@all true
+                val others = nb.filter { t >= it.from && t <= it.to }.map { it.bend(t, mid) }.sorted()
+                if (others.size < 2) return@all true
+                abs(r.bend(t, mid) - others[others.size / 2]) <= 4.0
+            }
+        }
+        return keep
     }
 
     /** Least-squares quadratic c0 + c1·t + c2·t² through (t, v) points (t centred for conditioning). */
@@ -663,9 +776,11 @@ object TableScan {
         return BooleanArray(w * h) { lab[it] == bestLab }
     }
 
-    const val CLEAN_LO = 120
-    const val CLEAN_HI = 225
-    const val CLEAN_GAMMA = 1.0
+    const val CLEAN_LO = 150
+    const val CLEAN_HI = 230
+    const val CLEAN_GAMMA = 1.6
+    const val SCAN_MEDIAN = 238
+    const val SCAN_MID_FRACTION = 0.15
     private const val MIN_PAPER_STEP = 40
     private const val MIN_PAPER_AREA = 0.15
     private const val MIN_PAPER_FILL = 0.88
