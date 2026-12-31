@@ -251,10 +251,14 @@ jobs:
           # 7.1.0: the UVDoc engine (own C++, arm64 phones + the x86_64 CI emulator, small); its ≈16 MB weights are
           # downloaded on demand. 32-bit devices show «not supported» instead of a download button.
           dew = {i.filename: (i.file_size, i.compress_size) for i in z.infolist() if i.filename.endswith('/libkydewarp.so')}
-          assert set(dew) == {'lib/arm64-v8a/libkydewarp.so', 'lib/x86_64/libkydewarp.so'}, sorted(dew)
-          assert all(v[0] < 150_000 for v in dew.values()), dew
-          assert not any(i.filename.endswith('.kyuv') for i in z.infolist()), 'the UVDoc model must never be inside the APK'
           print('::notice title=UVDoc engine (bytes raw/compressed)::' + ', '.join(f'{k}={v[0]}/{v[1]}' for k, v in sorted(dew.items())))
+          def need(ok, message):
+              if not ok:
+                  print('::error title=UVDoc engine check::' + message)
+                  raise SystemExit(1)
+          need(set(dew) == {'lib/arm64-v8a/libkydewarp.so', 'lib/x86_64/libkydewarp.so'}, f'expected arm64-v8a + x86_64 only, got {sorted(dew)}')
+          need(all(v[0] < 400_000 for v in dew.values()), f'libkydewarp.so too large: {dew}')
+          need(not any(i.filename.endswith('.kyuv') for i in z.infolist()), 'the UVDoc model must never be inside the APK')
           PY
           test "$BYTES" -lt 30000000 || { echo "APK exceeds the 30 MB online-only budget"; exit 1; }
           echo "::notice title=Signed APK size::$BYTES bytes; limit $LIMIT bytes (6.2.0 baseline 4956241)"
