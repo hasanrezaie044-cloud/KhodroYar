@@ -43,20 +43,32 @@ object TableScanner {
         val preview: Bitmap,
     )
 
+    /** Why a picture could not be opened; [message] is the Persian text the scanner shows. */
+    class LoadException(message: String, cause: Throwable? = null) : Exception(message, cause)
+
     /**
      * Decodes [uri] (a capture or a gallery picture). The colour bitmap is read row by row into the grey page and the
      * paper map and freed at once, so peak memory is one bitmap plus two grey copies.
+     *
+     * 7.0.9: 7.0.8 chained the bounds-only decode (which ALWAYS returns null by design — it only fills
+     * outWidth/outHeight; the same trap as 7.0.0's reader) into `?: return null`, so every picture failed with
+     * «تصویر باز نشد». Each failure now throws a [LoadException] that says which step failed.
      */
-    fun load(context: Context, uri: Uri): Source? {
+    fun load(context: Context, uri: Uri): Source {
         val resolver = context.contentResolver
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) } ?: return null
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val stream = try { resolver.openInputStream(uri) } catch (e: Exception) {
+            throw LoadException("فایل عکس پیدا نشد یا اجازهٔ خواندنش نیست (${e.javaClass.simpleName}: ${e.message ?: ""}).", e)
+        } ?: throw LoadException("فایل عکس پیدا نشد.")
+        stream.use { BitmapFactory.decodeStream(it, null, bounds) }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            throw LoadException("قالب این فایل تصویرِ قابل‌خواندن نیست (نوع: ${bounds.outMimeType ?: "ناشناخته"}).")
+        }
         var sample = 1
         while (maxOf(bounds.outWidth, bounds.outHeight) / sample > DECODE_LONG_EDGE) sample *= 2
         val bitmap = resolver.openInputStream(uri)?.use {
             BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = Bitmap.Config.ARGB_8888 })
-        } ?: return null
+        } ?: throw LoadException("عکس ${bounds.outWidth}×${bounds.outHeight} (${bounds.outMimeType ?: "?"}) باز نشد.")
         val degrees = runCatching {
             resolver.openInputStream(uri)?.use { ExifInterface(it).rotationDegrees }
         }.getOrNull() ?: 0

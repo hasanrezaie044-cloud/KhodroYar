@@ -147,8 +147,13 @@ fun ReportScannerFlow(start: ScanStart, onRead: (Uri) -> Unit, onDismiss: () -> 
         scope.launch {
             val src = try {
                 withContext(Dispatchers.IO) { TableScanner.load(context, uri) }
-            } catch (e: OutOfMemoryError) { null } catch (e: Exception) { null }
-            if (src == null) { fail("تصویر باز نشد."); return@launch }
+            } catch (e: OutOfMemoryError) {
+                fail("تصویر باز نشد: حافظهٔ گوشی برای این عکس کافی نبود."); return@launch
+            } catch (e: TableScanner.LoadException) {
+                fail("تصویر باز نشد: ${e.message}"); return@launch
+            } catch (e: Exception) {
+                fail("تصویر باز نشد: ${e.javaClass.simpleName}: ${e.message ?: ""}"); return@launch
+            }
             source = src; manualQuad = null
             run(src, method, null)
         }
