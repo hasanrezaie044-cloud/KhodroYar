@@ -113,14 +113,32 @@ object TableScanner {
         }
     }
 
-    /** The scanned page as a private FileProvider URI for the reader (older scans of this kind are removed). */
-    fun forReader(context: Context, g: Gray): Uri {
+    /**
+     * The scanned page as a private FileProvider URI for the reader (older scans of this kind are removed).
+     * 7.1.1: [original] (the colour photo as captured, ≤ [PREVIEW_LONG_EDGE]) is kept beside it as a JPEG, so the
+     * reader's diagnostic export can include what the camera really saw ([originalFor]). Private cache only.
+     */
+    fun forReader(context: Context, g: Gray, original: Bitmap? = null): Uri {
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
         dir.listFiles()?.filter { it.name.startsWith("vision-scan-") }?.forEach { it.delete() }
         val file = File(dir, "vision-scan-${UUID.randomUUID()}.png")
         FileOutputStream(file).use { writePng(g, it) }
+        if (original != null) runCatching {
+            FileOutputStream(File(dir, file.name.removeSuffix(".png") + ORIGINAL_SUFFIX)).use {
+                original.compress(Bitmap.CompressFormat.JPEG, 90, it)
+            }
+        }
         return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     }
+
+    /** 7.1.1: the original photo kept by [forReader] for the scanned page [uri], or null (a gallery file, an older scan). */
+    fun originalFor(context: Context, uri: Uri): File? {
+        val name = uri.lastPathSegment ?: return null
+        if (!name.startsWith("vision-scan-") || !name.endsWith(".png")) return null
+        return File(File(context.cacheDir, "exports"), name.removeSuffix(".png") + ORIGINAL_SUFFIX).takeIf { it.isFile }
+    }
+
+    private const val ORIGINAL_SUFFIX = ".original.jpg"
 
     /** A new private file for one camera capture (previous captures are removed). */
     fun captureFile(context: Context): File {

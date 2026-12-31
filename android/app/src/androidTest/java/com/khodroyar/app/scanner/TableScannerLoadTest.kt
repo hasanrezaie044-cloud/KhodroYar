@@ -13,6 +13,7 @@ import com.khodroyar.app.scanner.core.TableScan
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -102,5 +103,14 @@ class TableScannerLoadTest {
         assertNotNull(decoded)
         assertEquals(page.w, decoded!!.width)
         assertEquals(page.h, decoded.height)
+        assertNull("no original kept without one", TableScanner.originalFor(context, uri))
+        // 7.1.1: the photo as captured travels beside the page, for the reader's diagnostic export.
+        val withOriginal = TableScanner.forReader(context, page, src.preview)
+        val original = TableScanner.originalFor(context, withOriginal)
+        assertNotNull("original kept beside the scanned page", original)
+        val photo = BitmapFactory.decodeFile(original!!.absolutePath)
+        assertNotNull(photo)
+        assertEquals(src.preview.width, photo!!.width)
+        assertEquals(src.preview.height, photo.height)
     }
 }

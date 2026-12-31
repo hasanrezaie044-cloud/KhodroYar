@@ -27,6 +27,8 @@ import java.util.zip.ZipOutputStream
 object VisionDiagnosticsExport {
     const val SUBFOLDER = "KhodroYar/Diagnostics"
     private const val MIME = "application/zip"
+    /** 7.1.1: the scanner's original colour photo (JPEG, ≤ 1600 px), present when the page came from the scanner. */
+    const val ORIGINAL_PHOTO = "0-original-photo.jpg"
 
     fun placeLabel(): String =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) "Documents/$SUBFOLDER"
@@ -117,11 +119,13 @@ object VisionDiagnosticsExport {
                 "              raw answer, tokens with probabilities, timings, parser verdict) and the final table.\n" +
                 "log.txt     : the same events as shown on screen.\n" +
                 "0-source.png: the photo after EXIF/rotation (reduced); 1-page.png: the straightened working page;\n" +
-                "page-grid.png: detected rows (red), columns (blue), title box (green); calls/: the exact image of each model call.\n").toByteArray())
+                "page-grid.png: detected rows (red), columns (blue), title box (green); calls/: the exact image of each model call.\n" +
+                "0-original-photo.jpg: the photo as the camera took it, before the scanner (only for pages from the scanner).\n").toByteArray())
             put("report.json", diag.reportJson().toByteArray())
             put("log.txt", diag.logText().toByteArray())
             val root = dir(context)
             diag.imageNames().forEach { name -> File(root, name).takeIf { it.isFile }?.let { put(name, it.readBytes()) } }
+            File(root, ORIGINAL_PHOTO).takeIf { it.isFile }?.let { put(ORIGINAL_PHOTO, it.readBytes()) }
         }
         return bytes.toByteArray()
     }

@@ -19,6 +19,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -232,7 +233,7 @@ fun ReportScannerFlow(start: ScanStart, onRead: (Uri) -> Unit, onDismiss: () -> 
                     ScanStage.RESULT -> {
                         val src = source; val o = outcome; val bmp = shown
                         if (src == null || o == null || bmp == null) Text("تصویری نیست.", Modifier.weight(1f).padding(24.dp)) else ResultStage(
-                            bitmap = bmp, outcome = o, method = method, busy = busy, message = message, fromCamera = fromCamera,
+                            bitmap = bmp, original = src.preview, outcome = o, method = method, busy = busy, message = message, fromCamera = fromCamera,
                             smart = SmartUi(smartInstalled, smartProgress, smartError, supported = UvDocNative.available()),
                             onSmartDownload = {
                                 if (smartJob?.isActive != true) {
@@ -285,7 +286,7 @@ fun ReportScannerFlow(start: ScanStart, onRead: (Uri) -> Unit, onDismiss: () -> 
                                         val uri = withContext(Dispatchers.IO) {
                                             val page = o.page
                                             // An untouched gallery scan goes to the reader exactly as it was picked.
-                                            if (page == null && !fromCamera) src.uri else TableScanner.forReader(context, page ?: src.luma)
+                                            if (page == null && !fromCamera) src.uri else TableScanner.forReader(context, page ?: src.luma, src.preview)
                                         }
                                         busy = false
                                         onRead(uri)
@@ -474,13 +475,29 @@ private const val STEADY_MS = 1000L
 
 @Composable
 private fun ColumnScope.ResultStage(
-    bitmap: Bitmap, outcome: TableScan.Outcome, method: TableScan.Method, busy: Boolean, message: String, fromCamera: Boolean,
+    bitmap: Bitmap, original: Bitmap, outcome: TableScan.Outcome, method: TableScan.Method, busy: Boolean, message: String, fromCamera: Boolean,
     smart: SmartUi, onSmartDownload: () -> Unit, onSmartCancel: () -> Unit, onSmartDelete: () -> Unit,
     onMethod: (TableScan.Method) -> Unit, onCorners: () -> Unit, onRetake: () -> Unit, onSave: () -> Unit, onRead: () -> Unit,
 ) {
     val image = remember(bitmap) { bitmap.asImageBitmap() }
-    Image(image, "پیش‌نمایش صفحهٔ اسکن‌شده", Modifier.weight(1f).fillMaxWidth().background(Color.Black).testTag("vision-scanner-result"),
-        contentScale = ContentScale.Fit)
+    val before = remember(original) { original.asImageBitmap() }
+    // 7.1.1 before/after: while a finger rests on the preview, the photo as captured is shown instead of the result.
+    val comparable = outcome.page != null && original !== bitmap
+    var holding by remember(bitmap) { mutableStateOf(false) }
+    val showOriginal = comparable && holding
+    Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black).then(
+        if (!comparable) Modifier else Modifier.pointerInput(bitmap) {
+            detectTapGestures(onPress = { holding = true; try { tryAwaitRelease() } finally { holding = false } })
+        })) {
+        Image(if (showOriginal) before else image,
+            if (showOriginal) "عکس اصلی، پیش از اسکن" else "پیش‌نمایش صفحهٔ اسکن‌شده",
+            Modifier.fillMaxSize().testTag(if (showOriginal) "vision-scanner-original" else "vision-scanner-result"),
+            contentScale = ContentScale.Fit)
+        if (comparable) Text(if (showOriginal) "عکس اصلی (قبل)" else "برای دیدن عکس اصلی، انگشت را روی تصویر نگه دارید",
+            style = MaterialTheme.typography.labelSmall, color = Color.White,
+            modifier = Modifier.align(Alignment.TopCenter).padding(6.dp).clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 10.dp, vertical = 3.dp).testTag("vision-scanner-compare-hint"))
+    }
     Column(Modifier.fillMaxWidth().heightIn(max = 300.dp).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("روش اسکن", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)

@@ -81,6 +81,15 @@ class VisionReportViewModel(app: Application) : AndroidViewModel(app) {
             diag.snapshot().forEach { diagnosticLines += it.line() }
             diag.listener = { e -> viewModelScope.launch(Dispatchers.Main.immediate) { diagnosticLines += e.line() } }
             diag.meta("mode", readMode.name)
+            // 7.1.1: a page from the scanner brings the photo as captured into the diagnostic export.
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    com.khodroyar.app.scanner.TableScanner.originalFor(getApplication(), uri)?.let { f ->
+                        f.copyTo(java.io.File(VisionDiagnosticsExport.dir(getApplication()), VisionDiagnosticsExport.ORIGINAL_PHOTO), overwrite = true)
+                        diag.meta("originalPhoto", VisionDiagnosticsExport.ORIGINAL_PHOTO)
+                    }
+                }
+            }
             diag.meta("userQuarterTurns", quarterTurns)
             fun fail(text: String) { message = text; diag.fail(text) }
             try {

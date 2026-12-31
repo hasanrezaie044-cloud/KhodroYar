@@ -356,7 +356,112 @@ object TableScan {
             ?.takeIf { it.vertical >= MIN_FLATTEN_RULES && it.horizontal >= MIN_FLATTEN_RULES }
         if (flat != null && flat.maxShift >= 2.0) notes += "خطوط جدول صاف شدند (بیشترین جابه‌جایی ${flat.maxShift.roundToInt()} پیکسل)"
         else if (method == Method.CURVED && flat == null) notes += "خمیدگی قابل‌اعتمادی پیدا نشد؛ صاف‌سازی با خطوط لازم نبود"
-        return clean(flat?.page ?: page) to flat
+        val cleaned = clean(flat?.page ?: page)
+        // 7.1.1: the dark paper / desk edge left between the page border and the table frame is whitened (when sure).
+        val trimmed = runCatching { whitenOutside(cleaned) }.getOrNull()
+        if (trimmed != null) notes += TRIM_NOTE
+        return (trimmed?.first ?: cleaned) to flat
+    }
+
+    // ------------------------------------------------------------------ 3c. whiten outside the frame (7.1.1)
+
+    /** Where [findTrim] would whiten, in page pixels: everything left of [left], above [top], right of [right], below [bottom]. */
+    data class Trim(val left: Int, val top: Int, val right: Int, val bottom: Int, val darkShare: Double)
+
+    /** Why the last [findTrim] did nothing (for tests and the diagnostic log). */
+    @Volatile var lastTrimMiss: String = ""
+        private set
+
+    private fun trimMiss(why: String): Trim? { lastTrimMiss = why; return null }
+
+    /**
+     * 7.1.1: on a finished (cleaned) page, the table's four outer rules and anything dark OUTSIDE them — a strip of
+     * desk, the shadowed paper edge or a fold that the frame cut kept (the owner's آبان scan of 31 Dec: a 60-px grey
+     * band left of the frame became a spurious 12th column, cost 5 model calls and made the saved header titles
+     * miss, because their memory slot depends on the column count). Null — the page stays exactly as it is — unless
+     * ALL of these hold:
+     *  - each side has a thin printed rule (a dark band wider than [TRIM_BAND] of the width is skipped as not-a-rule);
+     *  - each side lies in the outer 10 % of the page and the frame spans at least half of it;
+     *  - every other long rule of the table ends at those four sides (so an inner column rule is never taken for the
+     *    frame: the header and row rules would then run past it);
+     *  - something dark really lies outside (at least [TRIM_MIN_DARK] of the page), so a clean page is never touched;
+ *  - the page is at least [FRAME_WIDTH] px wide and tall (the scanner's own full-resolution output).
+     */
+    fun findTrim(page: Gray): Trim? {
+        // Only at the scanner's full resolution: on a small page (a screenshot, a compressed chat photo) digits are a
+        // few pixels tall and any change of the page flips some of them; such a page is left exactly as it was.
+        if (page.w < FRAME_WIDTH || page.h < FRAME_WIDTH) return trimMiss("page under ${FRAME_WIDTH}px")
+        val g = ImageOps.resizeToWidth(page, FRAME_WIDTH)
+        val k = FRAME_WIDTH.toDouble() / page.w
+        val w = g.w; val h = g.h
+        val dark = BooleanArray(w * h) { (g.data[it].toInt() and 0xFF) < TRIM_DARK }
+        val vMask = longRuns(dilateH(dark, w, h, 2), w, h, (h * 0.30).toInt(), horizontal = false)
+        val hMask = longRuns(dilateV(dark, w, h, 2), w, h, (w * 0.30).toInt(), horizontal = true)
+        val colCover = IntArray(w); val rowCover = IntArray(h)
+        for (y in 0 until h) for (x in 0 until w) { val i = y * w + x; if (vMask[i]) colCover[x]++; if (hMask[i]) rowCover[y]++ }
+        val vRuns = coverRuns(colCover, h * 0.30); val hRuns = coverRuns(rowCover, w * 0.30)
+        val band = max(16.0, w * TRIM_BAND)
+        fun thin(r: IntRange) = r.last - r.first + 1 <= band
+        val left = vRuns.firstOrNull(::thin) ?: return trimMiss("no left rule")
+        val right = vRuns.lastOrNull(::thin) ?: return trimMiss("no right rule")
+        val top = hRuns.firstOrNull(::thin) ?: return trimMiss("no top rule")
+        val bottom = hRuns.lastOrNull(::thin) ?: return trimMiss("no bottom rule")
+        if (left.first > w * 0.10 || right.last < w * 0.90 || top.first > h * 0.10 || bottom.last < h * 0.90) return trimMiss("frame not at the page edge")
+        if (right.first - left.last < w * 0.5 || bottom.first - top.last < h * 0.5) return trimMiss("frame too small")
+        // Every rule of the table must end at the four sides (a few px of tolerance).
+        val tol = max(4, w / 150)
+        var rows = 0; var badRows = 0
+        for (r in hRuns) if (thin(r) && r.first >= top.first && r.last <= bottom.last) for (y in r) {
+            var a = -1; var b = -1
+            for (x in 0 until w) if (hMask[y * w + x]) { if (a < 0) a = x; b = x }
+            if (a < 0) continue
+            rows++
+            if (a < left.first - tol || b > right.last + tol) badRows++
+        }
+        var cols = 0; var badCols = 0
+        for (r in vRuns) if (thin(r) && r.first >= left.first && r.last <= right.last) for (x in r) {
+            var a = -1; var b = -1
+            for (y in 0 until h) if (vMask[y * w + x]) { if (a < 0) a = y; b = y }
+            if (a < 0) continue
+            cols++
+            if (a < top.first - tol || b > bottom.last + tol) badCols++
+        }
+        if (rows == 0 || cols == 0 || badRows > rows * 0.10 || badCols > cols * 0.10) return trimMiss("rules run past the frame ($badRows/$rows rows, $badCols/$cols columns)")
+        val gap = max(3, w / 250)
+        val x0 = left.first - gap; val x1 = right.last + gap; val y0 = top.first - gap; val y1 = bottom.last + gap
+        var darkOut = 0
+        for (y in 0 until h) for (x in 0 until w) if ((x < x0 || x > x1 || y < y0 || y > y1) && dark[y * w + x]) darkOut++
+        val share = darkOut.toDouble() / (w.toDouble() * h)
+        if (share < TRIM_MIN_DARK) return trimMiss("nothing dark outside the frame")
+        val s = 1.0 / k
+        return Trim((x0 * s).toInt().coerceAtLeast(0), (y0 * s).toInt().coerceAtLeast(0),
+            ((x1 + 1) * s).toInt().coerceAtMost(page.w - 1), ((y1 + 1) * s).toInt().coerceAtMost(page.h - 1), share)
+    }
+
+    /** [page] with everything outside the frame found by [findTrim] set to white; null when [findTrim] is unsure. */
+    fun whitenOutside(page: Gray): Pair<Gray, Trim>? {
+        val t = findTrim(page) ?: return null
+        val out = page.data.copyOf()
+        val white = 255.toByte()
+        for (y in 0 until page.h) {
+            val row = y * page.w
+            if (y < t.top || y > t.bottom) { java.util.Arrays.fill(out, row, row + page.w, white); continue }
+            if (t.left > 0) java.util.Arrays.fill(out, row, row + t.left, white)
+            if (t.right < page.w - 1) java.util.Arrays.fill(out, row + t.right + 1, row + page.w, white)
+        }
+        return Gray(page.w, page.h, out) to t
+    }
+
+    /** Maximal runs of indices whose [cover] is at least [min]. */
+    private fun coverRuns(cover: IntArray, min: Double): List<IntRange> {
+        val out = ArrayList<IntRange>()
+        var a = -1
+        for (i in 0..cover.size) {
+            val on = i < cover.size && cover[i] >= min
+            if (on && a < 0) a = i
+            if (!on && a >= 0) { out += a until i; a = -1 }
+        }
+        return out
     }
 
     /**
@@ -391,7 +496,7 @@ object TableScan {
             notes += "صاف‌کن هوشمند امتحان شد ($secs ثانیه) ولی جدولش بهتر خوانده نشد؛ نتیجهٔ صاف‌سازی با خطوط ماند"
             return Outcome(cleaned, method, paper, frame, flat, notes, System.currentTimeMillis() - t0)
         }
-        val kept = notes.filterNot { it.startsWith("خطوط جدول صاف شدند") || it.startsWith("خمیدگی قابل‌اعتمادی") || it.startsWith("پاک‌سازی") }
+        val kept = notes.filterNot { it.startsWith("خطوط جدول صاف شدند") || it.startsWith("خمیدگی قابل‌اعتمادی") || it.startsWith("پاک‌سازی") || it == TRIM_NOTE }
         val out = ArrayList(kept)
         out += "صاف‌کن هوشمند (UVDoc) برگه را صاف کرد ($secs ثانیه)"
         out += uvNotes
@@ -415,8 +520,10 @@ object TableScan {
         val cut = cut(flatPage, null)
         if (cut?.frame != null) notes += "جدول روی برگهٔ صاف‌شده از کنار قاب بیرونی‌اش بریده شد"
         val page = cut?.page ?: ScanPipeline.downscaleTo(flatPage, OUTPUT_LONG_EDGE)
-        val (cleaned, flat) = flattenAndClean(page, Method.CURVED, ArrayList())
+        val inner = ArrayList<String>()
+        val (cleaned, flat) = flattenAndClean(page, Method.CURVED, inner)
         if (flat != null && flat.maxShift >= 2.0) notes += "خمیدگی باقی‌مانده با خطوط جدول صاف شد (${flat.maxShift.roundToInt()} پیکسل)"
+        if (TRIM_NOTE in inner) notes += TRIM_NOTE
         return cleaned to flat
     }
 
@@ -863,6 +970,13 @@ object TableScan {
     const val SCAN_MEDIAN = 238
     const val SCAN_MID_FRACTION = 0.15
     const val MIN_FLATTEN_RULES = 4
+    /** 7.1.1 [findTrim]: grey level below which a pixel of a cleaned page counts as dark. */
+    const val TRIM_DARK = 128
+    /** A long dark structure wider than this share of the page width is a band (paper edge, desk), not a rule. */
+    const val TRIM_BAND = 0.014
+    /** Dark share of the page that must lie outside the frame before anything is whitened. */
+    const val TRIM_MIN_DARK = 0.002
+    const val TRIM_NOTE = "لبهٔ تیرهٔ کاغذ/میز بیرون قاب جدول سفید شد"
     private const val MIN_PAPER_STEP = 40
     private const val MIN_PAPER_AREA = 0.15
     private const val MIN_PAPER_FILL = 0.88
