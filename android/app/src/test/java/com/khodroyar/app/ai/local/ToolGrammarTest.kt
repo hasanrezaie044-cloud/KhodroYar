@@ -24,13 +24,13 @@ class ToolGrammarTest {
         assertEquals("\"{}\"", r["a-get-totals"])
         // Every identifier used on a right-hand side (outside literals and character classes) has a rule.
         r.values.forEach { rhs ->
-            val bare = rhs.replace(Regex("\"(\\\\.|[^\"\\\\])*\""), " ").replace(Regex("\\[[^\\]]*]"), " ")
+            val bare = rhs.replace(Regex("\\[[^\\]]*]"), " ").replace(Regex("\"(\\\\.|[^\"\\\\])*\""), " ")
             Regex("[a-z][a-z0-9-]*").findAll(bare).map { it.value }.forEach { ref -> assertTrue("undefined rule $ref", ref in r) }
         }
     }
 
     @Test fun requiredParametersComeFirstAndEnumsAreClosedSets() {
-        val r = rules(ToolGrammar.build(listOf(expense)))
+        val r = rules(ToolGrammar.build(listOf(expense, ToolSpec("delete_fuel", ToolKind.DELETE, "", listOf(ToolParam("id", ParamType.ID, true))))))
         val body = r.getValue("a-add-expense")
         assertTrue(body.indexOf("amount") < body.indexOf("title"))
         assertFalse("optional date must not be mandatory", body.contains("date\\\": \" date \", "))
