@@ -36,16 +36,19 @@ jobs:
           python tools/uvdoc/export_uvdoc.py "$RUNNER_TEMP/$ASSET"
       - name: Check the engine against the reference and the official PyTorch model
         run: |
-          python tools/uvdoc/make_input.py "$RUNNER_TEMP/in.f32"
-          python tools/uvdoc/reference.py "$RUNNER_TEMP/$ASSET" "$RUNNER_TEMP/in.f32" "$RUNNER_TEMP/ref.f32"
-          g++ -O2 -std=c++17 -Wall -Wextra -Werror -Iandroid/app/src/main/cpp tools/uvdoc/host_check.cpp \
+          step() { local name="$1"; shift; out=$("$@" 2>&1) && rc=0 || rc=$?; echo "$out"; \
+            if [ $rc -ne 0 ]; then echo "::error title=$name::$(echo "$out" | tail -5 | tr '\n' ' ')"; exit 1; fi; \
+            echo "::notice title=$name::$(echo "$out" | tail -1)"; }
+          step input python tools/uvdoc/make_input.py "$RUNNER_TEMP/in.f32"
+          step reference python tools/uvdoc/reference.py "$RUNNER_TEMP/$ASSET" "$RUNNER_TEMP/in.f32" "$RUNNER_TEMP/ref.f32"
+          step compile g++ -O2 -std=c++17 -Wall -Wextra -Werror -Iandroid/app/src/main/cpp tools/uvdoc/host_check.cpp \
             android/app/src/main/cpp/uvdoc.cpp -o "$RUNNER_TEMP/host_check" -lpthread
-          "$RUNNER_TEMP/host_check" "$RUNNER_TEMP/$ASSET" "$RUNNER_TEMP/in.f32" "$RUNNER_TEMP/ref.f32"
-          python -m pip install --quiet torch --index-url https://download.pytorch.org/whl/cpu
+          step engine "$RUNNER_TEMP/host_check" "$RUNNER_TEMP/$ASSET" "$RUNNER_TEMP/in.f32" "$RUNNER_TEMP/ref.f32"
+          step torch-install python -m pip install --quiet torch --index-url https://download.pytorch.org/whl/cpu
           commit=$(sed -n 's/^UVDOC_COMMIT = "\([0-9a-f]*\)"/\1/p' tools/uvdoc/export_uvdoc.py)
           mkdir -p "$RUNNER_TEMP/uvdoc-src"
           curl -fsSL "https://codeload.github.com/tanguymagne/UVDoc/tar.gz/$commit" | tar xz -C "$RUNNER_TEMP/uvdoc-src" --strip-components=1
-          python tools/uvdoc/torch_check.py "$RUNNER_TEMP/uvdoc-src" "$RUNNER_TEMP/in.f32" "$RUNNER_TEMP/ref.f32"
+          step pytorch python tools/uvdoc/torch_check.py "$RUNNER_TEMP/uvdoc-src" "$RUNNER_TEMP/in.f32" "$RUNNER_TEMP/ref.f32"
       - name: Create release / upload asset
         run: |
           if ! gh release view "$TAG" >/dev/null 2>&1; then

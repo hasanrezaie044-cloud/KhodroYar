@@ -21,8 +21,8 @@ static std::vector<float> readF32(const char *path) {
 int main(int argc, char **argv) {
     if (argc < 4) return 2;
     kyuv::Net net;
-    std::string err;
-    if (!kyuv::load(argv[1], net, err)) { std::printf("load failed: %s\n", err.c_str()); return 1; }
+    const char *err = "";
+    if (!kyuv::load(argv[1], net, err)) { std::printf("load failed: %s\n", err); return 1; }
     std::vector<float> x = readF32(argv[2]), ref = readF32(argv[3]);
     if (x.size() != 3u * kyuv::kInW * kyuv::kInH || ref.size() != 2u * kyuv::kGridW * kyuv::kGridH) { std::puts("bad sizes"); return 1; }
     std::vector<float> g(ref.size());

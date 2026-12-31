@@ -233,7 +233,7 @@ fun ReportScannerFlow(start: ScanStart, onRead: (Uri) -> Unit, onDismiss: () -> 
                         val src = source; val o = outcome; val bmp = shown
                         if (src == null || o == null || bmp == null) Text("تصویری نیست.", Modifier.weight(1f).padding(24.dp)) else ResultStage(
                             bitmap = bmp, outcome = o, method = method, busy = busy, message = message, fromCamera = fromCamera,
-                            smart = SmartUi(smartInstalled, smartProgress, smartError),
+                            smart = SmartUi(smartInstalled, smartProgress, smartError, supported = UvDocNative.available()),
                             onSmartDownload = {
                                 if (smartJob?.isActive != true) {
                                     smartError = ""; smartProgress = 0f
@@ -515,7 +515,7 @@ private fun ColumnScope.ResultStage(
 }
 
 /** 7.1.0: what the result screen shows about the optional UVDoc model. */
-private data class SmartUi(val installed: Boolean, val progress: Float?, val error: String)
+private data class SmartUi(val installed: Boolean, val progress: Float?, val error: String, val supported: Boolean = true)
 
 /**
  * «صاف‌کن هوشمند»: not installed → one download button with the size (nothing is fetched until it is pressed);
@@ -533,6 +533,9 @@ private fun SmartDewarpRow(smart: SmartUi, busy: Boolean, onDownload: () -> Unit
                     TextButton(onClick = onCancel) { Text("لغو", color = Color.White) }
                 }
             }
+            !smart.supported && !smart.installed -> Text(
+                "صاف‌کن هوشمند (UVDoc) فقط روی گوشی‌های ۶۴ بیتی اجرا می‌شود؛ روی این گوشی صاف‌کردن با خطوط جدول انجام می‌شود.",
+                style = MaterialTheme.typography.labelSmall, color = ScanColors.dim, modifier = Modifier.testTag("vision-scanner-smart-unsupported"))
             smart.installed -> Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("صاف‌کن هوشمند (UVDoc) نصب است؛ «برگهٔ خم‌شده» از آن استفاده می‌کند و «خودکار» فقط وقتی صاف‌سازی با خطوط مطمئن نباشد.",
                     style = MaterialTheme.typography.labelSmall, color = ScanColors.dim, modifier = Modifier.weight(1f))

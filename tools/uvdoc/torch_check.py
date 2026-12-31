@@ -10,9 +10,13 @@ import numpy as np
 import torch
 
 sys.path.insert(0, sys.argv[1])
-from utils import load_model  # noqa: E402  (UVDoc's own loader)
+from model import UVDocnet  # noqa: E402  (UVDoc's own network definition)
 
-model = load_model(f"{sys.argv[1]}/model/best_model.pkl").eval()
+# As utils.load_model, but the checkpoint was saved from a GPU: map it to the CPU.
+model = UVDocnet(num_filter=32, kernel_size=5)
+ckpt = torch.load(f"{sys.argv[1]}/model/best_model.pkl", map_location="cpu", weights_only=False)
+model.load_state_dict(ckpt["model_state"])
+model.eval()
 x = torch.from_numpy(np.fromfile(sys.argv[2], "<f4").reshape(1, 3, 712, 488))
 with torch.no_grad():
     grid, _ = model(x)

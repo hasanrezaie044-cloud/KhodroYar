@@ -90,10 +90,13 @@ else()
 endif()
 target_link_options(kyvision PRIVATE ${KY_LINK_FLAGS})
 
-# 7.1.0 «صاف‌کن هوشمند»: the UVDoc page-unwarping engine — plain C++17, no third-party code, every ABI (no CPU-feature
-# gate, so it also runs on the x86_64 emulator in CI). Always optimised, also in debug builds: an -O0 build would
-# need minutes per page. The model weights are downloaded on demand, never part of the build.
-add_library(kydewarp SHARED uvdoc.cpp uvdoc_jni.cpp)
-target_compile_options(kydewarp PRIVATE -O3 -fvisibility=hidden -ffunction-sections -fdata-sections)
-target_link_libraries(kydewarp PRIVATE log)
-target_link_options(kydewarp PRIVATE ${KY_LINK_FLAGS})
+# 7.1.0 «صاف‌کن هوشمند»: the UVDoc page-unwarping engine — plain C++17, no third-party code, almost nothing from libc++
+# (pthreads, no exceptions/RTTI). Built for arm64-v8a (phones) and x86_64 (the CI emulator) only: 32-bit devices just
+# show «not supported» and every KB counts against the APK budget. Always optimised, also in debug builds (an -O0
+# build would need minutes per page). The model weights are downloaded on demand, never part of the build.
+if (ANDROID_ABI STREQUAL "arm64-v8a" OR ANDROID_ABI STREQUAL "x86_64")
+    add_library(kydewarp SHARED uvdoc.cpp uvdoc_jni.cpp)
+    target_compile_options(kydewarp PRIVATE -O3 -fno-exceptions -fno-rtti -fvisibility=hidden -ffunction-sections -fdata-sections)
+    target_link_libraries(kydewarp PRIVATE log)
+    target_link_options(kydewarp PRIVATE ${KY_LINK_FLAGS})
+endif()

@@ -9,7 +9,6 @@
 
 #include <atomic>
 #include <cstdint>
-#include <string>
 #include <vector>
 
 namespace kyuv {
@@ -19,8 +18,10 @@ constexpr int kInH = 712;   // model input height
 constexpr int kGridW = 31;  // output grid width
 constexpr int kGridH = 45;  // output grid height
 
+// No std::string / std::thread / exceptions: the library is built with -fno-exceptions -fno-rtti and links almost
+// nothing from libc++ (each KB counts against the APK budget).
 struct Conv {
-    std::string name;
+    char name[16] = {};
     int out = 0, in = 0, k = 0;
     int outPadded = 0;           // `out` rounded up to the micro-kernel height
     std::vector<float> w;        // packed: [outPadded / MR][in * k * k][MR]
@@ -32,8 +33,8 @@ struct Net {
     float prelu = 0.25f;
 };
 
-/** Reads a KYUVDOC1 file. Returns false with a reason in [err] (English, for logs) on any mismatch. */
-bool load(const std::string &path, Net &net, std::string &err);
+/** Reads a KYUVDOC1 file. Returns false with a reason in [err] (English, static string) on any mismatch. */
+bool load(const char *path, Net &net, const char *&err);
 
 /**
  * [rgb] = 3 × kInH × kInW planar floats in 0..1 (R plane, G plane, B plane). [grid] receives 2 × kGridH × kGridW:

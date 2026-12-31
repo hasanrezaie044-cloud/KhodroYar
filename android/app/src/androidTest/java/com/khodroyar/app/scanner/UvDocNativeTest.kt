@@ -67,7 +67,7 @@ class UvDocNativeTest {
     }
 
     @Test fun engineLoadsAndRunsTheFullNetwork() {
-        assertTrue("libkydewarp must load on every ABI", UvDocNative.available())
+        assertTrue("libkydewarp must load on 64-bit ABIs (arm64 phones, x86_64 emulator)", UvDocNative.available())
         val file = File(context.cacheDir, "uvdoc-test.kyuv")
         try {
             writeModel(file)
