@@ -3,6 +3,7 @@ name: APK backup (known-good builds)
 # Keeps the exact signed APKs the user tested for 90 days:
 #   7.1.0 — CI run 52933900792, commit 4463d04, tag backup-7.1.0-good
 #   7.1.1 — CI run 52957344694, commit 0367618, tag backup-7.1.1-good
+#   7.1.2 — CI run 52965483745, commit a6218f4, tag backup-7.1.2-good (baseline before the offline-AI round)
 # for 90 days instead of the normal 14. Private Actions artifact — no public release. Runs once when this file changes.
 on:
   push:
@@ -23,6 +24,8 @@ jobs:
             run: '52933900792'
           - version: 7.1.1
             run: '52957344694'
+          - version: 7.1.2
+            run: '52965483745'
     steps:
       - uses: actions/download-artifact@v4
         with:
