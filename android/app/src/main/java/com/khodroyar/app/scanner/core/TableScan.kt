@@ -268,8 +268,12 @@ object TableScan {
 
     // ------------------------------------------------------------------ methods
 
-    /** How a picture is turned into the page the reader gets (the scanner's «روش اسکن» menu). */
-    enum class Method { AUTO, READY, PHOTO }
+    /**
+     * How a picture is turned into the page the reader gets (the scanner's «روش اسکن» menu):
+     * AUTO decides by itself; READY = an existing scan, unchanged; PHOTO «الف» = cut at the frame + clean;
+     * CURVED = PHOTO plus straightening the printed rules of a bent sheet ([flatten]).
+     */
+    enum class Method(val labelFa: String) { AUTO("خودکار"), READY("اسکن آماده"), PHOTO("عکس معمولی"), CURVED("برگهٔ خم‌شده") }
 
     /**
      * The scanner's answer. [page] null = keep the picture exactly as it is (an existing scan). [paper]/[frame] are in
@@ -305,11 +309,13 @@ object TableScan {
 
     /**
      * [source] = the grey picture at full resolution, [pm] = its [paperMap]. AUTO keeps a finished scan as it is and
-     * treats everything else as a photo; PHOTO = sheet → frame → flatten → clean; READY = unchanged.
+     * treats everything else as a (possibly bent) photo: sheet → frame → flatten → clean. Measured on the owner's
+     * phone photo of آبان: frame cut alone 305/360 cells, + clean 320, + flatten 345; his four scans read best
+     * untouched (flatten found bogus bends of up to 37 px on a binary scan).
      */
     fun process(source: Gray, pm: Gray?, method: Method): Outcome {
         val t0 = System.currentTimeMillis()
-        val effective = if (method == Method.AUTO) (if (scanLike(source)) Method.READY else Method.PHOTO) else method
+        val effective = if (method == Method.AUTO) (if (scanLike(source)) Method.READY else Method.CURVED) else method
         if (effective == Method.READY) {
             val note = if (method == Method.AUTO) "تصویر از قبل اسکن تمیز است؛ بدون تغییر خوانده می‌شود" else "بدون تغییر (اسکن آماده)"
             return Outcome(null, Method.READY, null, null, null, listOf(note), System.currentTimeMillis() - t0)
@@ -321,19 +327,23 @@ object TableScan {
         val cut = cut(source, paper)
         notes += cut?.notes.orEmpty()
         val page = cut?.page ?: ScanPipeline.downscaleTo(source, OUTPUT_LONG_EDGE)
-        return finishPhoto(page, Method.PHOTO, paper, cut?.frame, notes, t0)
+        return finishPhoto(page, effective, paper, cut?.frame, notes, t0)
     }
 
-    /** PHOTO with corners the user placed on the corner-adjust screen. */
-    fun processQuad(source: Gray, q: DocumentDetector.Quad): Outcome {
+    /** PHOTO / CURVED with corners the user placed on the corner-adjust screen (AUTO and READY act as CURVED). */
+    fun processQuad(source: Gray, q: DocumentDetector.Quad, method: Method): Outcome {
         val t0 = System.currentTimeMillis()
-        return finishPhoto(cutTo(source, q), Method.PHOTO, null, q, mutableListOf("برش با گوشه‌های تنظیم‌شدهٔ شما"), t0)
+        val effective = if (method == Method.PHOTO) Method.PHOTO else Method.CURVED
+        return finishPhoto(cutTo(source, q), effective, null, q, mutableListOf("برش با گوشه‌های تنظیم‌شدهٔ شما"), t0)
     }
 
     private fun finishPhoto(page: Gray, method: Method, paper: DocumentDetector.Quad?, frame: DocumentDetector.Quad?,
         notes: MutableList<String>, t0: Long): Outcome {
-        val flat = runCatching { flatten(page) }.getOrNull()
+        val flat = if (method != Method.CURVED) null else runCatching { flatten(page) }.getOrNull()
+            // Too few rules to trust a bend model: a scan with two vertical rules once gave a bogus 37 px shift.
+            ?.takeIf { it.vertical >= MIN_FLATTEN_RULES && it.horizontal >= MIN_FLATTEN_RULES }
         if (flat != null && flat.maxShift >= 2.0) notes += "خطوط جدول صاف شدند (بیشترین جابه‌جایی ${flat.maxShift.roundToInt()} پیکسل)"
+        else if (method == Method.CURVED && flat == null) notes += "خمیدگی قابل‌اعتمادی پیدا نشد؛ صاف‌سازی لازم نبود"
         val cleaned = clean(flat?.page ?: page)
         notes += "پاک‌سازی: سایه و زمینه یکدست، نوشته پررنگ"
         return Outcome(cleaned, method, paper, frame, flat, notes, System.currentTimeMillis() - t0)
@@ -781,6 +791,7 @@ object TableScan {
     const val CLEAN_GAMMA = 1.6
     const val SCAN_MEDIAN = 238
     const val SCAN_MID_FRACTION = 0.15
+    const val MIN_FLATTEN_RULES = 4
     private const val MIN_PAPER_STEP = 40
     private const val MIN_PAPER_AREA = 0.15
     private const val MIN_PAPER_FILL = 0.88
