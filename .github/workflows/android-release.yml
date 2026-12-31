@@ -248,6 +248,13 @@ jobs:
           assert real[0] > 2_000_000, f'arm64 runtime looks like the stub: {real}'
           assert all(v[0] < 200_000 for k, v in libs.items() if '/arm64-v8a/' not in k), libs
           print('::notice title=Offline vision runtime (bytes raw/compressed)::' + ', '.join(f'{k}={v[0]}/{v[1]}' for k, v in sorted(libs.items())))
+          # 7.1.0: the UVDoc engine (own C++, every ABI, small); its ≈16 MB weights are downloaded on demand.
+          dew = {i.filename: (i.file_size, i.compress_size) for i in z.infolist() if i.filename.endswith('/libkydewarp.so')}
+          for abi in ('arm64-v8a', 'armeabi-v7a', 'x86_64', 'x86'):
+              assert f'lib/{abi}/libkydewarp.so' in dew, f'missing libkydewarp.so for {abi}'
+          assert all(v[0] < 400_000 for v in dew.values()), dew
+          assert not any(i.filename.endswith('.kyuv') for i in z.infolist()), 'the UVDoc model must never be inside the APK'
+          print('::notice title=UVDoc engine (bytes raw/compressed)::' + ', '.join(f'{k}={v[0]}/{v[1]}' for k, v in sorted(dew.items())))
           PY
           test "$BYTES" -lt 30000000 || { echo "APK exceeds the 30 MB online-only budget"; exit 1; }
           echo "::notice title=Signed APK size::$BYTES bytes; limit $LIMIT bytes (6.2.0 baseline 4956241)"

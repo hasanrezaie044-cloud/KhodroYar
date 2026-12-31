@@ -151,6 +151,23 @@ class NetworkPolicyTest {
         blocked(BlockReason.SERVICE_DISABLED) { NetworkPolicy.resolve(model, explicit = NetService.VISION_MODEL) }
     }
 
+    @Test fun uvdocModelDownloadReachesOnlyGitHubAndOnlyWhenExplicit() {
+        // 7.1.0: the scanner's «صاف‌کن هوشمند» weights from this app's own GitHub release and its asset redirect.
+        val asset = "https://github.com/hasanrezaie044-cloud/KhodroYar/releases/download/uvdoc-model-v1/uvdoc-fp16-v1.kyuv"
+        val storage = "https://release-assets.githubusercontent.com/github-production-release-asset/1/x?sig=secret"
+        assertEquals(NetService.UVDOC_MODEL, NetworkPolicy.resolve(asset))
+        assertEquals(NetService.UVDOC_MODEL, NetworkPolicy.resolve(asset, explicit = NetService.UVDOC_MODEL))
+        assertEquals(NetService.UVDOC_MODEL, NetworkPolicy.resolve(storage, explicit = NetService.UVDOC_MODEL))
+        assertEquals(NetService.UVDOC_MODEL, NetworkPolicy.resolve("https://objects.githubusercontent.com/x", explicit = NetService.UVDOC_MODEL))
+        blocked(BlockReason.HOST_NOT_ALLOWED) { NetworkPolicy.resolve(storage) }
+        blocked(BlockReason.HOST_NOT_ALLOWED) { NetworkPolicy.resolve(storage, explicit = NetService.VISION_MODEL) }
+        blocked(BlockReason.HOST_NOT_ALLOWED) { NetworkPolicy.resolve("https://raw.githubusercontent.com/x", explicit = NetService.UVDOC_MODEL) }
+        blocked(BlockReason.HOST_NOT_ALLOWED) { NetworkPolicy.resolve("https://huggingface.co/x", explicit = NetService.UVDOC_MODEL) }
+        blocked(BlockReason.NOT_HTTPS) { NetworkPolicy.resolve("http://github.com/x", explicit = NetService.UVDOC_MODEL) }
+        NetworkPolicy.setEnabled(NetService.UVDOC_MODEL, false)
+        blocked(BlockReason.SERVICE_DISABLED) { NetworkPolicy.resolve(asset, explicit = NetService.UVDOC_MODEL) }
+    }
+
     @Test fun outcomesAreDescribedInPersianWithoutRawErrors() {
         assertTrue(NetworkPolicy.describe("http:401").contains("401"))
         assertTrue(NetworkPolicy.describe("blocked:PRIVACY_MODE").contains("حریم خصوصی"))

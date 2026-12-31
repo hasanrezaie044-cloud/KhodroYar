@@ -42,6 +42,7 @@ private fun configured(context: Context, service: NetService, settings: AppSetti
         NetService.NESHAN -> settings.neshanApiKey.isNotBlank()
         NetService.NESHAN_BACKGROUND -> settings.neshanApiKey.isNotBlank()
         NetService.VISION_MODEL -> com.khodroyar.app.vision.VisionModelStore(context).allReady()
+        NetService.UVDOC_MODEL -> com.khodroyar.app.scanner.dewarp.UvDocModel.installed(context)
     }
 }.getOrDefault(false)
 
@@ -112,6 +113,7 @@ private fun NetService.icon(): Pair<ImageVector, Tone> = when (this) {
     NetService.OPENROUTER_MODEL_REFRESH -> Icons.Outlined.Sync to Tone.SECONDARY
     NetService.FASTOCR -> Icons.Outlined.DocumentScanner to Tone.WARNING
     NetService.VISION_MODEL -> Icons.Outlined.Download to Tone.PRIMARY
+    NetService.UVDOC_MODEL -> Icons.Outlined.Download to Tone.SECONDARY
 }
 
 @Composable

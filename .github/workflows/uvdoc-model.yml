@@ -6,7 +6,7 @@ name: UVDoc model asset
 on:
   push:
     branches: [main, arena/c66aaad2-khodroyar-v4-1-0-jdk25-phase1]
-    paths: ['tools/uvdoc/**', '.github/workflows/uvdoc-model.yml']
+    paths: ['tools/uvdoc/**', '.github/workflows/uvdoc-model.yml', 'android/app/src/main/cpp/uvdoc*']
   workflow_dispatch:
 
 permissions:
@@ -34,6 +34,18 @@ jobs:
         run: |
           python -m pip install --quiet 'numpy>=1.26,<3'
           python tools/uvdoc/export_uvdoc.py "$RUNNER_TEMP/$ASSET"
+      - name: Check the engine against the reference and the official PyTorch model
+        run: |
+          python tools/uvdoc/make_input.py "$RUNNER_TEMP/in.f32"
+          python tools/uvdoc/reference.py "$RUNNER_TEMP/$ASSET" "$RUNNER_TEMP/in.f32" "$RUNNER_TEMP/ref.f32"
+          g++ -O2 -std=c++17 -Wall -Wextra -Werror -Iandroid/app/src/main/cpp tools/uvdoc/host_check.cpp \
+            android/app/src/main/cpp/uvdoc.cpp -o "$RUNNER_TEMP/host_check" -lpthread
+          "$RUNNER_TEMP/host_check" "$RUNNER_TEMP/$ASSET" "$RUNNER_TEMP/in.f32" "$RUNNER_TEMP/ref.f32"
+          python -m pip install --quiet torch --index-url https://download.pytorch.org/whl/cpu
+          commit=$(sed -n 's/^UVDOC_COMMIT = "\([0-9a-f]*\)"/\1/p' tools/uvdoc/export_uvdoc.py)
+          mkdir -p "$RUNNER_TEMP/uvdoc-src"
+          curl -fsSL "https://codeload.github.com/tanguymagne/UVDoc/tar.gz/$commit" | tar xz -C "$RUNNER_TEMP/uvdoc-src" --strip-components=1
+          python tools/uvdoc/torch_check.py "$RUNNER_TEMP/uvdoc-src" "$RUNNER_TEMP/in.f32" "$RUNNER_TEMP/ref.f32"
       - name: Create release / upload asset
         run: |
           if ! gh release view "$TAG" >/dev/null 2>&1; then

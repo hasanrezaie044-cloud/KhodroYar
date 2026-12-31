@@ -70,7 +70,11 @@ import com.khodroyar.app.scanner.TableScanner
 import com.khodroyar.app.scanner.core.DocumentDetector
 import com.khodroyar.app.scanner.core.Gray
 import com.khodroyar.app.scanner.core.ScanQuality
+import com.khodroyar.app.scanner.core.TableCheck
 import com.khodroyar.app.scanner.core.TableScan
+import com.khodroyar.app.scanner.dewarp.UvDocModel
+import com.khodroyar.app.scanner.dewarp.UvDocNative
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -116,6 +120,11 @@ fun ReportScannerFlow(start: ScanStart, onRead: (Uri) -> Unit, onDismiss: () -> 
     var working by remember { mutableStateOf("در حال آماده‌سازی تصویر…") }
     var message by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    // 7.1.0 «صاف‌کن هوشمند» (UVDoc): installed? / download progress 0..1 / last download error.
+    var smartInstalled by remember { mutableStateOf(UvDocModel.installed(context)) }
+    var smartProgress by remember { mutableStateOf<Float?>(null) }
+    var smartError by remember { mutableStateOf("") }
+    var smartJob by remember { mutableStateOf<Job?>(null) }
 
     DisposableEffect(Unit) { onDispose { TableScanner.discardCaptures(context) } }
 
@@ -123,12 +132,20 @@ fun ReportScannerFlow(start: ScanStart, onRead: (Uri) -> Unit, onDismiss: () -> 
 
     fun run(src: TableScanner.Source, m: TableScan.Method, quad: DocumentDetector.Quad?) {
         stage = ScanStage.WORKING
-        working = if (m == TableScan.Method.READY) "بدون تغییر…" else "بریدن جدول، صاف‌کردن و پاک‌سازی…"
+        val smartFor = m == TableScan.Method.AUTO || m == TableScan.Method.CURVED || (quad != null && m != TableScan.Method.PHOTO)
+        working = when {
+            m == TableScan.Method.READY -> "بدون تغییر…"
+            smartFor && smartInstalled && m != TableScan.Method.AUTO -> "بریدن جدول، صاف‌کردن (با صاف‌کن هوشمند) و پاک‌سازی… چند ثانیه"
+            else -> "بریدن جدول، صاف‌کردن و پاک‌سازی…"
+        }
         scope.launch {
             try {
                 val (o, bmp) = withContext(Dispatchers.Default) {
-                    val o = if (quad != null && m != TableScan.Method.READY) TableScan.processQuad(src.luma, quad, m)
-                    else TableScan.process(src.luma, src.paper, m)
+                    val smart = if (!smartFor) null else UvDocModel.engine(context)?.let { engine ->
+                        runCatching { TableScan.Smart(src.color, engine, TableCheck::of) }.getOrNull()
+                    }
+                    val o = if (quad != null && m != TableScan.Method.READY) TableScan.processQuad(src.luma, quad, m, smart)
+                    else TableScan.process(src.luma, src.paper, m, smart)
                     o to (o.page?.let { ScannerBitmaps.toBitmap(it, TableScanner.PREVIEW_LONG_EDGE) } ?: src.preview)
                 }
                 outcome = o; shown = bmp; message = ""; stage = ScanStage.RESULT
@@ -216,6 +233,36 @@ fun ReportScannerFlow(start: ScanStart, onRead: (Uri) -> Unit, onDismiss: () -> 
                         val src = source; val o = outcome; val bmp = shown
                         if (src == null || o == null || bmp == null) Text("تصویری نیست.", Modifier.weight(1f).padding(24.dp)) else ResultStage(
                             bitmap = bmp, outcome = o, method = method, busy = busy, message = message, fromCamera = fromCamera,
+                            smart = SmartUi(smartInstalled, smartProgress, smartError),
+                            onSmartDownload = {
+                                if (smartJob?.isActive != true) {
+                                    smartError = ""; smartProgress = 0f
+                                    smartJob = scope.launch {
+                                        try {
+                                            withContext(Dispatchers.IO) {
+                                                UvDocModel.download(context, onProgress = { done, total -> smartProgress = done.toFloat() / total })
+                                            }
+                                            smartInstalled = UvDocModel.installed(context)
+                                            smartProgress = null
+                                            if (!UvDocNative.available()) {
+                                                smartError = "مدل دانلود شد ولی موتور صاف‌کن روی این گوشی بارگذاری نشد."
+                                            } else if (method == TableScan.Method.CURVED || method == TableScan.Method.AUTO) {
+                                                run(src, method, manualQuad.takeIf { method == TableScan.Method.CURVED })
+                                            }
+                                        } catch (e: kotlinx.coroutines.CancellationException) {
+                                            smartProgress = null
+                                            throw e
+                                        } catch (e: Exception) {
+                                            smartProgress = null
+                                            smartError = UvDocModel.describe(e)
+                                        }
+                                    }
+                                }
+                            },
+                            onSmartCancel = { smartJob?.cancel(); smartJob = null; smartProgress = null },
+                            onSmartDelete = {
+                                UvDocModel.delete(context); smartInstalled = false; smartError = ""
+                            },
                             onMethod = { m ->
                                 method = m
                                 run(src, m, if (m == TableScan.Method.PHOTO || m == TableScan.Method.CURVED) manualQuad else null)
@@ -428,6 +475,7 @@ private const val STEADY_MS = 1000L
 @Composable
 private fun ColumnScope.ResultStage(
     bitmap: Bitmap, outcome: TableScan.Outcome, method: TableScan.Method, busy: Boolean, message: String, fromCamera: Boolean,
+    smart: SmartUi, onSmartDownload: () -> Unit, onSmartCancel: () -> Unit, onSmartDelete: () -> Unit,
     onMethod: (TableScan.Method) -> Unit, onCorners: () -> Unit, onRetake: () -> Unit, onSave: () -> Unit, onRead: () -> Unit,
 ) {
     val image = remember(bitmap) { bitmap.asImageBitmap() }
@@ -445,6 +493,7 @@ private fun ColumnScope.ResultStage(
         val parts = (if (method == TableScan.Method.AUTO) listOf("انتخاب خودکار: ${outcome.method.labelFa}") else emptyList()) +
             outcome.notes + "${outcome.elapsedMs} میلی‌ثانیه"
         Text(parts.joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = ScanColors.dim, modifier = Modifier.testTag("vision-scanner-notes"))
+        SmartDewarpRow(smart, busy, onSmartDownload, onSmartCancel, onSmartDelete)
         if (message.isNotEmpty()) Text(message, style = MaterialTheme.typography.bodySmall, color = ScanColors.ready,
             modifier = Modifier.testTag("vision-scanner-message"))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -462,6 +511,43 @@ private fun ColumnScope.ResultStage(
             colors = ButtonDefaults.buttonColors(containerColor = ScanColors.ready, contentColor = ScanColors.base)) {
             Icon(Icons.Outlined.DocumentScanner, null); Spacer(Modifier.width(8.dp)); Text("خواندن جدول")
         }
+    }
+}
+
+/** 7.1.0: what the result screen shows about the optional UVDoc model. */
+private data class SmartUi(val installed: Boolean, val progress: Float?, val error: String)
+
+/**
+ * «صاف‌کن هوشمند»: not installed → one download button with the size (nothing is fetched until it is pressed);
+ * downloading → progress + cancel (a later press resumes); installed → a short status and «حذف».
+ */
+@Composable
+private fun SmartDewarpRow(smart: SmartUi, busy: Boolean, onDownload: () -> Unit, onCancel: () -> Unit, onDelete: () -> Unit) {
+    Column(Modifier.fillMaxWidth().testTag("vision-scanner-smart"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        val progress = smart.progress
+        when {
+            progress != null -> {
+                Text("دانلود صاف‌کن هوشمند… ${(progress * 100).toInt()}٪ از ${UvDocModel.SIZE_FA}", style = MaterialTheme.typography.bodySmall)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    LinearProgressIndicator(progress = { progress }, modifier = Modifier.weight(1f), color = ScanColors.ready)
+                    TextButton(onClick = onCancel) { Text("لغو", color = Color.White) }
+                }
+            }
+            smart.installed -> Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("صاف‌کن هوشمند (UVDoc) نصب است؛ «برگهٔ خم‌شده» از آن استفاده می‌کند و «خودکار» فقط وقتی صاف‌سازی با خطوط مطمئن نباشد.",
+                    style = MaterialTheme.typography.labelSmall, color = ScanColors.dim, modifier = Modifier.weight(1f))
+                TextButton(onClick = onDelete, enabled = !busy, modifier = Modifier.testTag("vision-scanner-smart-delete")) { Text("حذف", color = Color.White) }
+            }
+            else -> {
+                Text("برای برگه‌های خیلی خم‌شده یا تاخورده: صاف‌کن هوشمند آفلاین (UVDoc). فقط یک بار دانلود می‌شود و عکس‌ها از گوشی خارج نمی‌شوند. (UVDoc · مجوز ${UvDocModel.LICENSE})",
+                    style = MaterialTheme.typography.labelSmall, color = ScanColors.dim)
+                OutlinedButton(onClick = onDownload, enabled = !busy, modifier = Modifier.testTag("vision-scanner-smart-download")) {
+                    Text("دانلود صاف‌کن هوشمند (${UvDocModel.SIZE_FA})", color = Color.White)
+                }
+            }
+        }
+        if (smart.error.isNotEmpty()) Text(smart.error, style = MaterialTheme.typography.bodySmall, color = ScanColors.searching,
+            modifier = Modifier.testTag("vision-scanner-smart-error"))
     }
 }
 

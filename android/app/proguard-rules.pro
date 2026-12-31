@@ -22,3 +22,6 @@
 # Big round PART B: the offline report-reader runtime (libkyvision.so) binds these by JNI name.
 -keep class com.khodroyar.app.vision.VisionNative { native <methods>; }
 -keep interface com.khodroyar.app.vision.VisionNative$TokenListener { boolean onToken(java.lang.String, float); }
+
+# 7.1.0: the UVDoc engine (libkydewarp.so) binds these by JNI name.
+-keep class com.khodroyar.app.scanner.dewarp.UvDocNative { native <methods>; }

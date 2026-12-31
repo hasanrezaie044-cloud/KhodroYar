@@ -59,7 +59,12 @@ enum class NetService(
     VISION_MODEL("vision_model", "Hugging Face · دانلود مدل گزارش‌خوان آفلاین", "huggingface.co",
         "دریافت یک‌بارهٔ فایل‌های مدل Qwen3-VL (حدود ۱٫۵ گیگابایت) برای خواندن گزارش بدون اینترنت",
         "هیچ؛ فقط درخواست دانلود فایل‌های ثابت مدل. تصویر گزارش‌ها هرگز ارسال نمی‌شود",
-        "فقط وقتی خودتان در «گزارش‌خوان هوشمند آفلاین» دکمهٔ دانلود یا «ادامه» را می‌زنید");
+        "فقط وقتی خودتان در «گزارش‌خوان هوشمند آفلاین» دکمهٔ دانلود یا «ادامه» را می‌زنید"),
+    // 7.1.0: one-time download of the scanner's UVDoc «صاف‌کن هوشمند» weights from this app's own GitHub release.
+    UVDOC_MODEL("uvdoc_model", "GitHub · دانلود صاف‌کن هوشمند اسکنر", "github.com",
+        "دریافت یک‌بارهٔ فایل مدل UVDoc (حدود ۱۶ مگابایت) برای صاف‌کردن برگهٔ خم‌شده در اسکنر، بدون اینترنت",
+        "هیچ؛ فقط درخواست دانلود یک فایل ثابت. عکس‌ها و گزارش‌ها هرگز ارسال نمی‌شوند",
+        "فقط وقتی خودتان در اسکنر گزارش دکمهٔ «دانلود صاف‌کن هوشمند» را می‌زنید");
     // 6.5.0: the optional OpenStreetMap/OpenFreeMap map (6.4.0) was removed at the user's request — Neshan is the
     // only traffic provider. A stored "enabled_osm_map" flag or "osm_map" history row is simply ignored.
 
@@ -74,6 +79,7 @@ enum class NetService(
             "api.fastocr.org" -> FASTOCR
             "api.neshan.org" -> NESHAN
             "huggingface.co" -> VISION_MODEL
+            "github.com" -> UVDOC_MODEL
             else -> null
         }
     }
@@ -238,6 +244,8 @@ object NetworkPolicy {
             // The model download is redirected from huggingface.co to its storage/CDN hosts (*.hf.co); the
             // files are verified by SHA-256, and no other host is accepted.
             explicit == NetService.VISION_MODEL && com.khodroyar.app.vision.VisionModelManifest.trustedHost(host) -> NetService.VISION_MODEL
+            // 7.1.0: a GitHub release download is redirected to GitHub's asset storage hosts; SHA-256 verified.
+            explicit == NetService.UVDOC_MODEL && com.khodroyar.app.scanner.dewarp.UvDocModel.trustedHost(host) -> NetService.UVDOC_MODEL
             explicit != null && byHost != explicit -> throw NetworkBlockedException(explicit, BlockReason.HOST_NOT_ALLOWED)
             else -> byHost ?: throw NetworkBlockedException(null, BlockReason.HOST_NOT_ALLOWED)
         }

@@ -26,8 +26,8 @@ android {
         applicationId 'com.khodroyar.app'
         minSdk 24
         targetSdk 36
-        versionCode 709
-        versionName '7.0.9'
+        versionCode 710
+        versionName '7.1.0'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         vectorDrawables.useSupportLibrary = true
         // Real runtime only for arm64-v8a release builds; every other ABI ships a ~10 KB stub so the APK

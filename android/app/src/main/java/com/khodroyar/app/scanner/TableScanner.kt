@@ -41,7 +41,14 @@ object TableScanner {
         val paper: Gray,
         /** Colour preview (long edge ≤ [PREVIEW_LONG_EDGE]) for the corner editor. */
         val preview: Bitmap,
-    )
+    ) {
+        /** 7.1.0: the colour preview as pixels — the UVDoc network's input (it looks at 488×712, so 1600 is plenty). */
+        val color: com.khodroyar.app.scanner.core.ArgbImage by lazy {
+            val px = IntArray(preview.width * preview.height)
+            preview.getPixels(px, 0, preview.width, 0, 0, preview.width, preview.height)
+            com.khodroyar.app.scanner.core.ArgbImage(preview.width, preview.height, px)
+        }
+    }
 
     /** Why a picture could not be opened; [message] is the Persian text the scanner shows. */
     class LoadException(message: String, cause: Throwable? = null) : Exception(message, cause)

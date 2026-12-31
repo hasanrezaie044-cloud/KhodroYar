@@ -89,3 +89,11 @@ else()
     target_link_libraries(kyvision PRIVATE log)
 endif()
 target_link_options(kyvision PRIVATE ${KY_LINK_FLAGS})
+
+# 7.1.0 «صاف‌کن هوشمند»: the UVDoc page-unwarping engine — plain C++17, no third-party code, every ABI (no CPU-feature
+# gate, so it also runs on the x86_64 emulator in CI). Always optimised, also in debug builds: an -O0 build would
+# need minutes per page. The model weights are downloaded on demand, never part of the build.
+add_library(kydewarp SHARED uvdoc.cpp uvdoc_jni.cpp)
+target_compile_options(kydewarp PRIVATE -O3 -fvisibility=hidden -ffunction-sections -fdata-sections)
+target_link_libraries(kydewarp PRIVATE log)
+target_link_options(kydewarp PRIVATE ${KY_LINK_FLAGS})

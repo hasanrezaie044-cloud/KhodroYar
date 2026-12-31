@@ -287,7 +287,18 @@ object TableScan {
         val flattened: Flattened?,
         val notes: List<String>,
         val elapsedMs: Long,
+        /** 7.1.0: the page came from the UVDoc «صاف‌کن هوشمند» path. */
+        val dewarped: Boolean = false,
     )
+
+    /** 7.1.0: the reader's verdict on a candidate page ([TableCheck]); a higher [score] is a better reading. */
+    data class Check(val score: Int, val confident: Boolean)
+
+    /**
+     * 7.1.0: what the UVDoc path needs — only present when the model is installed. [color] is the colour picture at
+     * any scale (same orientation and aspect as the grey source); [check] judges a finished page.
+     */
+    class Smart(val color: ArgbImage, val model: Dewarp.GridModel, val check: (Gray) -> Check)
 
     /**
      * A finished scan (CamScanner, a flatbed, a PDF page) rather than a photo: near-binary, the paper already white.
@@ -313,7 +324,7 @@ object TableScan {
      * phone photo of آبان: frame cut alone 305/360 cells, + clean 320, + flatten 345; his four scans read best
      * untouched (flatten found bogus bends of up to 37 px on a binary scan).
      */
-    fun process(source: Gray, pm: Gray?, method: Method): Outcome {
+    fun process(source: Gray, pm: Gray?, method: Method, smart: Smart? = null): Outcome {
         val t0 = System.currentTimeMillis()
         val effective = if (method == Method.AUTO) (if (scanLike(source)) Method.READY else Method.CURVED) else method
         if (effective == Method.READY) {
@@ -327,26 +338,86 @@ object TableScan {
         val cut = cut(source, paper)
         notes += cut?.notes.orEmpty()
         val page = cut?.page ?: ScanPipeline.downscaleTo(source, OUTPUT_LONG_EDGE)
-        return finishPhoto(page, effective, paper, cut?.frame, notes, t0)
+        return finishPhoto(page, effective, paper, cut?.frame, notes, t0, source, smart, auto = method == Method.AUTO)
     }
 
     /** PHOTO / CURVED with corners the user placed on the corner-adjust screen (AUTO and READY act as CURVED). */
-    fun processQuad(source: Gray, q: DocumentDetector.Quad, method: Method): Outcome {
+    fun processQuad(source: Gray, q: DocumentDetector.Quad, method: Method, smart: Smart? = null): Outcome {
         val t0 = System.currentTimeMillis()
         val effective = if (method == Method.PHOTO) Method.PHOTO else Method.CURVED
-        return finishPhoto(cutTo(source, q), effective, null, q, mutableListOf("برش با گوشه‌های تنظیم‌شدهٔ شما"), t0)
+        return finishPhoto(cutTo(source, q), effective, null, q, mutableListOf("برش با گوشه‌های تنظیم‌شدهٔ شما"), t0,
+            source, smart, auto = false)
     }
 
-    private fun finishPhoto(page: Gray, method: Method, paper: DocumentDetector.Quad?, frame: DocumentDetector.Quad?,
-        notes: MutableList<String>, t0: Long): Outcome {
+    /** Rule flatten (CURVED only) + clean of a cut [page]. */
+    private fun flattenAndClean(page: Gray, method: Method, notes: MutableList<String>): Pair<Gray, Flattened?> {
         val flat = if (method != Method.CURVED) null else runCatching { flatten(page) }.getOrNull()
             // Too few rules to trust a bend model: a scan with two vertical rules once gave a bogus 37 px shift.
             ?.takeIf { it.vertical >= MIN_FLATTEN_RULES && it.horizontal >= MIN_FLATTEN_RULES }
         if (flat != null && flat.maxShift >= 2.0) notes += "خطوط جدول صاف شدند (بیشترین جابه‌جایی ${flat.maxShift.roundToInt()} پیکسل)"
-        else if (method == Method.CURVED && flat == null) notes += "خمیدگی قابل‌اعتمادی پیدا نشد؛ صاف‌سازی لازم نبود"
-        val cleaned = clean(flat?.page ?: page)
+        else if (method == Method.CURVED && flat == null) notes += "خمیدگی قابل‌اعتمادی پیدا نشد؛ صاف‌سازی با خطوط لازم نبود"
+        return clean(flat?.page ?: page) to flat
+    }
+
+    /**
+     * 7.1.0: CURVED tries the UVDoc «صاف‌کن هوشمند» when the model is installed — always when the user picked
+     * «برگهٔ خم‌شده», and in AUTO only when the rule flatten is unsure (no trustworthy bend found, or the reader is not
+     * confident in the result). Both pages are judged by [Smart.check] and the UVDoc page is kept only when it reads
+     * better (on a tie: kept for an explicit «برگهٔ خم‌شده», dropped in AUTO).
+     */
+    private fun finishPhoto(page: Gray, method: Method, paper: DocumentDetector.Quad?, frame: DocumentDetector.Quad?,
+        notes: MutableList<String>, t0: Long, source: Gray? = null, smart: Smart? = null, auto: Boolean = false): Outcome {
+        val (cleaned, flat) = flattenAndClean(page, method, notes)
         notes += "پاک‌سازی: سایه و زمینه یکدست، نوشته پررنگ"
-        return Outcome(cleaned, method, paper, frame, flat, notes, System.currentTimeMillis() - t0)
+        if (method != Method.CURVED || smart == null || source == null) {
+            return Outcome(cleaned, method, paper, frame, flat, notes, System.currentTimeMillis() - t0)
+        }
+        val ruleCheck = runCatching { smart.check(cleaned) }.getOrDefault(Check(-1, false))
+        if (auto && flat != null && ruleCheck.confident) {
+            notes += "صاف‌سازی با خطوط مطمئن بود؛ صاف‌کن هوشمند لازم نشد"
+            return Outcome(cleaned, method, paper, frame, flat, notes, System.currentTimeMillis() - t0)
+        }
+        val t1 = System.currentTimeMillis()
+        val uvNotes = ArrayList<String>()
+        val uv = try { smartPage(source, paper, frame, smart, uvNotes) } catch (_: OutOfMemoryError) { null } catch (_: Exception) { null }
+        if (uv == null) {
+            notes += "صاف‌کن هوشمند نتیجهٔ قابل‌اعتمادی نداد؛ همان صاف‌سازی با خطوط ماند"
+            return Outcome(cleaned, method, paper, frame, flat, notes, System.currentTimeMillis() - t0)
+        }
+        val uvCheck = runCatching { smart.check(uv.first) }.getOrDefault(Check(-1, false))
+        val secs = "%.1f".format(java.util.Locale.US, (System.currentTimeMillis() - t1) / 1000.0)
+        val better = uvCheck.score > ruleCheck.score || (!auto && uvCheck.score == ruleCheck.score)
+        if (!better) {
+            notes += "صاف‌کن هوشمند امتحان شد ($secs ثانیه) ولی جدولش بهتر خوانده نشد؛ نتیجهٔ صاف‌سازی با خطوط ماند"
+            return Outcome(cleaned, method, paper, frame, flat, notes, System.currentTimeMillis() - t0)
+        }
+        val kept = notes.filterNot { it.startsWith("خطوط جدول صاف شدند") || it.startsWith("خمیدگی قابل‌اعتمادی") || it.startsWith("پاک‌سازی") }
+        val out = ArrayList(kept)
+        out += "صاف‌کن هوشمند (UVDoc) برگه را صاف کرد ($secs ثانیه)"
+        out += uvNotes
+        out += "پاک‌سازی: سایه و زمینه یکدست، نوشته پررنگ"
+        return Outcome(uv.first, method, paper, frame, uv.second, out, System.currentTimeMillis() - t0, dewarped = true)
+    }
+
+    /**
+     * The UVDoc path: the sheet region ([Dewarp.region]) of the colour picture → grid → the full-resolution grey
+     * picture resampled flat → the table frame cut on that flat page → rule flatten of what is left → clean.
+     * Null when the model fails or predicts an implausible grid.
+     */
+    internal fun smartPage(source: Gray, paper: DocumentDetector.Quad?, frame: DocumentDetector.Quad?, smart: Smart,
+        notes: MutableList<String>): Pair<Gray, Flattened?>? {
+        val box = Dewarp.region(source.w, source.h, paper, frame)
+        val f = smart.color.w.toDouble() / source.w
+        val colorBox = box.scaled(f, smart.color.w, smart.color.h)
+        val grid = smart.model.predict(Dewarp.input(smart.color, colorBox))
+        if (!Dewarp.gridSane(grid)) return null
+        val flatPage = Dewarp.unwarp(source, box, grid!!)
+        val cut = cut(flatPage, null)
+        if (cut?.frame != null) notes += "جدول روی برگهٔ صاف‌شده از کنار قاب بیرونی‌اش بریده شد"
+        val page = cut?.page ?: ScanPipeline.downscaleTo(flatPage, OUTPUT_LONG_EDGE)
+        val (cleaned, flat) = flattenAndClean(page, Method.CURVED, ArrayList())
+        if (flat != null && flat.maxShift >= 2.0) notes += "خمیدگی باقی‌مانده با خطوط جدول صاف شد (${flat.maxShift.roundToInt()} پیکسل)"
+        return cleaned to flat
     }
 
     // ------------------------------------------------------------------ 3b. flatten the ruling
