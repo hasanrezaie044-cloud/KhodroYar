@@ -23,6 +23,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -44,7 +47,13 @@ import kotlinx.coroutines.withContext
  * Big round PART B — «گزارش‌خوان هوشمند آفلاین». A separate tool: it never touches the assistants. The model
  * is downloaded only on an explicit tap, loaded only while a page is being read and freed when the screen
  * is left. Every value can be reviewed/edited; app records change only after a confirmation dialog.
+ *
+ * 7.3.0 (final design package, direction A «نیلی مدرن»): four steps — تصویر (board 02) → خواندن with the laser over the
+ * user's own sheet (04) → summary (05), the review in a table drawn like the paper form (06) and the confirm page (07)
+ * → مقایسه with the app (08), the full add-service form (09) and «ثبت یک‌جای کل فرم» (10). The reading itself is unchanged.
  */
+private enum class ResultView { SUMMARY, REVIEW, CONFIRM, COMPARE }
+
 @Composable
 fun VisionReportScreen(vm: VisionReportViewModel = viewModel()) {
     val context = LocalContext.current
@@ -52,13 +61,29 @@ fun VisionReportScreen(vm: VisionReportViewModel = viewModel()) {
     var notice by remember { mutableStateOf("") }
     // 7.0.8: both the camera and a gallery picture open the in-app report scanner (CameraX, fully offline).
     var scanStart by remember { mutableStateOf<ScanStart?>(null) }
-
-    LaunchedEffect(Unit) { VisionModelManager.refresh(context); vm.refreshMemoryCount() }
-    DisposableEffect(Unit) { onDispose { vm.release() } }
+    var view by remember { mutableStateOf(ResultView.SUMMARY) }
+    var reviewProblemsOnly by remember { mutableStateOf(false) }
+    var reviewJump by remember { mutableStateOf(false) }
+    var saveTemplate by remember { mutableStateOf(true) }
+    var askDiscard by remember { mutableStateOf(false) }
 
     val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let { scanStart = ScanStart.Picture(it) } }
     val cameraGate = rememberCameraGate { notice = "بدون اجازهٔ دوربین، اسکنر باز نمی‌شود؛ عکس را می‌توانید از «گالری» انتخاب کنید." }
     fun openCamera() = cameraGate { scanStart = ScanStart.Camera }
+    fun openGallery() { runCatching { gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) } }
+
+    LaunchedEffect(Unit) {
+        VisionModelManager.refresh(context); vm.refreshMemoryCount()
+        // 7.3.0: «دوربین» / «گالری» on the reader banner in Tools open the scanner straight away.
+        when (ReaderLaunch.take()) {
+            ReaderLaunch.Start.CAMERA -> openCamera()
+            ReaderLaunch.Start.GALLERY -> openGallery()
+            null -> Unit
+        }
+    }
+    DisposableEffect(Unit) { onDispose { vm.release() } }
+    LaunchedEffect(vm.result == null) { if (vm.result == null) view = ResultView.SUMMARY }
+
     scanStart?.let { start ->
         ReportScannerFlow(start, onRead = { uri ->
             scanStart = null
@@ -68,69 +93,22 @@ fun VisionReportScreen(vm: VisionReportViewModel = viewModel()) {
         }, onDismiss = { scanStart = null })
     }
 
-    LazyColumn(Modifier.fillMaxSize().testTag("vision-report-screen"), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { ModelCard(modelState, onDownload = { VisionModelManager.start(context)?.let { notice = it } },
-            onPause = { VisionModelManager.pause() }, onDelete = { VisionModelManager.delete(context) }) }
-        item {
-            ImageCard(vm.image, vm.quarterTurns, busy = vm.busy, onRotate = vm::rotate,
-                onGallery = { runCatching { gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) } },
-                onCamera = ::openCamera, onRemove = { vm.chooseImage(null) })
+    val read = vm.result
+    val step = when {
+        vm.busy -> ReaderStep.READ
+        read == null -> ReaderStep.IMAGE
+        view == ResultView.COMPARE -> ReaderStep.COMPARE
+        else -> ReaderStep.REVIEW
+    }
+    androidx.activity.compose.BackHandler(enabled = read != null && !vm.busy && view != ResultView.SUMMARY) {
+        view = when (view) {
+            ResultView.COMPARE -> ResultView.CONFIRM
+            ResultView.CONFIRM -> ResultView.REVIEW
+            else -> ResultView.SUMMARY
         }
-        item {
-            val ready = modelState is VisionModelManager.State.Ready
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (vm.busy) {
-                    val p = vm.progress
-                    Text(p?.stage?.labelFa ?: "در حال آماده‌سازی…", style = MaterialTheme.typography.titleSmall)
-                    if (p != null && p.total > 0) {
-                        LinearProgressIndicator(progress = { p.done.toFloat() / p.total }, Modifier.fillMaxWidth().testTag("vision-progress"))
-                        Text(p.detail.ifEmpty { "بخش ${p.done + 1} از ${p.total} · ${p.rowsRead} ردیف خوانده شد" }, style = MaterialTheme.typography.bodySmall)
-                    } else LinearProgressIndicator(Modifier.fillMaxWidth().testTag("vision-progress"))
-                    OutlinedButton(onClick = vm::cancel, Modifier.fillMaxWidth().testTag("vision-cancel")) { Text("توقف") }
-                } else {
-                    ReadModeChooser(vm.mode) { vm.mode = it }
-                    Button(onClick = vm::read, enabled = ready && vm.image != null, modifier = Modifier.fillMaxWidth().testTag("vision-read")) {
-                        Icon(Icons.Outlined.DocumentScanner, null); Spacer(Modifier.width(8.dp)); Text("خواندن گزارش (آفلاین)")
-                    }
-                    if (!ready) Text("برای خواندن، ابتدا مدل را دانلود کنید.", style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (vm.memoryEntries > 0) ReadingMemoryLine(vm.memoryEntries, vm.memoryConfirmed, vm::clearMemory)
-                }
-            }
-        }
-        if (notice.isNotEmpty() || vm.message.isNotEmpty()) item {
-            MessageCard(listOf(notice, vm.message).filter { it.isNotEmpty() }.joinToString("\n")) { notice = ""; vm.clearMessage() }
-        }
-        vm.result?.let { read ->
-            item { SummaryCard(read, vm.notes, vm.lastStats) }
-            items(read.rows, key = { "row-${it.index}" }) { row ->
-                RowCard(row, onEdit = { c, text -> vm.editCell(row.index, c, text) }, onDelete = { vm.deleteRow(row.index) })
-            }
-            item {
-                var saveTemplate by remember { mutableStateOf(true) }
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (vm.signature != null) Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(saveTemplate, { saveTemplate = it }, Modifier.testTag("vision-save-template"))
-                        Text("ساختار این فرم به‌عنوان قالب ذخیره شود", style = MaterialTheme.typography.bodyMedium)
-                    }
-                    Button(onClick = { vm.confirmAndCompare(saveTemplate) }, enabled = read.rows.isNotEmpty(),
-                        modifier = Modifier.fillMaxWidth().testTag("vision-confirm")) {
-                        Text(if (vm.confirmed) "مقایسهٔ دوباره با برنامه" else "تأیید جدول و مقایسه با برنامه")
-                    }
-                    if (read.uncertainCount > 0 && !vm.confirmed) Text("${read.uncertainCount} مورد نامطمئن (زرد) را پیش از تأیید بررسی کنید.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                }
-            }
-        }
-        vm.comparison?.let { cmp ->
-            item { ComparisonHeader(cmp) }
-            items(cmp.items, key = { "cmp-${it.group}-${it.row?.index}-${it.app?.id}" }) { item ->
-                ComparisonCard(item,
-                    onInsert = { type, km -> vm.insertFromReport(requireNotNull(item.row), type, km) { notice = it } },
-                    onApplyKm = { km -> vm.applyKm(requireNotNull(item.app).id, km) { notice = it } })
-            }
-        }
-        if (vm.diagnosticLines.isNotEmpty() || vm.diagnostics != null) item {
+    }
+    val diagnostics: @Composable () -> Unit = {
+        if (vm.diagnosticLines.isNotEmpty() || vm.diagnostics != null) {
             DiagnosticsCard(vm.diagnosticLines, busy = vm.busy, exporting = vm.exporting,
                 onSave = { vm.exportDiagnostics(share = false) {} },
                 onShare = {
@@ -147,7 +125,292 @@ fun VisionReportScreen(vm: VisionReportViewModel = viewModel()) {
                     notice = "متن گزارش کپی شد."
                 })
         }
-        item { PrivacyFooter() }
+    }
+    val messages = listOf(notice, vm.message).filter { it.isNotEmpty() }
+
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        ReaderStepper(step, reachable = { s ->
+            !vm.busy && when (s) {
+                ReaderStep.IMAGE -> read != null
+                ReaderStep.READ -> false
+                ReaderStep.REVIEW -> read != null
+                ReaderStep.COMPARE -> read != null && vm.confirmed && vm.comparison != null
+            }
+        }, onStep = { s ->
+            when (s) {
+                ReaderStep.IMAGE -> askDiscard = true
+                ReaderStep.REVIEW -> view = ResultView.SUMMARY
+                ReaderStep.COMPARE -> view = ResultView.COMPARE
+                ReaderStep.READ -> Unit
+            }
+        }, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+        if (messages.isNotEmpty()) Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+            MessageCard(messages.joinToString("\n")) { notice = ""; vm.clearMessage() }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            when {
+                vm.busy -> {
+                    val photo = rememberPreview(vm.image, vm.quarterTurns)
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp).testTag("vision-report-screen"),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        LaserScanStage(vm.pageBitmap, photo, vm.gridSize, vm.progress, onCancel = vm::cancel)
+                        diagnostics()
+                    }
+                }
+                read == null -> ImageStage(vm, modelState, onCamera = ::openCamera, onGallery = ::openGallery,
+                    onDownload = { VisionModelManager.start(context)?.let { notice = it } }, diagnostics = diagnostics)
+                view == ResultView.SUMMARY -> SummaryStage(read, vm.notes, vm.lastStats, onReview = { problems, jump ->
+                    reviewProblemsOnly = problems; reviewJump = jump; view = ResultView.REVIEW
+                }, diagnostics = diagnostics)
+                view == ResultView.REVIEW -> FormReview(read, vm.pageBitmap, problemsOnly = reviewProblemsOnly, start = reviewJump,
+                    onEdit = vm::editCell, onAccept = vm::confirmCell, onConfirmRow = vm::confirmRow, onInsertBelow = vm::insertRowBelow,
+                    onDeleteRow = vm::deleteRow, onUndo = vm::undo, onConfirmPage = { view = ResultView.CONFIRM },
+                    modifier = Modifier.testTag("vision-report-screen"))
+                view == ResultView.CONFIRM -> ConfirmStage(read, templateAvailable = vm.signature != null, saveTemplate = saveTemplate,
+                    onSaveTemplate = { saveTemplate = it }, confirmed = vm.confirmed,
+                    onReview = { reviewProblemsOnly = false; reviewJump = true; view = ResultView.REVIEW },
+                    onConfirm = { vm.confirmAndCompare(saveTemplate); view = ResultView.COMPARE }, diagnostics = diagnostics)
+                else -> {
+                    val cmp = vm.comparison
+                    if (cmp != null) CompareStage(vm, cmp, read, onNotice = { notice = it }) { PrivacyFooter() }
+                    else Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center) {
+                        if (vm.message.isEmpty()) CircularProgressIndicator()
+                        Spacer(Modifier.height(12.dp))
+                        TextButton({ view = ResultView.CONFIRM }) { Text("بازگشت به تأیید جدول") }
+                    }
+                }
+            }
+        }
+    }
+    if (askDiscard) AlertDialog(onDismissRequest = { askDiscard = false },
+        title = { Text("خواندن برگهٔ دیگر؟") },
+        text = { Text("نتیجهٔ این برگه و اصلاح‌های آن کنار گذاشته می‌شود؛ سرویس‌های ثبت‌شده در برنامه دست نمی‌خورند.") },
+        confirmButton = { TextButton({ askDiscard = false; vm.chooseImage(null) }, Modifier.testTag("vision-discard-confirm")) { Text("برگهٔ دیگر") } },
+        dismissButton = { TextButton({ askDiscard = false }) { Text("انصراف") } })
+}
+
+/** The picked page as a small bitmap (after the user's «چرخش» turns), decoded off the main thread. */
+@Composable
+private fun rememberPreview(uri: Uri?, quarterTurns: Int): Bitmap? {
+    val context = LocalContext.current
+    var preview by remember(uri) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(uri) {
+        preview = uri?.let { u ->
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val b = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    context.contentResolver.openInputStream(u)?.use { BitmapFactory.decodeStream(it, null, b) }
+                    var s = 1; while (maxOf(b.outWidth, b.outHeight) / (s * 2) >= 900) s *= 2
+                    context.contentResolver.openInputStream(u)?.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = s }) }
+                }.getOrNull()
+            }
+        }
+    }
+    return remember(preview, quarterTurns) {
+        preview?.let { p ->
+            if (quarterTurns % 4 == 0) p
+            else runCatching { Bitmap.createBitmap(p, 0, 0, p.width, p.height, android.graphics.Matrix().apply { postRotate(quarterTurns * 90f) }, true) }.getOrDefault(p)
+        }
+    }
+}
+
+/** Board 02: model status in one line, the picture with two big buttons, the read method as a segmented button, «خواندن» fixed below. */
+@Composable
+private fun ImageStage(vm: VisionReportViewModel, modelState: VisionModelManager.State, onCamera: () -> Unit, onGallery: () -> Unit,
+    onDownload: () -> Unit, diagnostics: @Composable () -> Unit) {
+    val context = LocalContext.current
+    val ready = modelState is VisionModelManager.State.Ready
+    Column(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("vision-report-screen"), contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item { ModelCard(modelState, onDownload = onDownload, onPause = { VisionModelManager.pause() }, onDelete = { VisionModelManager.delete(context) }) }
+            item { ImageCard(vm.image, vm.quarterTurns, busy = vm.busy, onRotate = vm::rotate, onGallery = onGallery, onCamera = onCamera, onRemove = { vm.chooseImage(null) }) }
+            item { ReadModeChooser(vm.mode) { vm.mode = it } }
+            if (vm.memoryEntries > 0) item { ReadingMemoryLine(vm.memoryEntries, vm.memoryConfirmed, vm::clearMemory) }
+            item { diagnostics() }
+            item { PrivacyFooter() }
+        }
+        Surface(tonalElevation = 2.dp) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Button(onClick = vm::read, enabled = ready && vm.image != null, modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp).testTag("vision-read"),
+                    shape = RoundedCornerShape(20.dp)) {
+                    Icon(Icons.Outlined.DocumentScanner, null); Spacer(Modifier.width(8.dp)); Text("خواندن گزارش (آفلاین)", fontWeight = FontWeight.Bold)
+                }
+                val why = when {
+                    !ready -> "برای خواندن، ابتدا مدل را دانلود کنید."
+                    vm.image == null -> "اول یک تصویر انتخاب کنید"
+                    else -> ""
+                }
+                if (why.isNotEmpty()) Text(why, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp).testTag("vision-read-why"))
+            }
+        }
+    }
+}
+
+/** Board 05: three big numbers, the confidence bar, a template warning with «بررسی ستون‌ها», the columns and quick filters. */
+@Composable
+private fun SummaryStage(read: ReportRead, notes: List<String>, stats: String, onReview: (problemsOnly: Boolean, jump: Boolean) -> Unit,
+    diagnostics: @Composable () -> Unit) {
+    val cells = read.rows.sumOf { it.cells.size }.coerceAtLeast(1)
+    val unread = read.rows.sumOf { r -> r.cells.count { !it.readable } }
+    val unsure = read.rows.sumOf { r -> r.cells.count { it.readable && it.needsReview } }
+    val sure = (cells - unread - unsure).coerceAtLeast(0)
+    val problemRows = read.rows.count { it.needsReview }
+    var filter by remember { mutableStateOf(0) }
+    var details by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("vision-report-screen"), contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item {
+                ReaderCard(tag = "vision-summary") {
+                    Row(Modifier.fillMaxWidth()) {
+                        BigNumber("${read.rows.size}", "ردیف خوانده شد", MaterialTheme.colorScheme.onSurface, Modifier.weight(1f))
+                        BigNumber("${read.uncertainCount}", "خانهٔ نامطمئن", ReaderColors.uncertain, Modifier.weight(1f))
+                        BigNumber("${read.elapsedMs / 1000}ث", "زمان خواندن", MaterialTheme.colorScheme.onSurface, Modifier.weight(1f))
+                    }
+                    Text("${read.rows.size} ردیف خوانده شد · ${read.uncertainCount} مورد نامطمئن", style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("vision-row-count"))
+                    Row(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape)) {
+                        if (unread > 0) Box(Modifier.weight(unread.toFloat()).fillMaxHeight().background(ReaderColors.unread))
+                        if (unsure > 0) Box(Modifier.weight(unsure.toFloat()).fillMaxHeight().background(ReaderColors.uncertain))
+                        if (sure > 0) Box(Modifier.weight(sure.toFloat()).fillMaxHeight().background(ReaderColors.checked))
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("● مطمئن ${sure * 100 / cells}٪", style = MaterialTheme.typography.labelSmall, color = ReaderColors.checked)
+                        Text("● نامطمئن ${unsure * 100 / cells}٪", style = MaterialTheme.typography.labelSmall, color = ReaderColors.uncertain)
+                        Text("● ناخوانا ${unread * 100 / cells}٪", style = MaterialTheme.typography.labelSmall, color = ReaderColors.unread)
+                    }
+                }
+            }
+            if (read.templateNote.isNotEmpty()) item {
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(ReaderColors.uncertain.copy(alpha = 0.16f)).padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.WarningAmber, null, tint = ReaderColors.uncertain); Spacer(Modifier.width(8.dp))
+                        Text("قالب: ${read.templateNote}", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    Text("پیش از تأیید، ستون‌ها را بررسی کنید.", style = MaterialTheme.typography.bodySmall)
+                    TextButton({ onReview(false, false) }, Modifier.testTag("vision-check-columns")) { Text("بررسی ستون‌ها") }
+                }
+            }
+            if (read.headers.any { it.isNotBlank() }) item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("ستون‌ها (راست به چپ)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    // 7.0.2: the column titles actually used, so a wrong header (e.g. the page's title box) is visible at once.
+                    FlowChips(read)
+                    Text("ستون‌ها (راست به چپ): " + read.headers.joinToString(" · ") { it.ifBlank { "—" } },
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("vision-headers"))
+                }
+            }
+            item {
+                ReaderSegmented(listOf(0, 1, 2), filter, { when (it) { 0 -> "همه ${read.rows.size}"; 1 -> "نامطمئن ${read.uncertainCount}"; else -> "مشکل‌دار $problemRows" } },
+                    { "vision-summary-filter-$it" }, { f -> filter = f; onReview(f == 2, f == 1) })
+            }
+            // 7.0.7: the sheet's «جمع» row is kept out of the trips; its sums check the columns (live while editing).
+            if (read.totals.isNotEmpty()) item { ReaderCard { TotalsLines(read.totalChecks) } }
+            item {
+                ReaderCard(tag = "vision-run-details") {
+                    Row(Modifier.fillMaxWidth().clickable { details = !details }, verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("جزئیات اجرا", fontWeight = FontWeight.Bold)
+                            if (stats.isNotEmpty()) Text(stats, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = if (details) Int.MAX_VALUE else 2)
+                        }
+                        Icon(if (details) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null)
+                    }
+                    if (details) {
+                        if (read.templateNote.isNotEmpty()) Text("قالب: ${read.templateNote}", style = MaterialTheme.typography.bodySmall)
+                        notes.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
+                    }
+                }
+            }
+            item { diagnostics() }
+        }
+        Surface(tonalElevation = 2.dp) {
+            Button({ onReview(false, read.uncertainCount > 0) }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp).heightIn(min = 54.dp)
+                .testTag("vision-open-review"), shape = RoundedCornerShape(20.dp)) {
+                Icon(Icons.Outlined.TableChart, null); Spacer(Modifier.width(8.dp)); Text("بازبینی در همان فرم", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FlowChips(read: ReportRead) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        read.headers.forEachIndexed { i, h ->
+            val other = read.fields.getOrNull(i) == ReportField.OTHER && h.isBlank()
+            Surface(shape = RoundedCornerShape(10.dp), color = if (other) ReaderColors.uncertain.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surface,
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                Text(h.ifBlank { read.fields.getOrNull(i)?.labelFa ?: "—" }, Modifier.padding(horizontal = 10.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium)
+            }
+        }
+    }
+}
+
+@Composable
+private fun BigNumber(value: String, label: String, color: androidx.compose.ui.graphics.Color, modifier: Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(value, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = color)
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** Board 07: a checklist before comparing, the template switch, diagnostics in one card, the confirm button fixed below. */
+@Composable
+private fun ConfirmStage(read: ReportRead, templateAvailable: Boolean, saveTemplate: Boolean, onSaveTemplate: (Boolean) -> Unit, confirmed: Boolean,
+    onReview: () -> Unit, onConfirm: () -> Unit, diagnostics: @Composable () -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("vision-report-screen"), contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item {
+                ReaderCard(tag = "vision-confirm-checklist") {
+                    Text("پیش از مقایسه با برنامه", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    CheckLine(Icons.Outlined.Check, ReaderColors.checked, "${read.rows.size} ردیف خوانده شد", null)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    if (read.uncertainCount > 0) {
+                        CheckLine(Icons.Outlined.WarningAmber, ReaderColors.uncertain, "${read.uncertainCount} خانهٔ نامطمئن مانده", "بهتر است پیش از تأیید بررسی شوند") {
+                            TextButton(onReview, Modifier.testTag("vision-confirm-review")) { Text("بررسی") }
+                        }
+                    } else CheckLine(Icons.Outlined.DoneAll, ReaderColors.checked, "همهٔ خانه‌ها بررسی شده‌اند", null)
+                    val bad = read.totalChecks.count { !it.matches }
+                    if (bad > 0) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        CheckLine(Icons.Outlined.ErrorOutline, ReaderColors.unread, "جمع $bad ستون با ردیف «جمع» برگه نمی‌خواند", "یکی از خانه‌های آن ستون را بررسی کنید")
+                    }
+                    if (templateAvailable) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        CheckLine(Icons.Outlined.GridOn, MaterialTheme.colorScheme.primary, "ذخیرهٔ ساختار فرم به‌عنوان قالب", "خواندن بعدی سریع‌تر می‌شود") {
+                            Switch(saveTemplate, onSaveTemplate, Modifier.testTag("vision-save-template"))
+                        }
+                    }
+                }
+            }
+            item { diagnostics() }
+            item { PrivacyFooter() }
+        }
+        Surface(tonalElevation = 2.dp) {
+            Button(onConfirm, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp).heightIn(min = 54.dp).testTag("vision-confirm"),
+                enabled = read.rows.isNotEmpty(), shape = RoundedCornerShape(20.dp)) {
+                Icon(Icons.Outlined.CompareArrows, null); Spacer(Modifier.width(8.dp))
+                Text(if (confirmed) "مقایسهٔ دوباره با برنامه" else "تأیید جدول و مقایسه با برنامه", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CheckLine(icon: androidx.compose.ui.graphics.vector.ImageVector, tint: androidx.compose.ui.graphics.Color, title: String, sub: String?,
+    trailing: (@Composable () -> Unit)? = null) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        ReaderBadge(icon, tint); Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyLarge)
+            if (sub != null) Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        trailing?.invoke()
     }
 }
 
@@ -170,14 +433,20 @@ private fun ReadingMemoryLine(entries: Int, confirmed: Int, onClear: () -> Unit)
 
 @Composable
 private fun ReadModeChooser(mode: ReportVisionPipeline.ReadMode, onChange: (ReportVisionPipeline.ReadMode) -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("روش خواندن", style = MaterialTheme.typography.labelLarge)
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ReportVisionPipeline.ReadMode.entries.forEach { m ->
-                FilterChip(selected = mode == m, onClick = { onChange(m) }, label = { Text(m.labelFa) },
-                    modifier = Modifier.testTag("vision-mode-${m.name.lowercase()}"))
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("روش خواندن", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        ReaderSegmented(ReportVisionPipeline.ReadMode.entries.toList(), mode, { m ->
+            when (m) {
+                ReportVisionPipeline.ReadMode.HYBRID -> "ترکیبی"
+                ReportVisionPipeline.ReadMode.COLUMNS -> "ستونی"
+                ReportVisionPipeline.ReadMode.BANDS -> "ردیفی"
             }
-        }
+        }, { m -> "vision-mode-${m.name.lowercase()}" }, onChange)
+        Text(when (mode) {
+            ReportVisionPipeline.ReadMode.HYBRID -> "ترکیبی (پیشنهادی): ارقام بدون مدل، فقط عنوان‌ها و متن‌ها با مدل — سریع‌تر و دقیق‌تر"
+            ReportVisionPipeline.ReadMode.COLUMNS -> "ستونی با مدل (۷.۰.۳): هر ستون جداگانه به مدل داده می‌شود"
+            ReportVisionPipeline.ReadMode.BANDS -> "ردیفی (۷.۰.۲): هر چند ردیف یک‌جا به مدل داده می‌شود"
+        }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -226,52 +495,66 @@ private fun DiagnosticsCard(lines: List<String>, busy: Boolean, exporting: Boole
     }
 }
 
+/** Board 02: the model in one line («مدل آفلاین آماده است» + «مدیریت»); download/progress only while it is needed. */
 @Composable
 private fun ModelCard(state: VisionModelManager.State, onDownload: () -> Unit, onPause: () -> Unit, onDelete: () -> Unit) {
     var confirmDelete by remember { mutableStateOf(false) }
-    ElevatedCard(Modifier.fillMaxWidth().testTag("vision-model-card")) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Memory, null, tint = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.width(8.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("مدل آفلاین ${VisionModelManifest.MODEL_NAME}", fontWeight = FontWeight.Bold)
-                    Text("Q4_K_M + mmproj Q8_0 · مجوز ${VisionModelManifest.LICENSE} · ${VisionFormat.size(VisionModelManifest.totalBytes)}",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    var manage by remember { mutableStateOf(false) }
+    val primary = MaterialTheme.colorScheme.primary
+    ReaderCard(tag = "vision-model-card") {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ReaderBadge(Icons.Outlined.Memory, if (state is VisionModelManager.State.Ready) ReaderColors.checked else primary)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(when (state) {
+                    is VisionModelManager.State.Ready -> "مدل آفلاین آماده است"
+                    is VisionModelManager.State.Unsupported -> "مدل آفلاین روی این گوشی اجرا نمی‌شود"
+                    is VisionModelManager.State.Downloading, is VisionModelManager.State.Verifying -> "در حال آماده‌سازی مدل آفلاین"
+                    else -> "مدل آفلاین دانلود نشده"
+                }, fontWeight = FontWeight.Bold)
+                Text("Qwen3-VL-2B · Q4_K_M · ${VisionFormat.size(VisionModelManifest.totalBytes)}", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            TextButton({ manage = !manage }, Modifier.testTag("vision-model-manage")) { Text(if (manage) "بستن" else "مدیریت") }
+        }
+        when (state) {
+            is VisionModelManager.State.Unsupported -> Text(state.reason, Modifier.testTag("vision-model-unsupported"), color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall)
+            is VisionModelManager.State.NotDownloaded -> {
+                Text("حجم دانلود ${VisionFormat.size(state.missingBytes)}؛ فضای آزاد ${VisionFormat.size(state.freeBytes)}." +
+                    if (state.partialBytes > 0) " (${VisionFormat.size(state.partialBytes)} از قبل دانلود شده)" else "",
+                    Modifier.testTag("vision-model-missing"), style = MaterialTheme.typography.bodySmall)
+                Text("فقط با زدن دکمه دانلود می‌شود؛ ترجیحاً با Wi-Fi. بعداً هر زمان قابل حذف است.", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Button(onDownload, Modifier.fillMaxWidth().testTag("vision-model-download"), shape = RoundedCornerShape(16.dp)) {
+                    Icon(Icons.Outlined.Download, null); Spacer(Modifier.width(8.dp))
+                    Text(if (state.partialBytes > 0) "ادامهٔ دانلود" else "دانلود مدل (${VisionFormat.size(state.missingBytes)})")
                 }
             }
-            when (state) {
-                is VisionModelManager.State.Unsupported -> Text(state.reason, Modifier.testTag("vision-model-unsupported"), color = MaterialTheme.colorScheme.error)
-                is VisionModelManager.State.NotDownloaded -> {
-                    Text("وضعیت: دانلود نشده. حجم دانلود ${VisionFormat.size(state.missingBytes)}؛ فضای آزاد ${VisionFormat.size(state.freeBytes)}." +
-                        if (state.partialBytes > 0) " (${VisionFormat.size(state.partialBytes)} از قبل دانلود شده)" else "",
-                        Modifier.testTag("vision-model-missing"))
-                    Text("فقط با زدن دکمه دانلود می‌شود؛ ترجیحاً با Wi-Fi. بعداً هر زمان قابل حذف است.", style = MaterialTheme.typography.bodySmall)
-                    Button(onDownload, Modifier.fillMaxWidth().testTag("vision-model-download")) {
-                        Icon(Icons.Outlined.Download, null); Spacer(Modifier.width(8.dp))
-                        Text(if (state.partialBytes > 0) "ادامهٔ دانلود" else "دانلود مدل (${VisionFormat.size(state.missingBytes)})")
-                    }
-                }
-                is VisionModelManager.State.Downloading -> {
-                    Text("در حال دانلود فایل ${state.fileIndex + 1} از ${state.fileCount}: ${VisionFormat.size(state.overallDone)} از ${VisionFormat.size(state.overallTotal)}")
-                    LinearProgressIndicator(progress = { (state.overallDone.toDouble() / state.overallTotal).toFloat() }, Modifier.fillMaxWidth().testTag("vision-model-progress"))
-                    OutlinedButton(onPause, Modifier.fillMaxWidth().testTag("vision-model-pause")) { Text("توقف موقت") }
-                }
-                is VisionModelManager.State.Verifying -> {
-                    Text("در حال بررسی درستی فایل (SHA-256)…"); LinearProgressIndicator(Modifier.fillMaxWidth())
-                }
-                is VisionModelManager.State.Paused -> {
-                    Text("متوقف: ${VisionFormat.size(state.overallDone)} از ${VisionFormat.size(state.overallTotal)}. ${state.message}", Modifier.testTag("vision-model-paused"))
-                    Button(onDownload, Modifier.fillMaxWidth().testTag("vision-model-resume")) { Text("ادامهٔ دانلود") }
-                }
-                is VisionModelManager.State.Failed -> {
-                    Text(state.message, color = MaterialTheme.colorScheme.error)
-                    Button(onDownload, Modifier.fillMaxWidth().testTag("vision-model-retry")) { Text("دانلود دوباره") }
-                }
-                is VisionModelManager.State.Ready -> {
-                    Text("آماده · ${VisionFormat.size(state.bytesOnDisk)} روی گوشی · موتور ${VisionModelManifest.RUNTIME_VERSION}", Modifier.testTag("vision-model-ready"))
-                }
+            is VisionModelManager.State.Downloading -> {
+                Text("در حال دانلود فایل ${state.fileIndex + 1} از ${state.fileCount}: ${VisionFormat.size(state.overallDone)} از ${VisionFormat.size(state.overallTotal)}",
+                    style = MaterialTheme.typography.bodySmall)
+                LinearProgressIndicator(progress = { (state.overallDone.toDouble() / state.overallTotal).toFloat() }, Modifier.fillMaxWidth().testTag("vision-model-progress"))
+                OutlinedButton(onPause, Modifier.fillMaxWidth().testTag("vision-model-pause")) { Text("توقف موقت") }
             }
+            is VisionModelManager.State.Verifying -> {
+                Text("در حال بررسی درستی فایل (SHA-256)…", style = MaterialTheme.typography.bodySmall); LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+            is VisionModelManager.State.Paused -> {
+                Text("متوقف: ${VisionFormat.size(state.overallDone)} از ${VisionFormat.size(state.overallTotal)}. ${state.message}", Modifier.testTag("vision-model-paused"),
+                    style = MaterialTheme.typography.bodySmall)
+                Button(onDownload, Modifier.fillMaxWidth().testTag("vision-model-resume")) { Text("ادامهٔ دانلود") }
+            }
+            is VisionModelManager.State.Failed -> {
+                Text(state.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                Button(onDownload, Modifier.fillMaxWidth().testTag("vision-model-retry")) { Text("دانلود دوباره") }
+            }
+            is VisionModelManager.State.Ready -> if (manage) Text("آماده · ${VisionFormat.size(state.bytesOnDisk)} روی گوشی · موتور ${VisionModelManifest.RUNTIME_VERSION}",
+                Modifier.testTag("vision-model-ready"), style = MaterialTheme.typography.bodySmall)
+        }
+        if (manage) {
+            Text("مدل ${VisionModelManifest.MODEL_NAME} · Q4_K_M + mmproj Q8_0 · مجوز ${VisionModelManifest.LICENSE}",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (state is VisionModelManager.State.Ready || state is VisionModelManager.State.Paused || state is VisionModelManager.State.Failed ||
                 (state is VisionModelManager.State.NotDownloaded && state.partialBytes > 0)) {
                 TextButton({ confirmDelete = true }, Modifier.testTag("vision-model-delete")) {
@@ -287,42 +570,43 @@ private fun ModelCard(state: VisionModelManager.State, onDownload: () -> Unit, o
         dismissButton = { TextButton({ confirmDelete = false }) { Text("انصراف") } })
 }
 
+/** Board 02: «تصویر گزارش» with a dashed empty frame (or the picked page) and two big buttons — دوربین and گالری. */
 @Composable
 private fun ImageCard(uri: Uri?, quarterTurns: Int, busy: Boolean, onRotate: () -> Unit, onGallery: () -> Unit, onCamera: () -> Unit, onRemove: () -> Unit) {
-    val context = LocalContext.current
-    var preview by remember(uri) { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(uri) {
-        preview = uri?.let { u ->
-            withContext(Dispatchers.IO) {
-                runCatching {
-                    val b = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    context.contentResolver.openInputStream(u)?.use { BitmapFactory.decodeStream(it, null, b) }
-                    var s = 1; while (maxOf(b.outWidth, b.outHeight) / (s * 2) >= 900) s *= 2
-                    context.contentResolver.openInputStream(u)?.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = s }) }
-                }.getOrNull()
+    val shown = rememberPreview(uri, quarterTurns)
+    val outline = MaterialTheme.colorScheme.outlineVariant
+    ReaderCard(tag = "vision-image-card") {
+        Text("تصویر گزارش", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text("یک صفحه · بهتر است کل برگه در کادر باشد", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        // 7.0.1: the preview shows the photo exactly as it will be read (after the user's «چرخش» turns).
+        if (shown != null) {
+            Box(Modifier.fillMaxWidth()) {
+                Image(shown.asImageBitmap(), "پیش‌نمایش گزارش", Modifier.fillMaxWidth().heightIn(max = 320.dp).clip(RoundedCornerShape(12.dp)).testTag("vision-preview"),
+                    contentScale = ContentScale.Fit)
+                Row(Modifier.align(Alignment.TopStart).padding(6.dp)) {
+                    FilledTonalIconButton(onRotate, Modifier.testTag("vision-image-rotate"), enabled = !busy) { Icon(Icons.Outlined.RotateRight, "چرخش ۹۰ درجه") }
+                    FilledTonalIconButton(onRemove, Modifier.testTag("vision-image-remove"), enabled = !busy) { Icon(Icons.Outlined.DeleteOutline, "حذف تصویر") }
+                }
+            }
+        } else if (uri == null) {
+            Box(Modifier.fillMaxWidth().height(130.dp).drawBehind {
+                drawRoundRect(outline, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx(),
+                    pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(14f, 10f))),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(18.dp.toPx()))
+            }, contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Outlined.DocumentScanner, null, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(6.dp))
+                    Text("هنوز تصویری انتخاب نشده", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
-    }
-    ElevatedCard(Modifier.fillMaxWidth().testTag("vision-image-card")) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("تصویر گزارش (یک صفحه)", fontWeight = FontWeight.Bold)
-            // 7.0.1: the preview shows the photo exactly as it will be read (after the user's «چرخش» turns).
-            val shown = remember(preview, quarterTurns) {
-                preview?.let { p ->
-                    if (quarterTurns % 4 == 0) p
-                    else runCatching { Bitmap.createBitmap(p, 0, 0, p.width, p.height, android.graphics.Matrix().apply { postRotate(quarterTurns * 90f) }, true) }.getOrDefault(p)
-                }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(onCamera, Modifier.weight(1f).heightIn(min = 52.dp).testTag("vision-pick-camera"), enabled = !busy, shape = RoundedCornerShape(16.dp)) {
+                Icon(Icons.Outlined.PhotoCamera, null); Spacer(Modifier.width(6.dp)); Text("دوربین", maxLines = 1, fontWeight = FontWeight.Bold)
             }
-            shown?.let { Image(it.asImageBitmap(), "پیش‌نمایش گزارش", Modifier.fillMaxWidth().heightIn(max = 320.dp).testTag("vision-preview"), contentScale = ContentScale.Fit) }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onGallery, Modifier.weight(1f).testTag("vision-pick-gallery"), enabled = !busy) {
-                    Icon(Icons.Outlined.PhotoLibrary, null); Spacer(Modifier.width(6.dp)); Text(if (uri == null) "گالری" else "تعویض", maxLines = 1)
-                }
-                OutlinedButton(onCamera, Modifier.weight(1f).testTag("vision-pick-camera"), enabled = !busy) {
-                    Icon(Icons.Outlined.PhotoCamera, null); Spacer(Modifier.width(6.dp)); Text("دوربین", maxLines = 1)
-                }
-                if (uri != null) IconButton(onRotate, Modifier.testTag("vision-image-rotate"), enabled = !busy) { Icon(Icons.Outlined.RotateRight, "چرخش ۹۰ درجه") }
-                if (uri != null) IconButton(onRemove, Modifier.testTag("vision-image-remove"), enabled = !busy) { Icon(Icons.Outlined.DeleteOutline, "حذف تصویر") }
+            FilledTonalButton(onGallery, Modifier.weight(1f).heightIn(min = 52.dp).testTag("vision-pick-gallery"), enabled = !busy, shape = RoundedCornerShape(16.dp)) {
+                Icon(Icons.Outlined.PhotoLibrary, null); Spacer(Modifier.width(6.dp)); Text(if (uri == null) "گالری" else "تعویض", maxLines = 1, fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -334,25 +618,6 @@ private fun MessageCard(text: String, onClose: () -> Unit) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(text, Modifier.weight(1f), color = MaterialTheme.colorScheme.onErrorContainer)
             IconButton(onClose) { Icon(Icons.Outlined.Close, "بستن") }
-        }
-    }
-}
-
-@Composable
-private fun SummaryCard(read: ReportRead, notes: List<String>, stats: String) {
-    ElevatedCard(Modifier.fillMaxWidth().testTag("vision-summary")) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("${read.rows.size} ردیف خوانده شد · ${read.uncertainCount} مورد نامطمئن", fontWeight = FontWeight.Bold, modifier = Modifier.testTag("vision-row-count"))
-            // 7.0.2: the column titles actually used, so a wrong header (e.g. the page's title box) is visible at once.
-            if (read.headers.any { it.isNotBlank() }) Text("ستون‌ها (راست به چپ): " + read.headers.joinToString(" · ") { it.ifBlank { "—" } },
-                style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("vision-headers"))
-            if (read.templateNote.isNotEmpty()) Text("قالب: ${read.templateNote}", style = MaterialTheme.typography.bodySmall)
-            // 7.0.7: the sheet's «جمع» row is kept out of the trips; its sums check the columns (live while editing).
-            if (read.totals.isNotEmpty()) TotalsLines(read.totalChecks)
-            notes.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
-            if (stats.isNotEmpty()) Text(stats, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("روی هر خانه بزنید تا اصلاح شود. خانه‌های زرد نیاز به بررسی دارند؛ خانهٔ خالی خالی می‌ماند و هرگز صفر نمی‌شود.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -380,111 +645,6 @@ private fun TotalsLines(checks: List<ReportTotals.Check>) {
         }
         if (bad == 0 && shown.size < checks.size) Text("ستون‌های دیگر جمع: ۰ (برابر)", style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-@Composable
-private fun RowCard(row: ReportRowRead, onEdit: (Int, String) -> Unit, onDelete: () -> Unit) {
-    var editing by remember { mutableStateOf<Int?>(null) }
-    OutlinedCard(Modifier.fillMaxWidth().testTag("vision-row-${row.index}")) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("ردیف ${row.index}", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                if (row.needsReview) Icon(Icons.Outlined.ErrorOutline, "نیاز به بررسی", tint = MaterialTheme.colorScheme.error)
-                IconButton(onDelete, Modifier.testTag("vision-row-delete-${row.index}")) { Icon(Icons.Outlined.DeleteOutline, "حذف ردیف") }
-            }
-            if (row.issue.isNotEmpty()) Text(row.issue, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-            row.cells.forEachIndexed { c, cell ->
-                val bg = if (cell.needsReview) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surface
-                Row(Modifier.fillMaxWidth().background(bg, RoundedCornerShape(8.dp)).clickable { editing = c }
-                    .padding(horizontal = 8.dp, vertical = 4.dp).testTag("vision-cell-${row.index}-$c"), verticalAlignment = Alignment.CenterVertically) {
-                    Text(cell.header.ifBlank { cell.field.labelFa }, Modifier.weight(0.4f), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(when { !cell.readable -> "ناخوانا"; cell.value.isEmpty() -> "—"; else -> cell.value }, Modifier.weight(0.45f))
-                    Text("${(cell.confidence * 100).toInt()}٪", Modifier.weight(0.15f), style = MaterialTheme.typography.labelSmall)
-                }
-                if (cell.issue.isNotEmpty()) Text(cell.issue, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
-            }
-        }
-    }
-    editing?.let { c ->
-        val cell = row.cells[c]
-        var text by remember(c) { mutableStateOf(cell.value.ifEmpty { cell.raw }) }
-        AlertDialog(onDismissRequest = { editing = null },
-            title = { Text("اصلاح «${cell.header.ifBlank { cell.field.labelFa }}»") },
-            text = { OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth().testTag("vision-cell-edit"), singleLine = true,
-                supportingText = { Text("خالی بگذارید اگر خانه در گزارش خالی است.") }) },
-            confirmButton = { TextButton({ onEdit(c, text); editing = null }, Modifier.testTag("vision-cell-save")) { Text("ذخیره") } },
-            dismissButton = { TextButton({ editing = null }) { Text("انصراف") } })
-    }
-}
-
-@Composable
-private fun ComparisonHeader(cmp: VisionReportComparison.Result) {
-    ElevatedCard(Modifier.fillMaxWidth().testTag("vision-compare-summary")) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("مقایسه با برنامه (${cmp.start} تا ${cmp.end})", fontWeight = FontWeight.Bold)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                VisionReportComparison.Group.entries.forEach { g ->
-                    AssistChip(onClick = {}, label = { Text("${g.labelFa}: ${cmp.count(g)}") }, modifier = Modifier.testTag("vision-compare-${g.name}"))
-                }
-            }
-            Text("هیچ چیزی خودکار حذف یا جایگزین نمی‌شود؛ افزودن یا اصلاح فقط با تأیید شما.", style = MaterialTheme.typography.bodySmall)
-        }
-    }
-}
-
-@Composable
-private fun ComparisonCard(item: VisionReportComparison.Item, onInsert: (ServiceType, Double) -> Unit, onApplyKm: (Double) -> Unit) {
-    var dialog by remember { mutableStateOf(false) }
-    OutlinedCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(item.group.labelFa, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                if (item.suspicious) Text("مشکوک", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
-            }
-            item.row?.let { r -> Text("گزارش: ردیف ${r.index} · ${r.date} · ${r.value(ReportField.TIME)} · ${r.value(ReportField.KM)} کیلومتر · ${r.value(ReportField.ORIGIN)} ← ${r.value(ReportField.DESTINATION)}", style = MaterialTheme.typography.bodySmall) }
-            item.app?.let { a -> Text("برنامه: ${a.date} · ${a.startTime} · ${PersianInput.display(java.math.BigDecimal.valueOf(a.km))} کیلومتر · ${a.label} · ${a.origin} ← ${a.destination}", style = MaterialTheme.typography.bodySmall) }
-            item.reasons.forEach { Text("• $it", style = MaterialTheme.typography.labelSmall) }
-            when (item.group) {
-                VisionReportComparison.Group.REPORT_ONLY -> if (item.row != null && PersianInput.date(item.row.date) != null)
-                    TextButton({ dialog = true }, Modifier.testTag("vision-insert-${item.row.index}")) { Text("افزودن به برنامه…") }
-                VisionReportComparison.Group.CONFLICT -> if (item.row?.km != null && item.app != null)
-                    TextButton({ dialog = true }, Modifier.testTag("vision-fix-${item.row.index}")) { Text("اصلاح کیلومتر در برنامه…") }
-                else -> Unit
-            }
-        }
-    }
-    if (!dialog) return
-    val row = item.row ?: return
-    if (item.group == VisionReportComparison.Group.REPORT_ONLY) {
-        var type by remember { mutableStateOf(VisionTypeGuess.guess(row.value(ReportField.SERVICE_TYPE))) }
-        var kmText by remember { mutableStateOf(row.value(ReportField.KM)) }
-        AlertDialog(onDismissRequest = { dialog = false }, title = { Text("افزودن سرویس از گزارش") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("تاریخ ${row.date} · ساعت ${row.value(ReportField.TIME).ifEmpty { "ثبت نشده" }} · ${row.value(ReportField.ORIGIN)} ← ${row.value(ReportField.DESTINATION)}")
-                    OutlinedTextField(kmText, { kmText = it }, label = { Text("کیلومتر") }, singleLine = true, modifier = Modifier.testTag("vision-insert-km"))
-                    Text("نوع سرویس:")
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        listOf(ServiceType.NIGHT, ServiceType.REQUEST, ServiceType.HOLIDAY, ServiceType.MISSION).forEach { t ->
-                            FilterChip(t == type, { type = t }, label = { Text(t.label) })
-                        }
-                    }
-                    Text("ساعت کار ثبت نمی‌شود (در گزارش نیست)؛ بعداً در جزئیات سرویس قابل اصلاح است.", style = MaterialTheme.typography.bodySmall)
-                }
-            },
-            confirmButton = {
-                val km = PersianInput.decimal(kmText)?.toDouble()
-                TextButton({ if (km != null) { dialog = false; onInsert(type, km) } }, enabled = km != null, modifier = Modifier.testTag("vision-insert-confirm")) { Text("ثبت") }
-            },
-            dismissButton = { TextButton({ dialog = false }) { Text("انصراف") } })
-    } else {
-        val km = row.km?.toDouble() ?: return
-        AlertDialog(onDismissRequest = { dialog = false }, title = { Text("اصلاح کیلومتر؟") },
-            text = { Text("کیلومتر این سرویس در برنامه از ${item.app?.km?.let { PersianInput.display(java.math.BigDecimal.valueOf(it)) }} به ${PersianInput.display(java.math.BigDecimal.valueOf(km))} (مطابق گزارش) تغییر می‌کند. سایر فیلدها دست نمی‌خورند.") },
-            confirmButton = { TextButton({ dialog = false; onApplyKm(km) }, Modifier.testTag("vision-fix-confirm")) { Text("اصلاح") } },
-            dismissButton = { TextButton({ dialog = false }) { Text("انصراف") } })
     }
 }
 

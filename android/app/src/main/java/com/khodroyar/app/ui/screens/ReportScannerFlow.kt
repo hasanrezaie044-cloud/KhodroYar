@@ -24,11 +24,16 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Crop
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.GridOn
 import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.FlashOff
 import androidx.compose.material.icons.outlined.FlashOn
@@ -270,6 +275,7 @@ fun ReportScannerFlow(start: ScanStart, onRead: (Uri) -> Unit, onDismiss: () -> 
                             },
                             onCorners = { stage = ScanStage.CORNERS },
                             onRetake = { stage = ScanStage.CAMERA },
+                            onDiscard = { if (fromCamera) stage = ScanStage.CAMERA else onDismiss() },
                             onSave = {
                                 busy = true
                                 scope.launch {
@@ -485,6 +491,7 @@ private fun ColumnScope.ResultStage(
     bitmap: Bitmap, original: Bitmap, outcome: TableScan.Outcome, method: TableScan.Method, busy: Boolean, message: String, fromCamera: Boolean,
     smart: SmartUi, onSmartDownload: () -> Unit, onSmartCancel: () -> Unit, onSmartDelete: () -> Unit,
     onMethod: (TableScan.Method) -> Unit, onCorners: () -> Unit, onRetake: () -> Unit, onSave: () -> Unit, onRead: () -> Unit,
+    onDiscard: () -> Unit = {},
 ) {
     val image = remember(bitmap) { bitmap.asImageBitmap() }
     val before = remember(original) { original.asImageBitmap() }
@@ -505,36 +512,68 @@ private fun ColumnScope.ResultStage(
             modifier = Modifier.align(Alignment.TopCenter).padding(6.dp).clip(CircleShape)
                 .background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 10.dp, vertical = 3.dp).testTag("vision-scanner-compare-hint"))
     }
-    Column(Modifier.fillMaxWidth().heightIn(max = 300.dp).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("روش اسکن", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TableScan.Method.entries.forEach { m ->
-                FilterChip(selected = method == m, onClick = { if (!busy && m != method) onMethod(m) }, enabled = !busy,
-                    label = { Text(m.labelFa) }, modifier = Modifier.testTag("vision-scanner-method-${m.name.lowercase()}"))
+    // 7.3.0 board 03: the settings live in a light bottom sheet — method as a segmented button, the processing as short
+    // chips («جزئیات» opens the rest), the tools as one row of icons with short labels, «خواندن جدول» always last and wide.
+    var details by remember { mutableStateOf(false) }
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), color = MaterialTheme.colorScheme.surface) {
+        Column(Modifier.fillMaxWidth().heightIn(max = 380.dp).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.align(Alignment.CenterHorizontally).size(width = 36.dp, height = 4.dp).clip(CircleShape)
+                .background(MaterialTheme.colorScheme.outlineVariant))
+            ReaderSegmented(TableScan.Method.entries.toList(), method, { m ->
+                when (m) {
+                    TableScan.Method.AUTO -> "خودکار"; TableScan.Method.READY -> "آماده"
+                    TableScan.Method.PHOTO -> "عکس"; TableScan.Method.CURVED -> "خم‌شده"
+                }
+            }, { m -> "vision-scanner-method-${m.name.lowercase()}" }, { m -> if (!busy && m != method) onMethod(m) }, enabled = !busy)
+            val chips = (if (method == TableScan.Method.AUTO) listOf(outcome.method.labelFa) else emptyList()) +
+                outcome.notes.filter { it.length <= 26 } + (if (smart.installed) listOf("UVDoc") else emptyList()) +
+                "%.1f ثانیه".format(java.util.Locale.US, outcome.elapsedMs / 1000.0)
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                chips.forEachIndexed { i, c ->
+                    val tint = if (i == 0 && method == TableScan.Method.AUTO) ScanColors.searching else ScanColors.ready
+                    Text(c, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.clip(CircleShape).background(tint.copy(alpha = 0.22f)).padding(horizontal = 10.dp, vertical = 4.dp))
+                }
+            }
+            Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable { details = !details }.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("جزئیات", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(if (details) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            val parts = (if (method == TableScan.Method.AUTO) listOf("انتخاب خودکار: ${outcome.method.labelFa}") else emptyList()) +
+                outcome.notes + "${outcome.elapsedMs} میلی‌ثانیه"
+            if (details) {
+                Text(parts.joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("vision-scanner-notes"))
+                SmartDewarpRow(smart, busy, onSmartDownload, onSmartCancel, onSmartDelete)
+            } else if (smart.progress != null || smart.error.isNotEmpty()) SmartDewarpRow(smart, busy, onSmartDownload, onSmartCancel, onSmartDelete)
+            if (message.isNotEmpty()) Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.testTag("vision-scanner-message"))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                ScanTool(Icons.Outlined.Crop, "گوشه‌ها", !busy, "vision-scanner-corners", onCorners)
+                if (fromCamera) ScanTool(Icons.Outlined.PhotoCamera, "عکس دوباره", !busy, "vision-scanner-retake", onRetake)
+                ScanTool(Icons.Outlined.SaveAlt, "ذخیره", !busy, "vision-scanner-save", onSave)
+                ScanTool(Icons.Outlined.DeleteOutline, "حذف", !busy, "vision-scanner-discard", onDiscard, danger = true)
+            }
+            Button(onClick = onRead, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp).testTag("vision-scanner-read"),
+                shape = RoundedCornerShape(20.dp)) {
+                Icon(Icons.Outlined.GridOn, null); Spacer(Modifier.width(8.dp)); Text("خواندن جدول", fontWeight = FontWeight.Bold)
             }
         }
-        val parts = (if (method == TableScan.Method.AUTO) listOf("انتخاب خودکار: ${outcome.method.labelFa}") else emptyList()) +
-            outcome.notes + "${outcome.elapsedMs} میلی‌ثانیه"
-        Text(parts.joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = ScanColors.dim, modifier = Modifier.testTag("vision-scanner-notes"))
-        SmartDewarpRow(smart, busy, onSmartDownload, onSmartCancel, onSmartDelete)
-        if (message.isNotEmpty()) Text(message, style = MaterialTheme.typography.bodySmall, color = ScanColors.ready,
-            modifier = Modifier.testTag("vision-scanner-message"))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedButton(onClick = onCorners, enabled = !busy, modifier = Modifier.testTag("vision-scanner-corners")) {
-                Icon(Icons.Outlined.Crop, null, Modifier.size(18.dp), tint = Color.White); Spacer(Modifier.width(4.dp)); Text("گوشه‌ها", color = Color.White)
-            }
-            if (fromCamera) OutlinedButton(onClick = onRetake, enabled = !busy) {
-                Icon(Icons.Outlined.PhotoCamera, null, Modifier.size(18.dp), tint = Color.White); Spacer(Modifier.width(4.dp)); Text("عکس دوباره", color = Color.White)
-            }
-            OutlinedButton(onClick = onSave, enabled = !busy, modifier = Modifier.testTag("vision-scanner-save")) {
-                Icon(Icons.Outlined.SaveAlt, null, Modifier.size(18.dp), tint = Color.White); Spacer(Modifier.width(4.dp)); Text("ذخیره در گالری", color = Color.White)
-            }
+    }
+}
+
+/** One tool of board 03: a round tinted icon with a short label under it (never a vertical word wrap). */
+@Composable
+private fun ScanTool(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, enabled: Boolean, tag: String, onClick: () -> Unit, danger: Boolean = false) {
+    val tint = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+    Column(Modifier.clip(RoundedCornerShape(14.dp)).clickable(enabled = enabled, onClick = onClick).padding(6.dp).testTag(tag),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(48.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+            Icon(icon, label, tint = tint.copy(alpha = if (enabled) 1f else 0.4f))
         }
-        Button(onClick = onRead, enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("vision-scanner-read"),
-            colors = ButtonDefaults.buttonColors(containerColor = ScanColors.ready, contentColor = ScanColors.base)) {
-            Icon(Icons.Outlined.DocumentScanner, null); Spacer(Modifier.width(8.dp)); Text("خواندن جدول")
-        }
+        Spacer(Modifier.height(4.dp))
+        Text(label, style = MaterialTheme.typography.labelMedium, color = tint, maxLines = 1)
     }
 }
 
@@ -553,27 +592,27 @@ private fun SmartDewarpRow(smart: SmartUi, busy: Boolean, onDownload: () -> Unit
             progress != null -> {
                 Text("دانلود صاف‌کن هوشمند… ${(progress * 100).toInt()}٪ از ${UvDocModel.SIZE_FA}", style = MaterialTheme.typography.bodySmall)
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    LinearProgressIndicator(progress = { progress }, modifier = Modifier.weight(1f), color = ScanColors.ready)
-                    TextButton(onClick = onCancel) { Text("لغو", color = Color.White) }
+                    LinearProgressIndicator(progress = { progress }, modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.primary)
+                    TextButton(onClick = onCancel) { Text("لغو", color = MaterialTheme.colorScheme.primary) }
                 }
             }
             !smart.supported && !smart.installed -> Text(
                 "صاف‌کن هوشمند (UVDoc) فقط روی گوشی‌های ۶۴ بیتی اجرا می‌شود؛ روی این گوشی صاف‌کردن با خطوط جدول انجام می‌شود.",
-                style = MaterialTheme.typography.labelSmall, color = ScanColors.dim, modifier = Modifier.testTag("vision-scanner-smart-unsupported"))
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("vision-scanner-smart-unsupported"))
             smart.installed -> Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("صاف‌کن هوشمند (UVDoc) نصب است؛ «برگهٔ خم‌شده» از آن استفاده می‌کند و «خودکار» فقط وقتی صاف‌سازی با خطوط مطمئن نباشد.",
-                    style = MaterialTheme.typography.labelSmall, color = ScanColors.dim, modifier = Modifier.weight(1f))
-                TextButton(onClick = onDelete, enabled = !busy, modifier = Modifier.testTag("vision-scanner-smart-delete")) { Text("حذف", color = Color.White) }
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                TextButton(onClick = onDelete, enabled = !busy, modifier = Modifier.testTag("vision-scanner-smart-delete")) { Text("حذف", color = MaterialTheme.colorScheme.primary) }
             }
             else -> {
                 Text("برای برگه‌های خیلی خم‌شده یا تاخورده: صاف‌کن هوشمند آفلاین (UVDoc). فقط یک بار دانلود می‌شود و عکس‌ها از گوشی خارج نمی‌شوند. (UVDoc · مجوز ${UvDocModel.LICENSE})",
-                    style = MaterialTheme.typography.labelSmall, color = ScanColors.dim)
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedButton(onClick = onDownload, enabled = !busy, modifier = Modifier.testTag("vision-scanner-smart-download")) {
-                    Text("دانلود صاف‌کن هوشمند (${UvDocModel.SIZE_FA})", color = Color.White)
+                    Text("دانلود صاف‌کن هوشمند (${UvDocModel.SIZE_FA})", color = MaterialTheme.colorScheme.primary)
                 }
             }
         }
-        if (smart.error.isNotEmpty()) Text(smart.error, style = MaterialTheme.typography.bodySmall, color = ScanColors.searching,
+        if (smart.error.isNotEmpty()) Text(smart.error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
             modifier = Modifier.testTag("vision-scanner-smart-error"))
     }
 }

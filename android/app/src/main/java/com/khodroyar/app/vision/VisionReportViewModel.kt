@@ -55,6 +55,14 @@ class VisionReportViewModel(app: Application) : AndroidViewModel(app) {
     var diagnostics by mutableStateOf<VisionDiagnostics?>(null); private set
     var exporting by mutableStateOf(false); private set
 
+    /**
+     * 7.3.0: the prepared page as read (cell boxes are relative to it) — shown under the laser while reading, as the
+     * «عکس» view of the form review and as the crop of each cell in the edit sheet. UI only; the reader never sees it.
+     */
+    var pageBitmap by mutableStateOf<android.graphics.Bitmap?>(null); private set
+    /** 7.3.0: rows/columns of the table found on the page (the laser screen draws the app-built form with them). */
+    var gridSize by mutableStateOf<Pair<Int, Int>?>(null); private set
+
     private var job: Job? = null
     @Volatile private var session: VisionSession? = null
     val busy: Boolean get() = job?.isActive == true
@@ -62,17 +70,20 @@ class VisionReportViewModel(app: Application) : AndroidViewModel(app) {
     fun chooseImage(uri: Uri?) {
         if (busy) return
         image = uri; quarterTurns = 0; result = null; comparison = null; confirmed = false; message = ""; notes = emptyList()
+        pageBitmap = null; gridSize = null; undoSnapshot = null; canUndo = false
     }
 
     fun rotate() {
         if (busy || image == null) return
         quarterTurns = (quarterTurns + 1) % 4; result = null; comparison = null; confirmed = false; message = ""; notes = emptyList()
+        pageBitmap = null; gridSize = null; undoSnapshot = null; canUndo = false
     }
 
     fun read() {
         val uri = image ?: return
         if (busy) return
         message = ""; result = null; comparison = null; confirmed = false
+        undoSnapshot = null; canUndo = false; gridSize = null
         diagnosticLines.clear()
         val readMode = mode
         job = viewModelScope.launch {
@@ -98,6 +109,11 @@ class VisionReportViewModel(app: Application) : AndroidViewModel(app) {
                 com.khodroyar.app.ai.local.LocalModelHost.yieldToReader()
                 val prepared = withContext(Dispatchers.Default) { pipeline.prepare(uri, quarterTurns, diag) { p -> progress = p } }
                 notes = prepared.notes
+                // 7.3.0 (display only): a copy of the prepared page for the laser screen / form review.
+                pageBitmap = withContext(Dispatchers.Default) {
+                    runCatching { com.khodroyar.app.scanner.ScannerBitmaps.toBitmap(prepared.page, 1600) }.getOrNull()
+                }
+                gridSize = prepared.grid.rows.size to prepared.grid.columns.size
                 signature = prepared.grid.takeIf { it.ruled }?.columnSignature()
                 val before = VisionSession.memory(getApplication())
                 diag.log("MEMORY", "پیش از اجرا: آزاد ${VisionFormat.size(before.availBytes)} از ${VisionFormat.size(before.totalBytes)}")
@@ -165,23 +181,70 @@ class VisionReportViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() { release(); super.onCleared() }
 
     // ---------------------------------------------------------------- manual review
+    /** 7.3.0: the table before the last review change, for «برگرداندن» in the form review (one step). */
+    private var undoSnapshot: ReportRead? = null
+    var canUndo by mutableStateOf(false); private set
+
+    private fun change(next: ReportRead) {
+        undoSnapshot = result; canUndo = undoSnapshot != null
+        result = next
+        confirmed = false; comparison = null
+    }
+
     fun editCell(rowIndex: Int, column: Int, text: String) {
         val r = result ?: return
-        result = r.copy(rows = r.rows.map { row ->
+        change(r.copy(rows = r.rows.map { row ->
             if (row.index != rowIndex) row else row.copy(cells = row.cells.mapIndexed { c, cell ->
                 if (c != column) cell else {
-                    val checked = CellRules.check(cell.field, text)
-                    cell.copy(raw = text, value = checked.value, readable = checked.readable, issue = checked.issue,
-                        confidence = 1f, needsReview = !checked.readable || checked.issue.isNotEmpty())
+                    val rule = CellRules.check(cell.field, text)
+                    cell.copy(raw = text, value = rule.value, readable = rule.readable, issue = rule.issue,
+                        confidence = 1f, needsReview = !rule.readable || rule.issue.isNotEmpty(), edited = true, checked = false)
                 }
             }, issue = "")
-        })
-        confirmed = false; comparison = null
+        }))
+    }
+
+    /** 7.3.0: the user accepts a cell exactly as read (green in the form). A blank cell stays blank. */
+    fun confirmCell(rowIndex: Int, column: Int) {
+        val r = result ?: return
+        change(r.copy(rows = r.rows.map { row ->
+            if (row.index != rowIndex) row else row.copy(cells = row.cells.mapIndexed { c, cell ->
+                if (c != column || !cell.readable) cell else cell.copy(needsReview = false, checked = true)
+            })
+        }))
+    }
+
+    /** 7.3.0 row menu «تأیید همهٔ خانه‌های ردیف»: every readable cell accepted; an unread («؟») cell still needs a value. */
+    fun confirmRow(rowIndex: Int) {
+        val r = result ?: return
+        change(r.copy(rows = r.rows.map { row ->
+            if (row.index != rowIndex) row else row.copy(issue = "", cells = row.cells.map { cell ->
+                if (!cell.readable) cell else cell.copy(needsReview = false, checked = true)
+            })
+        }))
+    }
+
+    /** 7.3.0 row menu «افزودن ردیف زیر این»: an empty row (every cell blank — never 0) the user fills in. */
+    fun insertRowBelow(rowIndex: Int) {
+        val r = result ?: return
+        val at = r.rows.indexOfFirst { it.index == rowIndex }.takeIf { it >= 0 } ?: return
+        val template = r.rows[at]
+        val blank = ReportRowRead(0, template.cells.map { c ->
+            ReportCell(c.field, c.header, "", "", 1f, true, null, needsReview = true, issue = "ردیف افزوده‌شده", edited = true)
+        }, null, issue = "")
+        val rows = r.rows.toMutableList().apply { add(at + 1, blank) }.mapIndexed { i, row -> row.copy(index = i + 1) }
+        change(r.copy(rows = rows))
     }
 
     fun deleteRow(rowIndex: Int) {
         val r = result ?: return
-        result = r.copy(rows = r.rows.filter { it.index != rowIndex }.mapIndexed { i, row -> row.copy(index = i + 1) })
+        change(r.copy(rows = r.rows.filter { it.index != rowIndex }.mapIndexed { i, row -> row.copy(index = i + 1) }))
+    }
+
+    /** «برگرداندن»: the table as it was before the last change. */
+    fun undo() {
+        val previous = undoSnapshot ?: return
+        result = previous; undoSnapshot = null; canUndo = false
         confirmed = false; comparison = null
     }
 
@@ -189,6 +252,7 @@ class VisionReportViewModel(app: Application) : AndroidViewModel(app) {
     fun confirmAndCompare(saveTemplate: Boolean) {
         val r = result ?: return
         confirmed = true
+        ReaderLastScan.save(getApplication(), r)
         val columnSignature = signature
         if (saveTemplate && columnSignature != null && columnSignature.size == r.headers.size) templates.save(ReportTemplate(r.headers.size, columnSignature, r.headers))
         viewModelScope.launch {
@@ -234,6 +298,87 @@ class VisionReportViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * 7.3.0 «فرم کامل افزودن سرویس» (board 09): one report row as a full service — times, type, passengers, costs,
+     * serial and an optional crop of the same row from the sheet. Only after the user's «ثبت سرویس».
+     */
+    fun insertService(draft: ReportServiceDraft, onDone: (String) -> Unit) {
+        viewModelScope.launch {
+            val outcome = runCatching { addDraft(draft) }
+                .fold({ "سرویس ردیف ${draft.rowIndex} (${draft.date}) ثبت شد." }, { "ثبت نشد: ${it.message}" })
+            refreshComparison()
+            onDone(outcome)
+        }
+    }
+
+    /** Income of a draft at the rates of its own year (shown live in the form; nothing is saved). */
+    suspend fun estimateIncome(draft: ReportServiceDraft): Long? = runCatching {
+        val date = com.khodroyar.app.core.text.PersianInput.date(draft.date) ?: return null
+        val rates = repository.ratesFor(Jalali.parse(date)?.year ?: Jalali.currentYear())
+        com.khodroyar.app.core.rates.IncomeCalculator.calculate(draft.type, draft.km, draft.hours, draft.tollCount,
+            draft.food, draft.toll, draft.fine, rates, draft.startTime.ifEmpty { null }, draft.endTime.ifEmpty { null })
+    }.getOrNull()
+
+    /** People saved in the app (passenger chips of the add-service form). */
+    val personnel = repository.personnel()
+
+    /** 7.3.0 «ثبت یک‌جای کل فرم» (board 10): ids of the last bulk insert, for «بازگردانی». */
+    private var lastBulkIds: List<String> = emptyList()
+    var bulkUndoCount by mutableStateOf(0); private set
+    var bulkBusy by mutableStateOf(false); private set
+
+    fun registerMany(drafts: List<ReportServiceDraft>, onDone: (String) -> Unit) {
+        if (bulkBusy || drafts.isEmpty()) return
+        bulkBusy = true
+        viewModelScope.launch {
+            val ids = mutableListOf<String>()
+            val failed = mutableListOf<String>()
+            withContext(NonCancellable) {
+                drafts.forEach { d -> runCatching { addDraft(d) }.onSuccess { ids += it }.onFailure { failed += "ردیف ${d.rowIndex}: ${it.message}" } }
+            }
+            lastBulkIds = ids; bulkUndoCount = ids.size; bulkBusy = false
+            refreshComparison()
+            onDone("${ids.size} سرویس یک‌جا ثبت شد" + if (failed.isEmpty()) "." else " · ${failed.size} ردیف ثبت نشد (${failed.take(3).joinToString("؛ ")})")
+        }
+    }
+
+    /** «بازگردانی»: removes exactly the services of the last bulk insert (the odometer follows, as for any delete). */
+    fun undoBulk(onDone: (String) -> Unit) {
+        val ids = lastBulkIds
+        if (ids.isEmpty() || bulkBusy) return
+        bulkBusy = true
+        viewModelScope.launch {
+            var removed = 0
+            withContext(NonCancellable) { ids.forEach { id -> if (runCatching { repository.deleteService(id) }.isSuccess) removed++ } }
+            lastBulkIds = emptyList(); bulkUndoCount = 0; bulkBusy = false
+            refreshComparison()
+            onDone("ثبت گروهی برگردانده شد ($removed سرویس حذف شد).")
+        }
+    }
+
+    private suspend fun addDraft(d: ReportServiceDraft): String {
+        val date = com.khodroyar.app.core.text.PersianInput.date(d.date) ?: error("تاریخ معتبر نیست")
+        val carType = repository.ratesFor(Jalali.parse(date)?.year ?: Jalali.currentYear()).defaultCarType.wire
+        val attachment = if (!d.attachRowCrop) "" else withContext(Dispatchers.IO) { saveRowCrop(d.rowIndex) }.orEmpty()
+        return repository.addService(date, d.type, carType, d.km, d.hours, 0.0, d.startTime, d.endTime,
+            d.origin, d.destination, d.passengers, d.requestNumber, d.tollCount, d.food, d.toll, d.fine,
+            attachmentPath = attachment, personnelIds = d.personnelIds,
+            description = listOf(d.description.trim(), "ثبت از گزارش‌خوان آفلاین (ردیف ${d.rowIndex})").filter { it.isNotEmpty() }.joinToString(" · "))
+    }
+
+    /** The row's band of the prepared page as a JPEG in the app's attachment folder (null when there is no box). */
+    private fun saveRowCrop(rowIndex: Int): String? = runCatching {
+        val page = pageBitmap ?: return null
+        val box = result?.rows?.firstOrNull { it.index == rowIndex }?.box ?: return null
+        val pad = 0.012f
+        val top = ((box.top - pad).coerceIn(0f, 1f) * page.height).toInt()
+        val bottom = ((box.bottom + pad).coerceIn(0f, 1f) * page.height).toInt().coerceAtLeast(top + 1).coerceAtMost(page.height)
+        val crop = android.graphics.Bitmap.createBitmap(page, 0, top, page.width, (bottom - top).coerceAtLeast(1))
+        val file = java.io.File(com.khodroyar.app.data.attachments.Attachments.dir(getApplication()), "report-row-${System.currentTimeMillis()}-$rowIndex.jpg")
+        file.outputStream().use { crop.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, it) }
+        file.absolutePath
+    }.getOrNull()
+
     /** Confirmed correction of ONLY the kilometres of one existing service. */
     fun applyKm(appId: String, km: Double, onDone: (String) -> Unit) {
         viewModelScope.launch {
@@ -252,6 +397,9 @@ class VisionReportViewModel(app: Application) : AndroidViewModel(app) {
         if (dates.isEmpty()) return
         comparison = VisionReportComparison.compare(r.rows, repository.servicesInRangeOnce(dates.min(), dates.max()).map { it.toCompare() })
     }
+
+    /** 7.3.0 board 08 «↻»: compares the confirmed table with the app again (nothing is learnt or saved). */
+    fun recompare() { viewModelScope.launch { refreshComparison() } }
 
     fun clearMessage() { message = "" }
 

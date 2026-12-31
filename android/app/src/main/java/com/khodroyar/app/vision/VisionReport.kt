@@ -104,6 +104,10 @@ data class ReportCell(
     val issue: String = "",
     /** 7.0.6: ink signature of a text cell, so a confirmed table teaches [GlyphMemory] (not serialised). */
     val glyph: TextColumnClusters.Signature? = null,
+    /** 7.3.0 review (UI only, not serialised): the user changed this cell («اصلاح‌شده», purple in the form). */
+    val edited: Boolean = false,
+    /** 7.3.0 review (UI only, not serialised): the user looked at this cell and accepted it as read (green). */
+    val checked: Boolean = false,
 ) {
     val empty: Boolean get() = readable && value.isEmpty()
 }

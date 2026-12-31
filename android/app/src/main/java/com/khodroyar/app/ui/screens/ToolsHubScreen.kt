@@ -16,6 +16,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,7 +45,8 @@ import com.khodroyar.app.ui.theme.LocalDarkTheme
 
 /**
  * 6.0.0 tools hub (board 12, the «ابزارها» tab): six module tiles with a live one-line summary and
- * a status pill where something is due, the assistant card, then calendar and backup.
+ * a status pill where something is due. 7.3.0 (final board 01, طرح ۲): then the full «گزارش‌خوان هوشمند آفلاین» banner
+ * (camera/gallery inside); the assistant card, calendar and backup rows were removed from this page.
  * Settings and search live in the tab header. The company work report stays a child of Reports.
  * 7.2.0: the company comparison is hidden unless the owner turns it on with five rapid taps on the small version line
  * at the very bottom (see [com.khodroyar.app.workreport.CompanyReportVisibility]); while on, it is listed here too.
@@ -104,22 +106,15 @@ fun ToolsHubScreen(
                 if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
         }
-        AssistantCard(Modifier.testTag("tool-${ToolDestination.AI_ASSISTANT.name}"),
-            title = if (en) ToolDestination.AI_ASSISTANT.englishTitle else ToolDestination.AI_ASSISTANT.title,
-            prompt = tr("«هزینهٔ هر کیلومترم در $monthName چقدر بود؟»", "“What did each kilometre cost me in $monthName?”"),
-        ) { onPick(ToolDestination.AI_ASSISTANT) }
-        HubRow(Icons.Outlined.CalendarMonth, tr("تقویم و تعطیلات", "Calendar & holidays"), "", onCalendar, "hub-calendar")
-        HubRow(Icons.Outlined.DocumentScanner, if (en) ToolDestination.VISION_REPORT.englishTitle else ToolDestination.VISION_REPORT.title,
-            if (en) ToolDestination.VISION_REPORT.englishSubtitle else ToolDestination.VISION_REPORT.subtitle,
-            { onPick(ToolDestination.VISION_REPORT) }, "hub-vision-report")
+        // 7.3.0 board 01 (طرح ۲): the offline report reader replaces the assistant banner, with «دوربین» / «گالری» right
+        // on it. Calendar and backup left this page (they stay in History and Settings); the assistant stays on Home.
+        ReaderBanner(
+            onOpen = { onPick(ToolDestination.VISION_REPORT) },
+            onCamera = { com.khodroyar.app.vision.ReaderLaunch.request(com.khodroyar.app.vision.ReaderLaunch.Start.CAMERA); onPick(ToolDestination.VISION_REPORT) },
+            onGallery = { com.khodroyar.app.vision.ReaderLaunch.request(com.khodroyar.app.vision.ReaderLaunch.Start.GALLERY); onPick(ToolDestination.VISION_REPORT) },
+        )
         if (companyVisible) HubRow(Icons.Outlined.FactCheck, tr("مقایسهٔ کارکرد شرکت", "Company service counts"),
             tr("تاریخ و تعداد سرویس · آفلاین", "Dates and service counts · offline"), onCompanyReport, "hub-company-report")
-        HubRow(Icons.Outlined.CloudDone, tr("پشتیبان‌گیری", "Backup"),
-            "Documents/KhodroYar" + "  |  " + when {
-                settings.autoBackupLastDate.isNotBlank() -> settings.autoBackupLastDate
-                settings.lastBackupAt > 0 -> tr("ساخته شده", "done")
-                else -> tr("هنوز ساخته نشده", "not yet")
-            }, onBackup, "hub-backup")
         Spacer(Modifier.height(12.dp))
         // Discreet 5-tap spot: a plain version line, no ripple/role, nothing hints at a hidden feature.
         Text("خودرویار ${com.khodroyar.app.BuildConfig.VERSION_NAME}",
@@ -298,6 +293,70 @@ private fun AssistantCard(modifier: Modifier, title: String, prompt: String, onC
             }
             Surface(shape = CircleShape, color = hero.accent, contentColor = com.khodroyar.app.ui.theme.LocalAppAccents.current.heroGradient.first(), modifier = Modifier.size(44.dp)) {
                 Box(contentAlignment = Alignment.Center) { Icon(Icons.AutoMirrored.Outlined.ArrowForward, null, Modifier.size(22.dp)) }
+            }
+        }
+    }
+}
+
+/** 7.3.0 board 01: dark reader banner — a small sheet under a sweeping laser, two big buttons and the last scan. */
+@Composable
+private fun ReaderBanner(onOpen: () -> Unit, onCamera: () -> Unit, onGallery: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val last = remember { com.khodroyar.app.vision.ReaderLastScan.line(context) }
+    val reduce = com.khodroyar.app.ui.theme.LocalReduceMotion.current
+    val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "banner-laser")
+    val sweep by transition.animateFloat(0.08f, 0.92f, androidx.compose.animation.core.infiniteRepeatable(
+        androidx.compose.animation.core.tween(2200), androidx.compose.animation.core.RepeatMode.Reverse), label = "sweep")
+    val night = androidx.compose.ui.graphics.Color(0xFF1C1F4A)
+    val mint = androidx.compose.ui.graphics.Color(0xFF7FE3D2)
+    Surface(onClick = onOpen, shape = RoundedCornerShape(26.dp), color = night, contentColor = androidx.compose.ui.graphics.Color.White,
+        modifier = Modifier.fillMaxWidth().testTag("hub-vision-report")) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Surface(shape = CircleShape, color = mint.copy(alpha = 0.18f), contentColor = mint) {
+                        Row(Modifier.padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.VerifiedUser, null, Modifier.size(14.dp)); Spacer(Modifier.width(4.dp))
+                            Text(tr("آفلاین", "Offline"), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(tr("گزارش‌خوان هوشمند آفلاین", "Offline report reader"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(tr("برگه را اسکن کن؛ جدول همان فرم ساخته می‌شود", "Scan the sheet; the same table is built in the app"),
+                        style = MaterialTheme.typography.bodySmall, color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.72f))
+                }
+                Spacer(Modifier.width(10.dp))
+                androidx.compose.foundation.Canvas(Modifier.size(width = 64.dp, height = 84.dp)) {
+                    val white = androidx.compose.ui.graphics.Color.White
+                    drawRoundRect(white, cornerRadius = androidx.compose.ui.geometry.CornerRadius(6f))
+                    val rows = 11; val cols = 5
+                    val line = androidx.compose.ui.graphics.Color(0xFF8A8FB0)
+                    for (r in 1 until rows) drawLine(line, androidx.compose.ui.geometry.Offset(4f, size.height * r / rows),
+                        androidx.compose.ui.geometry.Offset(size.width - 4f, size.height * r / rows), 1f)
+                    for (c in 1 until cols) drawLine(line, androidx.compose.ui.geometry.Offset(size.width * c / cols, size.height / rows),
+                        androidx.compose.ui.geometry.Offset(size.width * c / cols, size.height - 4f), 1f)
+                    val y = size.height * (if (reduce) 0.55f else sweep)
+                    drawRect(androidx.compose.ui.graphics.Color(0xFF388CFF).copy(alpha = 0.18f), size = androidx.compose.ui.geometry.Size(size.width, y))
+                    drawRect(androidx.compose.ui.graphics.Color(0xFF7CC4FF), topLeft = androidx.compose.ui.geometry.Offset(0f, y - 2f),
+                        size = androidx.compose.ui.geometry.Size(size.width, 4f))
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(onCamera, Modifier.weight(1f).heightIn(min = 48.dp).testTag("hub-reader-camera"), shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = mint, contentColor = night)) {
+                    Icon(Icons.Outlined.PhotoCamera, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(tr("دوربین", "Camera"), fontWeight = FontWeight.Bold)
+                }
+                Button(onGallery, Modifier.weight(1f).heightIn(min = 48.dp).testTag("hub-reader-gallery"), shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.12f),
+                        contentColor = androidx.compose.ui.graphics.Color.White)) {
+                    Icon(Icons.Outlined.Image, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(tr("گالری", "Gallery"), fontWeight = FontWeight.Bold)
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (last.isNotEmpty()) tr("آخرین اسکن: $last", "Last scan: $last") else tr("هنوز برگه‌ای خوانده نشده", "No sheet read yet"),
+                    style = MaterialTheme.typography.labelSmall, color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.65f),
+                    modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(tr("مشاهده", "Open"), style = MaterialTheme.typography.labelMedium, color = mint, fontWeight = FontWeight.Bold)
             }
         }
     }
