@@ -88,8 +88,8 @@ internal fun CellTone.fill(): Color = when (this) {
     CellTone.CHECKED -> ReaderColors.checked.copy(alpha = 0.14f)
 }
 
-/** Steps of the reader: 1 تصویر · 2 خواندن · 3 بازبینی · 4 مقایسه (board 02 top bar). */
-internal enum class ReaderStep(val labelFa: String) { IMAGE("تصویر"), READ("خواندن"), REVIEW("بازبینی"), COMPARE("مقایسه") }
+/** Steps of the reader: 1 تصویر · 2 خواندن · 3 بازبینی · 4 مقایسه · 5 ثبت (7.7 merged design, board 02 top bar). */
+internal enum class ReaderStep(val labelFa: String) { IMAGE("تصویر"), READ("خواندن"), REVIEW("بازبینی"), COMPARE("مقایسه"), REGISTER("ثبت") }
 
 @Composable
 internal fun ReaderStepper(current: ReaderStep, reachable: (ReaderStep) -> Boolean, onStep: (ReaderStep) -> Unit, modifier: Modifier = Modifier) {

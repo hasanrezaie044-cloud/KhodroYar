@@ -34,6 +34,11 @@ data class AppSettings(
     /** 6.0.0: optional vehicle label and plate shown in the home header chips (no schema change). */
     val vehicleName: String = "",
     val vehiclePlate: String = "",
+    /** 8.0.0 profile: driver code, company and avatar printed on / shown with the company statement. */
+    val driverCode: String = "",
+    val companyName: String = "",
+    /** 8.0.0: chosen profile picture (1..10 = bundled driver avatars, 0 = initial letter). */
+    val avatarId: Int = 0,
     /**
      * Live vehicle odometer (کیلومتر فعلی خودرو).
      * Auto-increments when services with km are registered; also manually editable.
@@ -217,6 +222,9 @@ class SettingsStore private constructor(context: Context) {
         userLastName = prefs.getString(K_USER_LAST, "") ?: "",
         vehicleName = prefs.getString(K_VEHICLE_NAME, "") ?: "",
         vehiclePlate = prefs.getString(K_VEHICLE_PLATE, "") ?: "",
+        driverCode = prefs.getString(K_DRIVER_CODE, "") ?: "",
+        companyName = prefs.getString(K_COMPANY_NAME, "") ?: "",
+        avatarId = prefs.getInt(K_AVATAR_ID, 0),
         vehicleCurrentKm = prefs.getFloat(K_VEHICLE_KM, 0f).toDouble().let { v ->
             // migrate: if vehicle km never set, seed from oil current
             if (v > 0) v else prefs.getFloat(K_OIL_CURRENT, 0f).toDouble()
@@ -288,6 +296,9 @@ class SettingsStore private constructor(context: Context) {
             .putString(K_USER_LAST, s.userLastName)
             .putString(K_VEHICLE_NAME, s.vehicleName)
             .putString(K_VEHICLE_PLATE, s.vehiclePlate)
+            .putString(K_DRIVER_CODE, s.driverCode)
+            .putString(K_COMPANY_NAME, s.companyName)
+            .putInt(K_AVATAR_ID, s.avatarId)
             .putFloat(K_VEHICLE_KM, s.vehicleCurrentKm.toFloat())
             .putFloat(K_OIL_CURRENT, s.oilCurrentKm.toFloat())
             .putFloat(K_OIL_NEXT, s.oilNextKm.toFloat())
@@ -464,6 +475,9 @@ class SettingsStore private constructor(context: Context) {
             "\"userLastName\":" + q(s.userLastName) + "," +
             "\"vehicleName\":" + q(s.vehicleName) + "," +
             "\"vehiclePlate\":" + q(s.vehiclePlate) + "," +
+            "\"driverCode\":" + q(s.driverCode) + "," +
+            "\"companyName\":" + q(s.companyName) + "," +
+            "\"avatarId\":" + s.avatarId + "," +
             "\"vehicleCurrentKm\":" + s.vehicleCurrentKm + "," +
             "\"isRental\":" + b(s.isRental) + "," +
             "\"oilCurrentKm\":" + s.oilCurrentKm + "," +
@@ -520,6 +534,7 @@ class SettingsStore private constructor(context: Context) {
         themeMode: String?, themeColor: String? = null, language: String?,
         userFirstName: String? = null, userLastName: String? = null,
         vehicleName: String? = null, vehiclePlate: String? = null,
+        driverCode: String? = null, companyName: String? = null, avatarId: Int? = null,
         oilCurrentKm: Double?, oilNextKm: Double?, privacyMode: Boolean?,
         textScale: Double? = null, reduceMotion: Boolean? = null, showHomeTrend: Boolean? = null,
         serviceEntryMode: String? = null,
@@ -554,6 +569,9 @@ class SettingsStore private constructor(context: Context) {
             userLastName = userLastName ?: c.userLastName,
             vehicleName = vehicleName ?: c.vehicleName,
             vehiclePlate = vehiclePlate ?: c.vehiclePlate,
+            driverCode = driverCode ?: c.driverCode,
+            companyName = companyName ?: c.companyName,
+            avatarId = avatarId?.coerceIn(0, 10) ?: c.avatarId,
             vehicleCurrentKm = vehicleCurrentKm ?: c.vehicleCurrentKm,
             isRental = isRental ?: c.isRental,
             oilCurrentKm = oilCurrentKm ?: c.oilCurrentKm,
@@ -615,6 +633,9 @@ class SettingsStore private constructor(context: Context) {
         private const val K_USER_LAST = "userLastName"
         private const val K_VEHICLE_NAME = "vehicleName"
         private const val K_VEHICLE_PLATE = "vehiclePlate"
+        private const val K_DRIVER_CODE = "driverCode"
+        private const val K_COMPANY_NAME = "companyName"
+        private const val K_AVATAR_ID = "avatarId"
         private const val K_VEHICLE_KM = "vehicleCurrentKm"
         private const val K_OIL_CURRENT = "oilCurrentKm"
         private const val K_OIL_NEXT = "oilNextKm"

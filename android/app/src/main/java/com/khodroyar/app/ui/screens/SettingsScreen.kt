@@ -84,8 +84,6 @@ fun SettingsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val toast = LocalToast.current
-    var profileFirst by remember(settings.userFirstName) { mutableStateOf(settings.userFirstName) }
-    var profileLast by remember(settings.userLastName) { mutableStateOf(settings.userLastName) }
     val pinStore = remember { PinStore(context) }
 
     var pendingBackupPath by rememberSaveable { mutableStateOf<String?>(null) }
@@ -259,59 +257,8 @@ fun SettingsScreen(
         if (page == null) settingsIndex(repository, settings, lockEnabled, notificationStatus.healthy, onPage, onOpenAssistant)
         if (page == "vehicle") item { VehicleSettingsCard(repository, settings) }
 
-        /* ------------------------------------------------------------- profile */
-        if (page == "profile") {
-            item {
-                SurfaceCard {
-                    Text(
-                        if (settings.language == AppSettings.LANGUAGE_EN) "Your name" else "نام شما",
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    TextFieldR(
-                        if (settings.language == AppSettings.LANGUAGE_EN) "First name" else "نام",
-                        profileFirst,
-                        { profileFirst = it },
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    TextFieldR(
-                        if (settings.language == AppSettings.LANGUAGE_EN) "Last name" else "نام خانوادگی",
-                        profileLast,
-                        { profileLast = it },
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Button(
-                        onClick = {
-                            val f = profileFirst.trim()
-                            val l = profileLast.trim()
-                            if (f.isEmpty()) {
-                                toast.show(if (settings.language == AppSettings.LANGUAGE_EN) "Enter first name" else "نام را وارد کنید")
-                                return@Button
-                            }
-                            if (l.isEmpty()) {
-                                toast.show(if (settings.language == AppSettings.LANGUAGE_EN) "Enter last name" else "نام خانوادگی را وارد کنید")
-                                return@Button
-                            }
-                            repository.updateSettings { it.copy(userFirstName = f, userLastName = l) }
-                            toast.show(if (settings.language == AppSettings.LANGUAGE_EN) "Profile saved" else "پروفایل ذخیره شد")
-                        },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = AppDimens.buttonHeight),
-                        shape = FieldShape,
-                    ) { Text(if (settings.language == AppSettings.LANGUAGE_EN) "Save" else "ذخیره") }
-                    if (settings.displayName.isNotBlank()) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            if (settings.language == AppSettings.LANGUAGE_EN)
-                                "Current: ${settings.displayName}"
-                            else
-                                "فعلی: ${settings.displayName}",
-                            color = MaterialTheme.colorScheme.primary,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
-                }
-            }
-        }
+        /* ------------------------------------------------------------- profile (8.0.0 redesign) */
+        if (page == "profile") item(key = "profile") { ProfilePage(repository, settings) }
 
         /* ------------------------------------------------------------- rental */
         if (page == "rental") {
@@ -1591,14 +1538,11 @@ private fun ProfileCard(settings: AppSettings, onEdit: () -> Unit) {
     PaperCard(contentPadding = PaddingValues(0.dp), onClick = onEdit) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.size(48.dp).clip(androidx.compose.foundation.shape.CircleShape).background(MaterialTheme.colorScheme.secondaryContainer),
-                contentAlignment = Alignment.Center) {
-                Text(settings.userFirstName.trim().take(1).ifBlank { "؟" }, style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer, fontWeight = FontWeight.Bold)
-            }
+            ProfileAvatar(settings, 48.dp)
             Column(Modifier.weight(1f)) {
                 Text(name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text((if (settings.isRental) "اجاره" else "پیمانکار شرکت") + "  |  نسخهٔ ${BuildConfig.VERSION_NAME}",
+                Text((if (settings.isRental) "اجاره" else "پیمانکار شرکت") + (settings.driverCode.trim().takeIf { it.isNotEmpty() }?.let { "  |  کد $it" } ?: "") +
+                    "  |  نسخهٔ ${BuildConfig.VERSION_NAME}",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             }
             TonePill(tr("ویرایش", "Edit"))

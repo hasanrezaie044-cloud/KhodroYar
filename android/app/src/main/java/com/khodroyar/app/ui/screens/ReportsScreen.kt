@@ -146,6 +146,8 @@ fun ReportsScreen(
     filterRequests: Int = 0,
     /** Hoisted by the shell so filters and the open detail survive opening a record. */
     state: ReportUiState = rememberReportUiState(),
+    /** 8.0.0: «ویرایش پروفایل» from the company-form sheet (driver code, plate and name live in the profile). */
+    onOpenProfile: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -253,6 +255,7 @@ fun ReportsScreen(
     }
 
     var sheet by remember { mutableStateOf<ReportKind?>(null) }
+    var companyForm by rememberSaveable { mutableStateOf(false) }
     var sheetTypes by remember { mutableStateOf<Set<String>?>(null) }
     fun openSheet(kind: ReportKind, types: Set<String>?) { sheetTypes = types; sheet = kind }
 
@@ -366,9 +369,13 @@ fun ReportsScreen(
             2 -> expenseItems(expense, data, state,
                 caption = "خروجی گزارش هزینه با همین فیلترها",
                 onPdf = { share(true, sectionDoc(ReportKind.EXPENSE)) }, onExcel = { save(false, sectionDoc(ReportKind.EXPENSE)) })
-            else -> serviceItems(services, state,
-                caption = "خروجی همین فیلترها ($serviceFilterLabel، ${rangeShort(state.from, state.to)})",
-                onPdf = { share(true, sectionDoc(ReportKind.SERVICES)) }, onExcel = { save(false, sectionDoc(ReportKind.SERVICES)) })
+            else -> {
+                serviceItems(services, state,
+                    caption = "خروجی همین فیلترها ($serviceFilterLabel، ${rangeShort(state.from, state.to)})",
+                    onPdf = { share(true, sectionDoc(ReportKind.SERVICES)) }, onExcel = { save(false, sectionDoc(ReportKind.SERVICES)) })
+                // 8.0.0: the company's own «صورت حساب کارکرد», next to the PDF / Excel exports.
+                item(key = "company-form") { CompanyFormEntry { companyForm = true } }
+            }
         }
 
         /* ---------------------------------------------------- unchanged: cost mix (stacked bar) */
@@ -409,6 +416,11 @@ fun ReportsScreen(
             onSave = { pdf, build -> sheet = null; save(pdf, build) },
             onShare = { pdf, build -> sheet = null; share(pdf, build) },
         )
+    }
+    if (companyForm) {
+        val start = Jalali.parse(state.from) ?: ymd
+        CompanyFormSheet(repository, start.year, start.month, onDismiss = { companyForm = false },
+            onOpenProfile = { companyForm = false; onOpenProfile() })
     }
     if (rangeDialog) CustomRangeDialog(state.from, state.to, onDismiss = { rangeDialog = false }) { f, t ->
         state.from = f; state.to = t; rangeDialog = false
@@ -1130,6 +1142,23 @@ private fun ExportButtons(caption: String, onPdf: () -> Unit, onExcel: () -> Uni
             FilledTonalButton(onClick = onExcel, modifier = Modifier.weight(1f).heightIn(min = AppDimens.buttonHeight).testTag("report-excel"), shape = RoundedCornerShape(50)) {
                 Icon(Icons.Outlined.GridOn, null); Spacer(Modifier.width(6.dp)); Text(tr("خروجی Excel", "Excel Export"), maxLines = 1)
             }
+        }
+    }
+}
+
+/** 8.0.0: entry to the company-format statement (a wide card under the PDF / Excel buttons). */
+@Composable
+private fun CompanyFormEntry(onClick: () -> Unit) {
+    PaperCard(modifier = Modifier.testTag("report-company-form"), contentPadding = PaddingValues(0.dp), onClick = onClick) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ShapeIcon(Icons.Outlined.TableChart, tone = Tone.SECONDARY, size = 40.dp)
+            Column(Modifier.weight(1f)) {
+                Text("فرم شرکت · صورت حساب کارکرد", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text("همان جدول فرم شرکت برای یک ماه کامل · PDF و Excel", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            TonePill("PDF · Excel", tone = Tone.SECONDARY)
         }
     }
 }

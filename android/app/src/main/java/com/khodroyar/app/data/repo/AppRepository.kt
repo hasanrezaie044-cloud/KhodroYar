@@ -73,6 +73,9 @@ class AppRepository(context: Context) {
     private val db = AppDatabase.get(context)
     private val io = Dispatchers.IO
     private val settingsStore = SettingsStore.get(context)
+    /** 8.0.0: payroll lines of the company statement and the report-reader scan archive (both in private files). */
+    val payrollStore = com.khodroyar.app.workreport.company.PayrollStore.forApp(context.applicationContext.filesDir)
+    val scanArchive: com.khodroyar.app.vision.archive.ScanArchive by lazy { com.khodroyar.app.vision.archive.ScanArchive.shared(java.io.File(appContext.filesDir, "scan-archive")) }
     val insights: InsightsDao get() = db.insights()
     val quickEntries by lazy { QuickEntries(db, settingsStore, ::ratesFor) }
     val serviceBatches by lazy { ServiceBatchOperations(db, settingsStore, ::ratesFor) }
@@ -393,6 +396,11 @@ class AppRepository(context: Context) {
         withContext(io) { db.maintenances().byDatePrefixOnce(prefix) }
 
     suspend fun loansOnce(): List<LoanEntity> = withContext(io) { db.loans().allOnce() }
+
+    /** 8.0.0 company statement «از تب مالی»: read-only snapshots of the finance records. */
+    suspend fun loanInstallmentsOnce(): List<LoanInstallmentEntity> = withContext(io) { db.loanInstallments().allOnce() }
+    suspend fun personalIncomesOnce(): List<PersonalIncomeEntity> = withContext(io) { db.personalIncomes().allOnce() }
+    val currentSettings: AppSettings get() = settingsStore.current
 
     suspend fun deleteService(id: String) = withContext(io) {
         RecordMutations.mutate(db, settingsStore, invalidateReceipt = true) {
@@ -1126,6 +1134,12 @@ class AppRepository(context: Context) {
             append("\"${AssistantBackup.KEY}\": "); append(AssistantBackup.export(appContext)); append(",\n")
             // 6.3.0: the route list exactly as it is, including "every route deleted" (an empty array).
             append("\"$TRAFFIC_ROUTES_KEY\": "); append(com.khodroyar.app.traffic.TrafficRoutes.toJson(snapshot.trafficRoutes)); append(",\n")
+            // 8.0.0: payroll lines of the company «صورت حساب کارکرد», per month.
+            append("\"${com.khodroyar.app.workreport.company.PayrollStore.BACKUP_KEY}\": ")
+            append(com.khodroyar.app.workreport.company.PayrollStore.toJson(payrollStore.all().values).toString()); append(",\n")
+            // 8.0.0: the report-reader scan archive (originals, extracted data, generated forms), base64 with SHA-256.
+            append("\"${com.khodroyar.app.vision.archive.ScanArchiveBackup.KEY}\": ")
+            append(com.khodroyar.app.vision.archive.ScanArchiveBackup.export(scanArchive) { android.util.Base64.encodeToString(it, android.util.Base64.NO_WRAP) }.toString()); append(",\n")
             // 6.5.0: no "mapRuntime" block any more (the OSM map was removed); older backups that carry it still restore.
             append("\"appearance\": "); append(settingsJson); append(",\n")
             append("\"goals\": "); append(settingsJson); append(",\n")
@@ -1174,6 +1188,15 @@ class AppRepository(context: Context) {
                 ?: throw IllegalArgumentException("ساختار فایل نامعتبر است")
             // null = an older backup without the field: the current routes stay and nothing is re-seeded.
             val trafficRoutes = backupTrafficRoutes(prepared.json)
+            // 8.0.0 sections; null = an older backup, the current data stays. Parsed before anything is cleared.
+            val backupRoot = org.json.JSONObject(prepared.json)
+            val payroll = backupRoot.optJSONObject(com.khodroyar.app.workreport.company.PayrollStore.BACKUP_KEY)
+                ?.let { com.khodroyar.app.workreport.company.PayrollStore.fromJson(it) }
+            val scans = backupRoot.optJSONObject(com.khodroyar.app.vision.archive.ScanArchiveBackup.KEY)
+                ?.let { section ->
+                    try { com.khodroyar.app.vision.archive.ScanArchiveBackup.parse(section) { android.util.Base64.decode(it, android.util.Base64.DEFAULT) } }
+                    catch (e: Exception) { throw IllegalArgumentException(e.message ?: "بخش بایگانی اسکن پشتیبان معتبر نیست", e) }
+                }
             val restoredIds = decoded.services.map { it.id }.toSet() + decoded.maintenances.map { it.id } +
                 decoded.fuels.map { it.id } + decoded.loans.map { it.id } + decoded.personalExpenses.map { it.id } + decoded.personalIncomes.map { it.id } +
                 (if (decoded.insuranceFieldPresent) decoded.insurance.map { it.id } else emptyList())
@@ -1224,6 +1247,8 @@ class AppRepository(context: Context) {
                 // The Room transaction has committed; restored attachment files are now referenced.
                 prepared.keep()
                 applySettingsFrom(prepared.json)
+                payroll?.let { payrollStore.replaceAll(it.values) }
+                scans?.let { com.khodroyar.app.vision.archive.ScanArchiveBackup.apply(scanArchive, it) }
                 // Levels of routes that no longer exist are dropped; the schedule follows the restored list.
                 val ids = db.trafficRoutes().allOnce().map { it.id }.toSet()
                 settingsStore.update { it.copy(trafficLastLevels = com.khodroyar.app.traffic.TrafficRoutes.prunedLevels(it.trafficLastLevels, ids)) }
@@ -1352,6 +1377,9 @@ class AppRepository(context: Context) {
             userLastName = str("userLastName"),
             vehicleName = str("vehicleName"),
             vehiclePlate = str("vehiclePlate"),
+            driverCode = str("driverCode"),
+            companyName = str("companyName"),
+            avatarId = int("avatarId"),
             vehicleCurrentKm = dbl("vehicleCurrentKm"),
             isRental = bool("isRental"),
             beltCurrentKm = dbl("beltCurrentKm"),

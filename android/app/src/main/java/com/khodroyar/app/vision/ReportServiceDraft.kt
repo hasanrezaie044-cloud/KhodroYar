@@ -99,7 +99,7 @@ object ReaderLastScan {
 
 /** 7.3.0: the reader banner in Tools opens the reader straight into the camera or the gallery. */
 object ReaderLaunch {
-    enum class Start { CAMERA, GALLERY }
+    enum class Start { CAMERA, GALLERY, ARCHIVE }
     @Volatile private var pending: Start? = null
     fun request(start: Start) { pending = start }
     fun take(): Start? = pending.also { pending = null }

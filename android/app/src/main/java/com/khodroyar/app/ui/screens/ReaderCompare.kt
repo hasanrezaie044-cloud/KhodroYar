@@ -397,7 +397,7 @@ private enum class BulkFilter(val labelFa: String) { ALL("همه"), NEW("جدی�
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun BulkRegisterDialog(vm: VisionReportViewModel, read: ReportRead, cmp: VisionReportComparison.Result, onDismiss: () -> Unit, onNotice: (String) -> Unit) {
+internal fun BulkRegisterDialog(vm: VisionReportViewModel, read: ReportRead, cmp: VisionReportComparison.Result, onDismiss: () -> Unit, onNotice: (String) -> Unit) {
     val inApp = remember(cmp) {
         cmp.items.filter { it.group == VisionReportComparison.Group.BOTH || it.group == VisionReportComparison.Group.CONFLICT }.mapNotNull { it.row?.index }.toSet()
     }

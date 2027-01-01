@@ -21,6 +21,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
+import com.khodroyar.app.ui.components.ToolHeader
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,7 +55,7 @@ import kotlinx.coroutines.withContext
  * user's own sheet (04) → summary (05), the review in a table drawn like the paper form (06) and the confirm page (07)
  * → مقایسه with the app (08), the full add-service form (09) and «ثبت یک‌جای کل فرم» (10). The reading itself is unchanged.
  */
-private enum class ResultView { SUMMARY, REVIEW, CONFIRM, COMPARE }
+private enum class ResultView { SUMMARY, REVIEW, CONFIRM, COMPARE, REGISTER }
 
 @Composable
 fun VisionReportScreen(vm: VisionReportViewModel = viewModel()) {
@@ -66,6 +69,8 @@ fun VisionReportScreen(vm: VisionReportViewModel = viewModel()) {
     var reviewJump by remember { mutableStateOf(false) }
     var saveTemplate by remember { mutableStateOf(true) }
     var askDiscard by remember { mutableStateOf(false) }
+    // 8.0.0 «اسکن‌های قبلی»: the scan archive over the reader.
+    var archiveOpen by rememberSaveable { mutableStateOf(false) }
 
     val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let { scanStart = ScanStart.Picture(it) } }
     val cameraGate = rememberCameraGate { notice = "بدون اجازهٔ دوربین، اسکنر باز نمی‌شود؛ عکس را می‌توانید از «گالری» انتخاب کنید." }
@@ -73,11 +78,12 @@ fun VisionReportScreen(vm: VisionReportViewModel = viewModel()) {
     fun openGallery() { runCatching { gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) } }
 
     LaunchedEffect(Unit) {
-        VisionModelManager.refresh(context); vm.refreshMemoryCount()
+        VisionModelManager.refresh(context); vm.refreshMemoryCount(); vm.refreshArchiveCount()
         // 7.3.0: «دوربین» / «گالری» on the reader banner in Tools open the scanner straight away.
         when (ReaderLaunch.take()) {
             ReaderLaunch.Start.CAMERA -> openCamera()
             ReaderLaunch.Start.GALLERY -> openGallery()
+            ReaderLaunch.Start.ARCHIVE -> archiveOpen = true
             null -> Unit
         }
     }
@@ -93,15 +99,29 @@ fun VisionReportScreen(vm: VisionReportViewModel = viewModel()) {
         }, onDismiss = { scanStart = null })
     }
 
+    if (archiveOpen) {
+        ScanArchiveScreen(vm.archiveStore, onClose = { archiveOpen = false; vm.refreshArchiveCount() }, onOpenInReader = { id ->
+            vm.openArchived(id) { ok -> if (ok) { archiveOpen = false; view = ResultView.SUMMARY; notice = "برگه از بایگانی باز شد؛ چیزی دوباره خوانده نشد." } }
+        })
+        return
+    }
+    ToolHeader("", actions = {
+        IconButton(onClick = { if (!vm.busy) archiveOpen = true }, modifier = Modifier.testTag("vision-open-archive")) {
+            Icon(Icons.Outlined.History, "اسکن‌های قبلی")
+        }
+    })
+
     val read = vm.result
     val step = when {
         vm.busy -> ReaderStep.READ
         read == null -> ReaderStep.IMAGE
         view == ResultView.COMPARE -> ReaderStep.COMPARE
+        view == ResultView.REGISTER -> ReaderStep.REGISTER
         else -> ReaderStep.REVIEW
     }
     androidx.activity.compose.BackHandler(enabled = read != null && !vm.busy && view != ResultView.SUMMARY) {
         view = when (view) {
+            ResultView.REGISTER -> ResultView.COMPARE
             ResultView.COMPARE -> ResultView.CONFIRM
             ResultView.CONFIRM -> ResultView.REVIEW
             else -> ResultView.SUMMARY
@@ -135,12 +155,14 @@ fun VisionReportScreen(vm: VisionReportViewModel = viewModel()) {
                 ReaderStep.READ -> false
                 ReaderStep.REVIEW -> read != null
                 ReaderStep.COMPARE -> read != null && vm.confirmed && vm.comparison != null
+                ReaderStep.REGISTER -> read != null && vm.confirmed && vm.comparison != null
             }
         }, onStep = { s ->
             when (s) {
                 ReaderStep.IMAGE -> askDiscard = true
                 ReaderStep.REVIEW -> view = ResultView.SUMMARY
                 ReaderStep.COMPARE -> view = ResultView.COMPARE
+                ReaderStep.REGISTER -> view = ResultView.REGISTER
                 ReaderStep.READ -> Unit
             }
         }, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
@@ -158,7 +180,8 @@ fun VisionReportScreen(vm: VisionReportViewModel = viewModel()) {
                     }
                 }
                 read == null -> ImageStage(vm, modelState, onCamera = ::openCamera, onGallery = ::openGallery,
-                    onDownload = { VisionModelManager.start(context)?.let { notice = it } }, diagnostics = diagnostics)
+                    onDownload = { VisionModelManager.start(context)?.let { notice = it } }, diagnostics = diagnostics,
+                    onArchive = { archiveOpen = true })
                 view == ResultView.SUMMARY -> SummaryStage(read, vm.notes, vm.lastStats, onReview = { problems, jump ->
                     reviewProblemsOnly = problems; reviewJump = jump; view = ResultView.REVIEW
                 }, diagnostics = diagnostics)
@@ -170,9 +193,18 @@ fun VisionReportScreen(vm: VisionReportViewModel = viewModel()) {
                     onSaveTemplate = { saveTemplate = it }, confirmed = vm.confirmed,
                     onReview = { reviewProblemsOnly = false; reviewJump = true; view = ResultView.REVIEW },
                     onConfirm = { vm.confirmAndCompare(saveTemplate); view = ResultView.COMPARE }, diagnostics = diagnostics)
+                view == ResultView.REGISTER && vm.comparison != null ->
+                    RegisterStage(vm, vm.comparison!!, read, onNotice = { notice = it }, onBackToCompare = { view = ResultView.COMPARE })
                 else -> {
                     val cmp = vm.comparison
-                    if (cmp != null) CompareStage(vm, cmp, read, onNotice = { notice = it }) { PrivacyFooter() }
+                    if (cmp != null) CompareStage(vm, cmp, read, onNotice = { notice = it }) {
+                        // 7.7 merged design: step 5 «ثبت» follows the comparison.
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Button({ view = ResultView.REGISTER }, Modifier.fillMaxWidth().heightIn(min = 54.dp).testTag("vision-go-register"),
+                                shape = RoundedCornerShape(20.dp)) { Text("ادامه: ثبت سرویس‌ها", fontWeight = FontWeight.Bold) }
+                            PrivacyFooter()
+                        }
+                    }
                     else Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center) {
                         if (vm.message.isEmpty()) CircularProgressIndicator()
@@ -218,7 +250,7 @@ private fun rememberPreview(uri: Uri?, quarterTurns: Int): Bitmap? {
 /** Board 02: model status in one line, the picture with two big buttons, the read method as a segmented button, «خواندن» fixed below. */
 @Composable
 private fun ImageStage(vm: VisionReportViewModel, modelState: VisionModelManager.State, onCamera: () -> Unit, onGallery: () -> Unit,
-    onDownload: () -> Unit, diagnostics: @Composable () -> Unit) {
+    onDownload: () -> Unit, diagnostics: @Composable () -> Unit, onArchive: () -> Unit = {}) {
     val context = LocalContext.current
     val ready = modelState is VisionModelManager.State.Ready
     Column(Modifier.fillMaxSize()) {
@@ -227,6 +259,7 @@ private fun ImageStage(vm: VisionReportViewModel, modelState: VisionModelManager
             item { ModelCard(modelState, onDownload = onDownload, onPause = { VisionModelManager.pause() }, onDelete = { VisionModelManager.delete(context) }) }
             item { ImageCard(vm.image, vm.quarterTurns, busy = vm.busy, onRotate = vm::rotate, onGallery = onGallery, onCamera = onCamera, onRemove = { vm.chooseImage(null) }) }
             item { ReadModeChooser(vm.mode) { vm.mode = it } }
+            if (vm.archiveCount > 0) item { ArchiveEntry(vm.archiveCount, onArchive) }
             if (vm.memoryEntries > 0) item { ReadingMemoryLine(vm.memoryEntries, vm.memoryConfirmed, vm::clearMemory) }
             item { diagnostics() }
             item { PrivacyFooter() }
@@ -654,4 +687,22 @@ private fun PrivacyFooter() {
         "می‌ماند و تنها با زدن «ذخیرهٔ فایل» یا «ارسال فایل» از برنامه بیرون می‌رود. " +
         "مدل فقط هنگام خواندن در حافظه بارگذاری و بلافاصله آزاد می‌شود. دقت روی گوشی واقعی هنوز سنجیده نشده است.",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("vision-privacy"))
+}
+
+/** 8.0.0: «اسکن‌های قبلی» on the image step — every earlier page, reopened without scanning again. */
+@Composable
+private fun ArchiveEntry(count: Int, onClick: () -> Unit) {
+    Surface(onClick = onClick, shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+        modifier = Modifier.fillMaxWidth().testTag("vision-archive-entry")) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.History, null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text("اسکن‌های قبلی", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+                Text("$count برگه با تصویر اصلی، داده‌ها و فرم · بدون اسکن دوباره", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, null)
+        }
+    }
 }

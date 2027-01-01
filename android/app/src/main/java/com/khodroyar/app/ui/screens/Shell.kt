@@ -594,7 +594,8 @@ fun CarManagerRoot(
                                 monthRequests = historyMonth,
                             )
                             AppDestination.REPORTS -> ReportsScreen(repository, onOpenService = { overlay = Overlay.EditService(it) }, onWorkReport = { companyReportOpen = true }, showWorkReport = companyReportVisible,
-                                onHeader = { reportSubtitle = it }, shareRequests = reportShare, filterRequests = reportFilter, state = reportState)
+                                onHeader = { reportSubtitle = it }, shareRequests = reportShare, filterRequests = reportFilter, state = reportState,
+                                onOpenProfile = { destination = AppDestination.SETTINGS; settingsPage = "profile" })
                             AppDestination.SETTINGS -> SettingsScreen(repository, settings, onToggleTheme,
                                 page = settingsPage, onPage = { settingsPage = it },
                                 onOpenTool = { tool = it },
@@ -773,7 +774,12 @@ private fun AvatarButton(letter: String, onClick: () -> Unit, label: String = tr
                 .clip(CircleShape).background(scheme.primaryContainer.copy(alpha = 0.65f)),
             contentAlignment = Alignment.Center,
         ) {
-            if (letter.isNotBlank()) Text(letter, color = scheme.onPrimaryContainer,
+            // 8.0.0: the driver picture chosen on the profile page, when there is one.
+            val avatarId = com.khodroyar.app.data.prefs.SettingsStore.get(androidx.compose.ui.platform.LocalContext.current).state.collectAsState().value.avatarId
+            val picture = PROFILE_AVATARS.getOrNull(avatarId - 1)
+            if (picture != null) androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(picture), null, Modifier.fillMaxSize(),
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+            else if (letter.isNotBlank()) Text(letter, color = scheme.onPrimaryContainer,
                 style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             else {
                 val ink = scheme.onPrimaryContainer

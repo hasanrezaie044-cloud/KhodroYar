@@ -2,6 +2,7 @@ package com.khodroyar.app.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -112,6 +113,7 @@ fun ToolsHubScreen(
             onOpen = { onPick(ToolDestination.VISION_REPORT) },
             onCamera = { com.khodroyar.app.vision.ReaderLaunch.request(com.khodroyar.app.vision.ReaderLaunch.Start.CAMERA); onPick(ToolDestination.VISION_REPORT) },
             onGallery = { com.khodroyar.app.vision.ReaderLaunch.request(com.khodroyar.app.vision.ReaderLaunch.Start.GALLERY); onPick(ToolDestination.VISION_REPORT) },
+            onArchive = { com.khodroyar.app.vision.ReaderLaunch.request(com.khodroyar.app.vision.ReaderLaunch.Start.ARCHIVE); onPick(ToolDestination.VISION_REPORT) },
         )
         if (companyVisible) HubRow(Icons.Outlined.FactCheck, tr("مقایسهٔ کارکرد شرکت", "Company service counts"),
             tr("تاریخ و تعداد سرویس · آفلاین", "Dates and service counts · offline"), onCompanyReport, "hub-company-report")
@@ -300,7 +302,7 @@ private fun AssistantCard(modifier: Modifier, title: String, prompt: String, onC
 
 /** 7.3.0 board 01: dark reader banner — a small sheet under a sweeping laser, two big buttons and the last scan. */
 @Composable
-private fun ReaderBanner(onOpen: () -> Unit, onCamera: () -> Unit, onGallery: () -> Unit) {
+private fun ReaderBanner(onOpen: () -> Unit, onCamera: () -> Unit, onGallery: () -> Unit, onArchive: () -> Unit = onOpen) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val last = remember { com.khodroyar.app.vision.ReaderLastScan.line(context) }
     val reduce = com.khodroyar.app.ui.theme.LocalReduceMotion.current
@@ -352,11 +354,12 @@ private fun ReaderBanner(onOpen: () -> Unit, onCamera: () -> Unit, onGallery: ()
                     Icon(Icons.Outlined.Image, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(tr("گالری", "Gallery"), fontWeight = FontWeight.Bold)
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            // 8.0.0: the last-scan line opens «اسکن‌های قبلی» (the scan archive).
+            Row(Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onArchive).testTag("hub-reader-archive"), verticalAlignment = Alignment.CenterVertically) {
                 Text(if (last.isNotEmpty()) tr("آخرین اسکن: $last", "Last scan: $last") else tr("هنوز برگه‌ای خوانده نشده", "No sheet read yet"),
                     style = MaterialTheme.typography.labelSmall, color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.65f),
                     modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(tr("مشاهده", "Open"), style = MaterialTheme.typography.labelMedium, color = mint, fontWeight = FontWeight.Bold)
+                Text(tr("اسکن‌های قبلی", "Past scans"), style = MaterialTheme.typography.labelMedium, color = mint, fontWeight = FontWeight.Bold)
             }
         }
     }

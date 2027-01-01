@@ -63,6 +63,15 @@ class VisionReportViewModel(app: Application) : AndroidViewModel(app) {
     /** 7.3.0: rows/columns of the table found on the page (the laser screen draws the app-built form with them). */
     var gridSize by mutableStateOf<Pair<Int, Int>?>(null); private set
 
+    /** 8.0.0 «بایگانی اسکن‌ها»: the archive entry of the page on screen (null before the first read finishes). */
+    private val archive = repository.scanArchive
+    val archiveStore: com.khodroyar.app.vision.archive.ScanArchive get() = archive
+    /** Scans in the archive (for the «اسکن‌های قبلی» entry). */
+    var archiveCount by mutableStateOf(0); private set
+    fun refreshArchiveCount() { viewModelScope.launch(Dispatchers.IO) { archiveCount = runCatching { archive.list().size }.getOrDefault(0) } }
+    var archiveId by mutableStateOf<String?>(null); private set
+    private var archiveSave: Job? = null
+
     private var job: Job? = null
     @Volatile private var session: VisionSession? = null
     val busy: Boolean get() = job?.isActive == true
@@ -70,20 +79,21 @@ class VisionReportViewModel(app: Application) : AndroidViewModel(app) {
     fun chooseImage(uri: Uri?) {
         if (busy) return
         image = uri; quarterTurns = 0; result = null; comparison = null; confirmed = false; message = ""; notes = emptyList()
-        pageBitmap = null; gridSize = null; undoSnapshot = null; canUndo = false
+        pageBitmap = null; gridSize = null; undoSnapshot = null; canUndo = false; archiveId = null; lastBulkIds = emptyList(); bulkUndoCount = 0
+        registeredRows.clear()
     }
 
     fun rotate() {
         if (busy || image == null) return
         quarterTurns = (quarterTurns + 1) % 4; result = null; comparison = null; confirmed = false; message = ""; notes = emptyList()
-        pageBitmap = null; gridSize = null; undoSnapshot = null; canUndo = false
+        pageBitmap = null; gridSize = null; undoSnapshot = null; canUndo = false; archiveId = null
     }
 
     fun read() {
         val uri = image ?: return
         if (busy) return
         message = ""; result = null; comparison = null; confirmed = false
-        undoSnapshot = null; canUndo = false; gridSize = null
+        undoSnapshot = null; canUndo = false; gridSize = null; archiveId = null
         diagnosticLines.clear()
         val readMode = mode
         job = viewModelScope.launch {
@@ -150,6 +160,12 @@ class VisionReportViewModel(app: Application) : AndroidViewModel(app) {
                 result = read
                 lastStats = "${read.rows.size} ردیف در ${read.elapsedMs / 1000} ثانیه · ${diag.callCount} فراخوانی مدل" +
                     (if (!opener.isInitialized()) " (مدل لازم نشد)" else "") + " · حافظهٔ آزاد پیش از اجرا ${VisionFormat.size(before.availBytes)}"
+                // 8.0.0: every finished read goes to the scan archive (original photo, page, prepared page, all data).
+                archiveId = withContext(NonCancellable + Dispatchers.IO) {
+                    runCatching { archiveRead(uri, read, readMode.name, diag.callCount, opener.isInitialized(), prepared.notes) }
+                        .onFailure { diag.log("ARCHIVE", "بایگانی اسکن انجام نشد: ${it.javaClass.simpleName}") }.getOrNull()
+                }
+                refreshArchiveCount()
             } catch (e: CancellationException) {
                 message = "خواندن متوقف شد؛ مدل از حافظه آزاد شد."
                 diag.fail("متوقف شد (کاربر یا خروج از صفحه)")
@@ -189,6 +205,7 @@ class VisionReportViewModel(app: Application) : AndroidViewModel(app) {
         undoSnapshot = result; canUndo = undoSnapshot != null
         result = next
         confirmed = false; comparison = null
+        persistCorrections()
     }
 
     fun editCell(rowIndex: Int, column: Int, text: String) {
@@ -246,6 +263,100 @@ class VisionReportViewModel(app: Application) : AndroidViewModel(app) {
         val previous = undoSnapshot ?: return
         result = previous; undoSnapshot = null; canUndo = false
         confirmed = false; comparison = null
+        persistCorrections()
+    }
+
+    // ---------------------------------------------------------------- 8.0.0 scan archive
+
+    /** Copies the captured photo, the scanned page and the prepared page in, with every extracted value. */
+    private fun archiveRead(uri: Uri, read: ReportRead, mode: String, calls: Int, modelLoaded: Boolean, prepNotes: List<String>): String {
+        val app = getApplication<Application>()
+        val work = java.io.File(app.cacheDir, "scan-archive-in").apply { deleteRecursively(); mkdirs() }
+        try {
+            val files = linkedMapOf<com.khodroyar.app.vision.archive.ScanFile.Role, java.io.File>()
+            val scannerOriginal = com.khodroyar.app.scanner.TableScanner.originalFor(app, uri)
+            val picked = java.io.File(work, "picked").also { f ->
+                app.contentResolver.openInputStream(uri)?.use { input -> f.outputStream().use { input.copyTo(it) } }
+            }
+            if (scannerOriginal != null) {
+                files[com.khodroyar.app.vision.archive.ScanFile.Role.ORIGINAL] = scannerOriginal
+                files[com.khodroyar.app.vision.archive.ScanFile.Role.PAGE] = picked
+            } else files[com.khodroyar.app.vision.archive.ScanFile.Role.ORIGINAL] = picked
+            pageBitmap?.let { bmp ->
+                val f = java.io.File(work, "prepared")
+                f.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }
+                files[com.khodroyar.app.vision.archive.ScanFile.Role.PREPARED] = f
+            }
+            val now = System.currentTimeMillis()
+            val clock = java.util.Calendar.getInstance()
+            val record = com.khodroyar.app.vision.archive.ScanRecord(
+                id = "scan-" + java.util.UUID.randomUUID().toString().take(13),
+                createdAt = now, date = Jalali.todayString(),
+                time = "%02d:%02d".format(clock.get(java.util.Calendar.HOUR_OF_DAY), clock.get(java.util.Calendar.MINUTE)),
+                source = if (scannerOriginal != null) "اسکنر برنامه" else "تصویر انتخاب‌شده",
+                mode = mode, quarterTurns = quarterTurns, modelCalls = calls, modelLoaded = modelLoaded,
+                gridRows = gridSize?.first ?: 0, gridColumns = gridSize?.second ?: 0, notes = prepNotes.take(20),
+            ).withRead(read)
+            return archive.create(record, read, files).id
+        } finally {
+            work.deleteRecursively()
+        }
+    }
+
+    /** Corrections are kept in the archive as they are made (debounced), so a reopened scan shows them. */
+    private fun persistCorrections() {
+        val id = archiveId ?: return
+        val r = result ?: return
+        archiveSave?.cancel()
+        archiveSave = viewModelScope.launch(Dispatchers.IO) {
+            kotlinx.coroutines.delay(600)
+            runCatching { archive.updateRead(id, r, com.khodroyar.app.vision.archive.ScanRecord.Status.READ) }
+        }
+    }
+
+    /** 8.0.0 step «ثبت»: sheet rows registered in this session (row index → service id). */
+    val registeredRows = androidx.compose.runtime.mutableStateMapOf<Int, String>()
+
+    private fun linkToArchive(ids: List<Pair<String, ReportServiceDraft>>) {
+        ids.forEach { (sid, d) -> registeredRows[d.rowIndex] = sid }
+        val id = archiveId ?: return
+        if (ids.isEmpty()) return
+        viewModelScope.launch(NonCancellable + Dispatchers.IO) {
+            runCatching { archive.linkServices(id, ids.map { (sid, d) -> com.khodroyar.app.vision.archive.ScanRecord.ServiceLink(sid, d.rowIndex, d.date) }) }
+        }
+    }
+
+    /**
+     * «بازیابی بدون اسکن دوباره»: puts an archived scan back on screen exactly as it was left — the table with every
+     * correction, the prepared page (cell crops / «عکس» view) and the original picture. Nothing is read again.
+     */
+    fun openArchived(id: String, onDone: (Boolean) -> Unit = {}) {
+        if (busy) return
+        viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching {
+                    val rec = archive.get(id) ?: error("missing")
+                    val read = archive.read(id) ?: error("no data")
+                    val prepared = archive.file(id, com.khodroyar.app.vision.archive.ScanFile.Role.PREPARED)
+                        ?.let { android.graphics.BitmapFactory.decodeFile(it.absolutePath) }
+                    val picture = archive.file(id, com.khodroyar.app.vision.archive.ScanFile.Role.PAGE)
+                        ?: archive.file(id, com.khodroyar.app.vision.archive.ScanFile.Role.ORIGINAL)
+                    Triple(rec, read, prepared to picture)
+                }.getOrNull()
+            }
+            if (loaded == null) { message = "این اسکن در بایگانی پیدا نشد."; onDone(false); return@launch }
+            val (rec, read, rest) = loaded
+            image = rest.second?.let { Uri.fromFile(it) }
+            quarterTurns = rec.quarterTurns
+            result = read; pageBitmap = rest.first
+            gridSize = if (rec.gridRows > 0) rec.gridRows to rec.gridColumns else null
+            notes = rec.notes; comparison = null; confirmed = false; undoSnapshot = null; canUndo = false
+            lastBulkIds = emptyList(); bulkUndoCount = 0
+            registeredRows.clear(); rec.services.forEach { registeredRows[it.row] = it.serviceId }
+            lastStats = "از بایگانی · اسکن ${rec.date} ساعت ${rec.time} · ${read.rows.size} ردیف"
+            archiveId = id
+            onDone(true)
+        }
     }
 
     /** User accepts the reviewed table: remembers the form structure (template), then compares with the app. */
@@ -253,6 +364,10 @@ class VisionReportViewModel(app: Application) : AndroidViewModel(app) {
         val r = result ?: return
         confirmed = true
         ReaderLastScan.save(getApplication(), r)
+        archiveId?.let { id ->
+            archiveSave?.cancel()
+            viewModelScope.launch(NonCancellable + Dispatchers.IO) { runCatching { archive.updateRead(id, r, com.khodroyar.app.vision.archive.ScanRecord.Status.CONFIRMED) } }
+        }
         val columnSignature = signature
         if (saveTemplate && columnSignature != null && columnSignature.size == r.headers.size) templates.save(ReportTemplate(r.headers.size, columnSignature, r.headers))
         viewModelScope.launch {
@@ -291,7 +406,9 @@ class VisionReportViewModel(app: Application) : AndroidViewModel(app) {
                 val carType = repository.ratesFor(Jalali.parse(date)?.year ?: Jalali.currentYear()).defaultCarType.wire
                 repository.addService(date, type, carType, km, 0.0, 0.0, row.value(ReportField.TIME), "",
                     row.value(ReportField.ORIGIN), row.value(ReportField.DESTINATION), "", "", 0, 0.0, 0.0, 0.0,
-                    description = "ثبت از گزارش‌خوان آفلاین (ردیف ${row.index})")
+                    description = "ثبت از گزارش‌خوان آفلاین (ردیف ${row.index})").also { sid ->
+                    linkToArchive(listOf(sid to ReportServiceDraft(row.index, date, type, km)))
+                }
             }.fold({ "سرویس ${row.date} ثبت شد." }, { "ثبت نشد: ${it.message}" })
             refreshComparison()
             onDone(outcome)
@@ -304,8 +421,9 @@ class VisionReportViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun insertService(draft: ReportServiceDraft, onDone: (String) -> Unit) {
         viewModelScope.launch {
-            val outcome = runCatching { addDraft(draft) }
-                .fold({ "سرویس ردیف ${draft.rowIndex} (${draft.date}) ثبت شد." }, { "ثبت نشد: ${it.message}" })
+            val added = runCatching { addDraft(draft) }
+            added.onSuccess { linkToArchive(listOf(it to draft)) }
+            val outcome = added.fold({ "سرویس ردیف ${draft.rowIndex} (${draft.date}) ثبت شد." }, { "ثبت نشد: ${it.message}" })
             refreshComparison()
             onDone(outcome)
         }
@@ -332,10 +450,12 @@ class VisionReportViewModel(app: Application) : AndroidViewModel(app) {
         bulkBusy = true
         viewModelScope.launch {
             val ids = mutableListOf<String>()
+            val linked = mutableListOf<Pair<String, ReportServiceDraft>>()
             val failed = mutableListOf<String>()
             withContext(NonCancellable) {
-                drafts.forEach { d -> runCatching { addDraft(d) }.onSuccess { ids += it }.onFailure { failed += "ردیف ${d.rowIndex}: ${it.message}" } }
+                drafts.forEach { d -> runCatching { addDraft(d) }.onSuccess { ids += it; linked += it to d }.onFailure { failed += "ردیف ${d.rowIndex}: ${it.message}" } }
             }
+            linkToArchive(linked)
             lastBulkIds = ids; bulkUndoCount = ids.size; bulkBusy = false
             refreshComparison()
             onDone("${ids.size} سرویس یک‌جا ثبت شد" + if (failed.isEmpty()) "." else " · ${failed.size} ردیف ثبت نشد (${failed.take(3).joinToString("؛ ")})")
@@ -350,6 +470,8 @@ class VisionReportViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             var removed = 0
             withContext(NonCancellable) { ids.forEach { id -> if (runCatching { repository.deleteService(id) }.isSuccess) removed++ } }
+            archiveId?.let { aid -> withContext(NonCancellable + Dispatchers.IO) { runCatching { archive.unlinkServices(aid, ids) } } }
+            registeredRows.filterValues { it in ids }.keys.toList().forEach { registeredRows.remove(it) }
             lastBulkIds = emptyList(); bulkUndoCount = 0; bulkBusy = false
             refreshComparison()
             onDone("ثبت گروهی برگردانده شد ($removed سرویس حذف شد).")
