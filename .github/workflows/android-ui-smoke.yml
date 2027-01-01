@@ -154,27 +154,6 @@ jobs:
       - name: Offline model unavailable preview
         if: always() && github.event_name == 'workflow_dispatch'
         run: '"$RUNNER_TEMP/ui-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/orbit-ui-screenshots" 46-ai-offline-unavailable-320'
-      - name: 8.0.0 preview 80-company-form
-        if: always() && github.event_name == 'workflow_dispatch'
-        run: '"$RUNNER_TEMP/ui-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/orbit-ui-screenshots" 80-company-form'
-      - name: 8.0.0 preview 80-company-pdf-page
-        if: always() && github.event_name == 'workflow_dispatch'
-        run: '"$RUNNER_TEMP/ui-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/orbit-ui-screenshots" 80-company-pdf-page'
-      - name: 8.0.0 preview 80-scan-archive
-        if: always() && github.event_name == 'workflow_dispatch'
-        run: '"$RUNNER_TEMP/ui-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/orbit-ui-screenshots" 80-scan-archive'
-      - name: 8.0.0 preview 80-scan-detail
-        if: always() && github.event_name == 'workflow_dispatch'
-        run: '"$RUNNER_TEMP/ui-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/orbit-ui-screenshots" 80-scan-detail'
-      - name: 8.0.0 preview 80-scan-data
-        if: always() && github.event_name == 'workflow_dispatch'
-        run: '"$RUNNER_TEMP/ui-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/orbit-ui-screenshots" 80-scan-data'
-      - name: 8.0.0 preview 80-scan-reopened
-        if: always() && github.event_name == 'workflow_dispatch'
-        run: '"$RUNNER_TEMP/ui-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/orbit-ui-screenshots" 80-scan-reopened'
-      - name: 8.0.0 preview 80-profile
-        if: always() && github.event_name == 'workflow_dispatch'
-        run: '"$RUNNER_TEMP/ui-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/orbit-ui-screenshots" 80-profile'
       - name: Home preview
         if: always() && github.event_name == 'workflow_dispatch'
         run: '"$RUNNER_TEMP/ui-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/orbit-ui-screenshots" 01-home-light-fa'
@@ -313,6 +292,41 @@ jobs:
         run: '"$RUNNER_TEMP/round4-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/round4-review" 07-settings'
       - name: Round 4 tools hub
         run: '"$RUNNER_TEMP/round4-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/round4-review" 08-toolkit'
+  release-800-previews:
+    name: 8.0.0 company form, scan archive and profile previews
+    needs: ui-smoke
+    if: always() && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: khodroyar-orbit-native-ui
+          path: ${{ runner.temp }}/release-800-review
+      - name: Set up bounded preview encoder
+        run: |
+          python3 -m venv "$RUNNER_TEMP/release-800-preview-env"
+          "$RUNNER_TEMP/release-800-preview-env/bin/pip" --disable-pip-version-check -q install Pillow==12.0.0
+      # Own job and one step per image (≤ 10 notices per step, 50 per job).
+      - name: 8.0.0 80-company-form
+        run: '"$RUNNER_TEMP/release-800-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/release-800-review" 80-company-form'
+      - name: 8.0.0 80-company-pdf-page
+        run: '"$RUNNER_TEMP/release-800-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/release-800-review" 80-company-pdf-page'
+      - name: 8.0.0 80-scan-archive
+        run: '"$RUNNER_TEMP/release-800-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/release-800-review" 80-scan-archive'
+      - name: 8.0.0 80-scan-detail
+        run: '"$RUNNER_TEMP/release-800-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/release-800-review" 80-scan-detail'
+      - name: 8.0.0 80-scan-data
+        run: '"$RUNNER_TEMP/release-800-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/release-800-review" 80-scan-data'
+      - name: 8.0.0 80-scan-reopened
+        run: '"$RUNNER_TEMP/release-800-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/release-800-review" 80-scan-reopened'
+      - name: 8.0.0 80-profile
+        run: '"$RUNNER_TEMP/release-800-preview-env/bin/python" tools/ui-previews.py "$RUNNER_TEMP/release-800-review" 80-profile'
   round5-previews-light:
     name: 6.0.0 round 5 screen previews (light)
     needs: ui-smoke

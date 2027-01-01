@@ -149,10 +149,12 @@ class Round8UiTest {
 
     private fun png(bitmap: Bitmap): ByteArray = ByteArrayOutputStream().use { out -> check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)); out.toByteArray() }
 
-    private fun shot(name: String) {
+    /** [tag]: capture that node (a bottom sheet lives in its own window, so the last root is not the sheet). */
+    private fun shot(name: String, tag: String? = null) {
         compose.mainClock.advanceTimeBy(600)
         compose.waitForIdle()
-        val bitmap = compose.onAllNodes(isRoot()).onLast().captureToImage().asAndroidBitmap()
+        val node = if (tag != null) compose.onNodeWithTag(tag) else compose.onAllNodes(isRoot()).onLast()
+        val bitmap = node.captureToImage().asAndroidBitmap()
         publishSyntheticEvidence(context, "KhodroYar-UI-Smoke", "$name.png", "image/png", png(bitmap))
         bitmap.recycle()
     }
@@ -219,7 +221,8 @@ class Round8UiTest {
         waitForTag("company-form-range")
         compose.onNodeWithTag("company-form-range", useUnmergedTree = true).assertTextContains("۱۴۰۵/۰۵/۰۱ تا ۱۴۰۵/۰۵/۳۱", substring = true)
         compose.waitUntil(20_000) { compose.onAllNodesWithContentDescription("پیش‌نمایش فرم شرکت").fetchSemanticsNodes().isNotEmpty() }
-        shot("80-company-form")
+        compose.onNodeWithTag("company-form-range").performScrollTo()
+        shot("80-company-form", "company-form-sheet")
         // Picking Shahrivar rebuilds the month (its only service, 99 km).
         compose.onNodeWithTag("company-form-month-6").performScrollTo().performClick()
         compose.waitUntil(20_000) { compose.onAllNodesWithText("۱۴۰۵/۰۶/۳۱", substring = true).fetchSemanticsNodes().isNotEmpty() }
