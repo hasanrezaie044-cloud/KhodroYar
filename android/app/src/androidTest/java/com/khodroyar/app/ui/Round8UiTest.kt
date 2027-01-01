@@ -209,7 +209,7 @@ class Round8UiTest {
         val sheet = xlsxEntries(xlsx).getValue("xl/worksheets/sheet1.xml")
         assertTrue(sheet.contains("rightToLeft=\"1\""))
         assertEquals(CompanyColumn.SUMMED.size, Regex("<f>SUM\\(").findAll(sheet).count())
-        assertTrue(sheet.contains("1000969132"))
+        assertTrue(sheet.contains("۱۰۰۰۹۶۹۱۳۲")) // printed with Persian digits, as on the paper form
         publishSyntheticEvidence(context, "KhodroYar-UI-Smoke", "80-company-form.pdf", "application/pdf", pdf.readBytes())
         publishSyntheticEvidence(context, "KhodroYar-UI-Smoke", "80-company-form.xlsx",
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", xlsx)
