@@ -265,7 +265,8 @@ private fun ScanDetail(archive: ScanArchive, id: String, onBack: () -> Unit, onO
             }
         }
     }
-    viewer?.let { role -> ImageViewer(archive, id, r, role) { viewer = null } }
+    val shown = viewer
+    if (shown != null && r != null) ImageViewer(archive, id, r, shown) { viewer = null }
     if (askDelete) AlertDialog(onDismissRequest = { askDelete = false },
         title = { Text("حذف این برگه از بایگانی؟") },
         text = { Text("تصاویر و داده‌های این اسکن پاک می‌شوند. سرویس‌هایی که از آن ثبت کرده‌اید دست نمی‌خورند.") },
@@ -345,7 +346,7 @@ private fun ImageActions(archive: ScanArchive, id: String, rec: ScanRecord, role
     val scope = rememberCoroutineScope()
     val file = rec.files.firstOrNull { it.role == role } ?: return
     val ext = file.name.substringAfterLast('.')
-    val name = "اسکن-${rec.date.replace('/', '-')}-${rec.time.replace(':', '')}-${role.key}.$ext"
+    val name = "اسکن-${rec.date.replace('/', '-')}-${rec.time.replace(":", "")}-${role.key}.$ext"
     val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(ScanArchive.mimeFor(file.name))) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {

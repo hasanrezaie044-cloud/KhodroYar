@@ -142,15 +142,18 @@ internal fun ProfilePage(repository: AppRepository, settings: AppSettings) {
             parsePlate(plate.toLatinDigits())?.let { p -> IranPlate(p[0], p[1], p[2], p[3]) }
         }
 
+        val needFirst = tr("نام را وارد کنید", "Enter first name")
+        val needLast = tr("نام خانوادگی را وارد کنید", "Enter last name")
+        val saved = tr("پروفایل ذخیره شد", "Profile saved")
         Button(
             onClick = {
-                if (first.isBlank()) { toast.show(tr("نام را وارد کنید", "Enter first name")); return@Button }
-                if (last.isBlank()) { toast.show(tr("نام خانوادگی را وارد کنید", "Enter last name")); return@Button }
+                if (first.isBlank()) { toast.show(needFirst); return@Button }
+                if (last.isBlank()) { toast.show(needLast); return@Button }
                 repository.updateSettings {
                     it.copy(userFirstName = first.trim(), userLastName = last.trim(), driverCode = code.trim(), companyName = company.trim(),
                         vehicleName = car.trim(), vehiclePlate = plate.trim(), avatarId = avatar)
                 }
-                toast.show(tr("پروفایل ذخیره شد", "Profile saved"))
+                toast.show(saved)
             },
             enabled = dirty,
             modifier = Modifier.fillMaxWidth().heightIn(min = AppDimens.buttonHeight).testTag("profile-save"), shape = FieldShape,
